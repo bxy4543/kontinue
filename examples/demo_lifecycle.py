@@ -72,7 +72,6 @@ def main():
                 "open(\"/root/golden_env.json\", \"w\").write(json.dumps({\"framework\": \"kontinue\", \"prewarmed\": True}))'"
             ),
             "pinInL1Tmpfs": True,
-            "traceHotPages": True,
         },
     )
     tpl_id = tpl["templateId"]

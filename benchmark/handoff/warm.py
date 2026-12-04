@@ -211,7 +211,6 @@ def run(args, stack):
             baseImage=bench.IMAGE,
             warmupScript="echo " + tpl,
             pinInL1Tmpfs=True,
-            traceHotPages=True,
         )
         stack.callback(cli.delete_template, tpl)
         if info["phase"] != "Ready":

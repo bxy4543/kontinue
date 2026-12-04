@@ -69,7 +69,6 @@ func TestThreeTierArenaP2PLazyPageFetchAndRustHelper(t *testing.T) {
 		BaseImage:        "alpine:3.20",
 		RawCheckpointDir: rawDir,
 		KubeletTarPath:   tarOut,
-		TraceHotPages:    true,
 	})
 	if err != nil {
 		t.Fatalf("IngestRawCheckpoint: %v", err)

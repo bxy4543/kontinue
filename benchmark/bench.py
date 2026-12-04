@@ -260,10 +260,10 @@ def run(args):
             own_template = True
             tpl = client.create_template(templateId=template_id, name=prefix, baseImage=args.image,
                                          warmupScript=TEMPLATE_WARMUP if "create-to-ping" in suites else "echo ready",
-                                         pinInL1Tmpfs=True, traceHotPages=True)
+                                         pinInL1Tmpfs=True)
         if tpl["phase"] != "Ready" or tpl["templateId"] != template_id:
             raise ValueError("expected a ready benchmark template")
-        report["template"] = {key: tpl.get(key) for key in ("baseImage", "tier", "pinInL1Tmpfs", "traceHotPages")}
+        report["template"] = {key: tpl.get(key) for key in ("baseImage", "tier", "pinInL1Tmpfs")}
         if "create-to-ping" not in suites:
             for _ in range(profile["warmup"]):
                 work.startup()

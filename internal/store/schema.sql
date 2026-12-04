@@ -15,7 +15,6 @@ CREATE TABLE kt_templates (
     warmup_script      TEXT NOT NULL DEFAULT '',
     tier               TEXT NOT NULL DEFAULT 'default',
     pin_in_l1_tmpfs    BOOLEAN NOT NULL DEFAULT TRUE,
-    trace_hot_pages    BOOLEAN NOT NULL DEFAULT TRUE,
     phase              TEXT NOT NULL,
     golden_snapshot_id TEXT NOT NULL DEFAULT '',
     status_message     TEXT NOT NULL DEFAULT '',

@@ -2,7 +2,7 @@
 
 > See [ARCHITECTURE.md](./ARCHITECTURE.md) for components, [PLAN.md](./PLAN.md) for progress, and [DEVELOPMENT_STANDARDS.md](./DEVELOPMENT_STANDARDS.md) for language rules.
 > APIs: `POST /v1/templates` bakes a template. `POST /v1/sandboxes` clones it.
-> Code: the template builder in `internal/apiserver/template.go`, `CreateSandbox` in `internal/apiserver/server.go`, `ActivateSlot` in `internal/node/hydrator/service.go`, `PrepareRestoreView` in `internal/node/arena/manager.go`, plus `crates/kontinue-runsc` and `crates/ktd`.
+> Code: the template builder in `internal/apiserver/template.go`, `CreateSandbox` in `internal/apiserver/create.go`, `ActivateSlot` in `internal/node/hydrator/activation.go`, `PrepareRestoreView` in `internal/node/arena/restore_view.go`, plus `crates/kontinue-runsc` and `crates/ktd`.
 
 ---
 
@@ -151,18 +151,18 @@ Fork and resume use the same `ActivateSlot` path. Only the snapshot id and execu
 | Step | Path |
 | :--- | :--- |
 | Bake | `internal/apiserver/template.go` |
-| Create | `internal/apiserver/server.go` `CreateSandbox` |
+| Create | `internal/apiserver/create.go` `CreateSandbox` |
 | Placement | `internal/apiserver/placement.go` `SelectAndClaimSlot` |
 | Replenish | `internal/apiserver/replenisher.go` |
-| Hydrate | `internal/node/hydrator/service.go` `ActivateSlot` |
+| Hydrate | `internal/node/hydrator/activation.go` `ActivateSlot` |
 | gVisor driver | `internal/node/hydrator/driver_gvisor.go` |
 | Carrier watch | `internal/node/hydrator/watcher.go` |
-| Arena tiers | `internal/node/arena/manager.go` `PrepareRestoreView` |
+| Arena tiers | `internal/node/arena/restore_view.go` `PrepareRestoreView` |
 | Page faults | `internal/node/arena/lazy_reader.go` |
 | FUSE | `internal/node/arena/arenafs_linux.go` |
 | Redis | `internal/store/redis.go` |
 | OCI rewrite | `crates/kontinue-runsc/src/main.rs` |
-| Init and freeze | `crates/ktd/src/lib.rs` |
+| Init and freeze | `crates/ktd/src/lifecycle.rs` |
 | Demo | `examples/demo_lifecycle.py` |
 
 ---

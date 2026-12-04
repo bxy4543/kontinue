@@ -8,12 +8,11 @@ name = "ktd"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
+sha1 = "0.10"
 kt-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

@@ -180,7 +180,6 @@ def bake_named_template(name: str, tracked: set[str]):
             "baseImage": os.environ.get("BASE_IMAGE", "ghcr.io/lingdie/kontinue/python-agent:dev"),
             "warmupScript": "python3 -c 'open(\"/tmp/tpl_ready\",\"w\").write(\"ok\")'",
             "pinInL1Tmpfs": True,
-            "traceHotPages": True,
         },
     )
     tracked.add(tpl["templateId"])

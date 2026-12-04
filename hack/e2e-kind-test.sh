@@ -62,8 +62,7 @@ TPL_JSON="$(api_curl -fsS -X POST "${API_URL}/v1/templates" \
   "name": "python-agent-golden",
   "baseImage": "${BASE_IMAGE}",
   "warmupScript": "python3 -c 'import json; open(\"/tmp/baked_state.json\", \"w\").write(json.dumps({\"baked\": True, \"python\": True}))'",
-  "pinInL1Tmpfs": true,
-  "traceHotPages": true
+  "pinInL1Tmpfs": true
 }
 JSON
 )"

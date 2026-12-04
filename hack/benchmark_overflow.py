@@ -405,7 +405,6 @@ def bake_template():
             "baseImage": os.environ.get("BASE_IMAGE", "ghcr.io/lingdie/kontinue/python-agent:dev"),
             "warmupScript": "python3 -c 'open(\"/tmp/tpl_ready\",\"w\").write(\"ok\")'",
             "pinInL1Tmpfs": True,
-            "traceHotPages": True,
         },
     )
     return tpl["templateId"], tpl_ms

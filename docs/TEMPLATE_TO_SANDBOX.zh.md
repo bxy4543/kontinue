@@ -4,7 +4,7 @@
 >
 > 组件职责请参阅 [ARCHITECTURE.zh.md](./ARCHITECTURE.zh.md)，进度账本请参阅 [PLAN.zh.md](./PLAN.zh.md)，语言规范请参阅 [DEVELOPMENT_STANDARDS.zh.md](./DEVELOPMENT_STANDARDS.zh.md)。
 > 接口：`POST /v1/templates` 用于烘焙模板；`POST /v1/sandboxes` 用于克隆沙箱。
-> 代码位置：模板构建器位于 `internal/apiserver/template.go`，`CreateSandbox` 位于 `internal/apiserver/server.go`，`HydrateSlot` 位于 `internal/node/hydrator/service.go`，`PrepareRestoreView` 位于 `internal/node/arena/manager.go`，另包含 `crates/kontinue-runsc` 与 `crates/ktd`。
+> 代码位置：模板构建器位于 `internal/apiserver/template.go`，`CreateSandbox` 位于 `internal/apiserver/create.go`，`ActivateSlot` 位于 `internal/node/hydrator/activation.go`，`PrepareRestoreView` 位于 `internal/node/arena/restore_view.go`，另包含 `crates/kontinue-runsc` 与 `crates/ktd`。
 
 ---
 
@@ -33,7 +33,7 @@ sequenceDiagram
     API->>DB: 持久化 CREATING 状态与执行代数
     API->>Redis: 为当前生命周期预留 Carrier 槽位
     API->>DB: 提交精确的槽位分配记录
-    API->>Node: HydrateSlot
+    API->>Node: ActivateSlot
     Node->>Node: PrepareRestoreView（L1、L2 或 L3）
     Node->>Runsc: OCI create 与 start
     Runsc->>Runsc: 将 start 重写为 runsc restore --background
@@ -87,7 +87,7 @@ sequenceDiagram
 | 认领 | 通过 Redis Lua `SPOP` 原子认领 |
 | 预热池为空 | 通过指定 `pod.Spec.NodeName` 直接绑定新的 Carrier Pod，绕过调度器 |
 
-API 随后携带槽位、快照、令牌与环境变量调用 `HydrateSlot`。
+API 随后携带槽位、快照、令牌与环境变量调用 `ActivateSlot`。
 
 ### 4.2 构建恢复视图
 
@@ -138,7 +138,7 @@ runsc restore --image-path=<viewDir> --background=true --direct-io=off --detach 
 
 ## 5. 分叉（Fork）与恢复（Resume）
 
-分叉与恢复共用同一条 `HydrateSlot` 激活路径，仅快照 ID 与执行代数（`ExecutionID`）不同。
+分叉与恢复共用同一条 `ActivateSlot` 激活路径，仅快照 ID 与执行代数（`ExecutionID`）不同。
 
 | 调用 | 快照来源 | ExecutionID |
 | :--- | :--- | :--- |
@@ -153,18 +153,18 @@ runsc restore --image-path=<viewDir> --background=true --direct-io=off --detach 
 | 步骤 | 代码路径 |
 | :--- | :--- |
 | 模板烘焙 | `internal/apiserver/template.go` |
-| 创建沙箱 | `internal/apiserver/server.go` `CreateSandbox` |
+| 创建沙箱 | `internal/apiserver/create.go` `CreateSandbox` |
 | 调度放置 | `internal/apiserver/placement.go` `SelectAndClaimSlot` |
 | 池补齐 | `internal/apiserver/replenisher.go` |
-| 槽位激活 | `internal/node/hydrator/service.go` `HydrateSlot` |
+| 槽位激活 | `internal/node/hydrator/activation.go` `ActivateSlot` |
 | gVisor 驱动 | `internal/node/hydrator/driver_gvisor.go` |
 | Carrier 监听 | `internal/node/hydrator/watcher.go` |
-| Arena 分级管理 | `internal/node/arena/manager.go` `PrepareRestoreView` |
+| Arena 分级管理 | `internal/node/arena/restore_view.go` `PrepareRestoreView` |
 | 缺页读取 | `internal/node/arena/lazy_reader.go` |
 | FUSE 文件系统 | `internal/node/arena/arenafs_linux.go` |
 | Redis 存储 | `internal/store/redis.go` |
 | OCI 参数重写 | `crates/kontinue-runsc/src/main.rs` |
-| 初始化与冻结 | `crates/ktd/src/lib.rs` |
+| 初始化与冻结 | `crates/ktd/src/lifecycle.rs` |
 | 生命周期示例 | `examples/demo_lifecycle.py` |
 
 ---

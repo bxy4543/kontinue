@@ -30,7 +30,7 @@ func (s *Server) BuildGoldenTemplate(ctx context.Context, req CreateTemplateRequ
 	}
 	defer unlock()
 	now := time.Now().UTC()
-	t := &store.TemplateRecord{TenantID: tenantID(ctx), TemplateID: req.TemplateID, Name: req.Name, BaseImage: req.BaseImage, Tier: req.Tier, Version: 1, WarmupScript: req.WarmupScript, PinInL1Tmpfs: req.PinInL1Tmpfs, TraceHotPages: req.TraceHotPages, Phase: "Allocating", BuildLogs: []string{"build requested"},
+	t := &store.TemplateRecord{TenantID: tenantID(ctx), TemplateID: req.TemplateID, Name: req.Name, BaseImage: req.BaseImage, Tier: req.Tier, Version: 1, WarmupScript: req.WarmupScript, PinInL1Tmpfs: req.PinInL1Tmpfs, Phase: "Allocating", BuildLogs: []string{"build requested"},
 		Build: &store.TemplateBuild{SnapshotID: "snap-golden-" + randHex(12), LifecycleID: "life-" + randHex(12), AccessToken: "warmup-" + randHex(16), BootstrapToken: "boot-" + randHex(16), StartedAt: now}}
 	if err := s.cfg.Meta.CreateTemplate(ctx, t); err != nil {
 		return nil, err
@@ -66,7 +66,6 @@ func (s *Server) RebuildGoldenTemplate(ctx context.Context, templateID string, r
 		t.Tier = req.Tier
 	}
 	t.PinInL1Tmpfs = req.PinInL1Tmpfs
-	t.TraceHotPages = req.TraceHotPages
 	if t.Version == 0 {
 		t.Version = 1
 	}
@@ -290,7 +289,7 @@ func (s *Server) advanceTemplateBuild(ctx context.Context, t *store.TemplateReco
 func (s *Server) captureTemplate(ctx context.Context, t *store.TemplateRecord) error {
 	b := t.Build
 	prep := &protocol.PrepareCheckpointRequest{SandboxID: "builder-" + t.TemplateID, ExecutionID: 1, LifecycleID: b.LifecycleID, SlotID: b.Slot.SlotID, PodNamespace: b.Slot.PodNamespace, PodName: b.Slot.PodName, PodIP: b.Slot.PodIP,
-		TargetSnapshotID: b.SnapshotID, Kind: protocol.SnapshotKindGoldenTemplate, TemplateID: t.TemplateID, BaseImage: t.BaseImage, BootstrapToken: b.BootstrapToken, TraceHotPages: t.TraceHotPages}
+		TargetSnapshotID: b.SnapshotID, Kind: protocol.SnapshotKindGoldenTemplate, TemplateID: t.TemplateID, BaseImage: t.BaseImage, BootstrapToken: b.BootstrapToken}
 	_, err := s.withSnapshotClaim(ctx, prep, t.TenantID, func(c store.SnapshotCapture) (*store.SnapshotRecord, error) {
 		return s.publishCheckpoint(ctx, prep, c, b.Slot.NodeID, b.Slot.NodeIP, b.Slot.NodeGRPCAddr, b.PeerAddr, checkpointCaptureIfMissing, checkpointDefaults{tier: b.Slot.Tier})
 	})

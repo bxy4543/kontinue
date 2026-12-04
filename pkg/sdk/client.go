@@ -62,13 +62,12 @@ type SandboxPage struct {
 }
 
 type TemplateCreateOptions struct {
-	TemplateID    string `json:"templateId,omitempty"`
-	Name          string `json:"name"`
-	BaseImage     string `json:"baseImage"`
-	WarmupScript  string `json:"warmupScript,omitempty"`
-	Tier          string `json:"tier,omitempty"`
-	PinInL1Tmpfs  bool   `json:"pinInL1Tmpfs"`
-	TraceHotPages bool   `json:"traceHotPages"`
+	TemplateID   string `json:"templateId,omitempty"`
+	Name         string `json:"name"`
+	BaseImage    string `json:"baseImage"`
+	WarmupScript string `json:"warmupScript,omitempty"`
+	Tier         string `json:"tier,omitempty"`
+	PinInL1Tmpfs bool   `json:"pinInL1Tmpfs"`
 }
 
 type Template struct {

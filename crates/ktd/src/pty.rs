@@ -29,10 +29,11 @@ const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 #[cfg(any(target_os = "linux", test))]
 pub fn accept_key(client_key: &str) -> String {
-    let mut material = Vec::with_capacity(client_key.len() + WS_GUID.len());
-    material.extend_from_slice(client_key.as_bytes());
-    material.extend_from_slice(WS_GUID.as_bytes());
-    base64_encode(&sha1(&material))
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha1::{Digest, Sha1};
+
+    let digest = Sha1::new().chain_update(client_key).chain_update(WS_GUID).finalize();
+    STANDARD.encode(digest)
 }
 
 #[cfg(target_os = "linux")]
@@ -341,7 +342,7 @@ pub fn serve(
     if key.is_empty() {
         return write_http(&mut stream, 400, br#"{"error":"missing Sec-WebSocket-Key"}"#);
     }
-    let params = parse_query(query);
+    let params = crate::http::parse_query(query);
     let session = if let Some(raw_pid) = params.get("pid") {
         let pid = match raw_pid.parse::<u32>() {
             Ok(pid) => pid,
@@ -446,38 +447,6 @@ fn select_protocol(headers: &HashMap<String, String>) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn parse_query(query: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        out.insert(percent_decode(k), percent_decode(v));
-    }
-    out
-}
-
-#[cfg(target_os = "linux")]
-fn percent_decode(raw: &str) -> String {
-    let bytes = raw.replace('+', " ").into_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-#[cfg(target_os = "linux")]
 fn read_frame(reader: &mut impl std::io::BufRead) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut hdr = [0u8; 2];
     if reader.read_exact(&mut hdr).is_err() {
@@ -548,90 +517,6 @@ fn write_http(stream: &mut TcpStream, code: u16, body: &[u8]) -> io::Result<()> 
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h = [
-        0x6745_2301u32,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let bit_len = (data.len() as u64).saturating_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.chunks(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
-        for i in 0..80 {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn base64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    let mut i = 0;
-    while i + 3 <= data.len() {
-        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | data[i + 2] as u32;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        out.push(TABLE[(n & 63) as usize] as char);
-        i += 3;
-    }
-    if i < data.len() {
-        let remain = data.len() - i;
-        let mut n = (data[i] as u32) << 16;
-        if remain == 2 {
-            n |= (data[i + 1] as u32) << 8;
-        }
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        if remain == 2 {
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
-            out.push('=');
-        } else {
-            out.push('=');
-            out.push('=');
-        }
-    }
-    out
 }
 
 #[cfg(test)]

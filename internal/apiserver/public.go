@@ -124,7 +124,6 @@ type templateResponse struct {
 	Version          int               `json:"version"`
 	Tags             map[string]string `json:"tags,omitempty"`
 	PinInL1Tmpfs     bool              `json:"pinInL1Tmpfs"`
-	TraceHotPages    bool              `json:"traceHotPages"`
 	Phase            string            `json:"phase"`
 	GoldenSnapshotID string            `json:"goldenSnapshotId,omitempty"`
 	CreatedAt        time.Time         `json:"createdAt"`
@@ -140,7 +139,6 @@ func publicTemplate(r *store.TemplateRecord) templateResponse {
 		Version:          r.Version,
 		Tags:             maps.Clone(r.Tags),
 		PinInL1Tmpfs:     r.PinInL1Tmpfs,
-		TraceHotPages:    r.TraceHotPages,
 		Phase:            r.Phase,
 		GoldenSnapshotID: r.GoldenSnapshotID,
 		CreatedAt:        r.CreatedAt.UTC(),

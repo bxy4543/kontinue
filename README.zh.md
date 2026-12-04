@@ -38,7 +38,7 @@ Kontinue 在每个节点维护一个 **Carrier Pod 热池**。池里的通用 Po
 
 **节点上有没有可用的 Carrier Pod？** Kontinue 通过 Kubernetes API 在后台维护一批通用 Carrier Pod。每个空闲 Carrier 都已经有自己的 Pod IP 和网络命名空间。API Server 通过 Redis 预留其中一个。命中 Carrier 池就省去了创建 Pod 和配置网络的等待时间。如果没有合适的空闲 Carrier，请求可能需要等待新 Pod 就绪。
 
-**节点从哪里读取快照？** 即使分配到了空闲 Carrier，节点也可能需要跨网络读取快照。[Arena](internal/node/arena/manager.go) 根据数据所在的位置，为 gVisor 准备恢复所需的文件。
+**节点从哪里读取快照？** 即使分配到了空闲 Carrier，节点也可能需要跨网络读取快照。[Arena](internal/node/arena/restore_view.go) 根据数据所在的位置，为 gVisor 准备恢复所需的文件。
 
 | 数据位置 | 节点如何恢复 |
 | --- | --- |
@@ -46,7 +46,7 @@ Kontinue 在每个节点维护一个 **Carrier Pod 热池**。池里的通用 Po
 | L2 · 本机磁盘 | 所需数据块都在本地内容寻址存储（CAS）中。节点按清单将它们还原成快照文件。 |
 | L3 · 其他节点或对象存储 | 节点从远端补齐缺失的数据。使用 ArenaFS 时，gVisor 可以在全部内存页到齐前开始恢复。应用稍后访问尚未加载的页面时，仍可能等待网络读取。 |
 
-默认配置下，[节点守护进程](internal/node/hydrator/service.go)在 Carrier 的网络命名空间中通过 `runsc restore` 恢复沙箱。沙箱内的 [`ktd`](crates/ktd) 是 PID 1，负责设置新实例的身份、凭据和环境变量，再让应用继续执行。此时两个沙箱都能查询构建模板时的索引，修改各自的计数器也互不影响。
+默认配置下，[节点守护进程](internal/node/hydrator/activation.go)在 Carrier 的网络命名空间中通过 `runsc restore` 恢复沙箱。沙箱内的 [`ktd`](crates/ktd) 是 PID 1，负责设置新实例的身份、凭据和环境变量，再让应用继续执行。此时两个沙箱都能查询构建模板时的索引，修改各自的计数器也互不影响。
 
 下文的[首条命令测试](#性能测试)同时命中了 Carrier 池和 L1 缓存。计时仍然包含节点选址、进程恢复、实例激活，以及首条命令的请求和响应。
 

@@ -466,11 +466,10 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	// 1. Build Golden Memory Template (Warmup -> Kubelet /checkpoint -> L1 Pin)
 	// =========================================================================
 	tplReqBody, _ := json.Marshal(apiserver.CreateTemplateRequest{
-		Name:          "python-agent-v1",
-		BaseImage:     "ghcr.io/lingdie/kontinue/python-agent:dev",
-		WarmupScript:  "printf 'baked-in-golden-memory' > ./golden_marker.txt",
-		PinInL1Tmpfs:  true,
-		TraceHotPages: true,
+		Name:         "python-agent-v1",
+		BaseImage:    "ghcr.io/lingdie/kontinue/python-agent:dev",
+		WarmupScript: "printf 'baked-in-golden-memory' > ./golden_marker.txt",
+		PinInL1Tmpfs: true,
 	})
 	tplResp, err := httpClient.Post(apiHTTP.URL+"/v1/templates", "application/json", bytes.NewReader(tplReqBody))
 	if err != nil {

@@ -69,7 +69,6 @@ type TemplateRecord struct {
 	WarmupScript     string                `json:"warmupScript,omitempty"`
 	Tier             string                `json:"tier"`
 	PinInL1Tmpfs     bool                  `json:"pinInL1Tmpfs"`
-	TraceHotPages    bool                  `json:"traceHotPages"`
 	Phase            string                `json:"phase"`
 	Version          int                   `json:"version"`
 	Tags             map[string]string     `json:"tags,omitempty"`
