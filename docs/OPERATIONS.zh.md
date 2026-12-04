@@ -94,7 +94,7 @@ AWS SDK 通过凭据缓存为每次请求获取签名凭据。可使用工作负
 
 ## 在 Kubernetes 上分叉沙箱
 
-连接中断后重试 `POST /v1/sandboxes/{id}/fork` 时，使用原来的 `Idempotency-Key`，API 会返回原来的分支标识。每次新分叉为匹配的订阅记录一个 `sandbox.forked` 事件，API 恢复后也遵循这个规则。接收方可以按事件 ID 去重。从旧版分叉通知处理逻辑升级时，先完成在途分叉并切换全部 API 副本，再恢复流量。
+连接中断后重试 `POST /v1/sandboxes/{id}/fork` 时，使用原来的 `Idempotency-Key`，API 会返回原来的分支标识。每次新分叉为匹配的订阅记录一个 `sandbox.forked` 事件，API 恢复后也遵循这个规则。接收方可以按事件 ID 去重。
 
 默认每个新 fork 请求最多创建 64 个子沙箱，可通过 `--max-fork-children` 调整。超限请求在占用名称和捕获父沙箱之前返回 HTTP 422。调低上限后，已受理的操作和携带原幂等键的重试仍可完成。每个 API 副本默认在并发的 fork 请求之间合计最多并行处理 8 个分支，可按工作节点容量设置 `--fork-parallelism`。
 

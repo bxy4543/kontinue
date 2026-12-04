@@ -243,6 +243,7 @@ pub const WORKLOAD_GID: u32 = 1000;
 pub fn prepare_workload_home() {
     let _ = fs::create_dir_all("/root");
     let _ = fs::create_dir_all("/tmp");
+    // SAFETY: Both paths are static NUL-terminated strings.
     unsafe {
         libc::chown(c"/root".as_ptr(), WORKLOAD_UID, WORKLOAD_GID);
         libc::chmod(c"/root".as_ptr(), 0o755);
@@ -266,9 +267,11 @@ pub struct SpawnGuard {
 impl Drop for SpawnGuard {
     fn drop(&mut self) {
         if self.parent_fd >= 0 {
+            // SAFETY: A nonnegative descriptor is still owned by this guard.
             unsafe { libc::close(self.parent_fd) };
         }
         if self.child_fd >= 0 {
+            // SAFETY: The child end is distinct and remains owned by this guard.
             unsafe { libc::close(self.child_fd) };
         }
     }
@@ -290,12 +293,17 @@ impl SpawnGuard {
 #[cfg(target_os = "linux")]
 pub fn begin_spawn_guard() -> Result<SpawnGuard, String> {
     let mut fds = [0; 2];
-    if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) } != 0 {
+    // SAFETY: fds has writable space for both descriptors.
+    if unsafe {
+        libc::socketpair(
+            libc::AF_UNIX,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
+            0,
+            fds.as_mut_ptr(),
+        )
+    } != 0
+    {
         return Err(format!("socketpair: {}", std::io::Error::last_os_error()));
-    }
-    unsafe {
-        libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
     }
     Ok(SpawnGuard {
         parent_fd: fds[0],
@@ -342,6 +350,7 @@ pub fn finish_spawn_in_child(notify_fd: i32) -> Result<(), String> {
     const CAP_SYS_PTRACE: u32 = 19;
     const CAP_MKNOD: u32 = 27;
     const CAP_SETFCAP: u32 = 31;
+    // SAFETY: This runs in the child. The optional socket is inherited from the spawn guard and each syscall borrows only live stack data.
     unsafe {
         for cap in [
             CAP_SYS_PTRACE,
@@ -414,12 +423,14 @@ pub fn supervise_spawn_guard(parent_fd: i32) {
         return;
     }
     let listener = recv_listener(parent_fd).ok().flatten();
+    // SAFETY: take_parent_fd transferred ownership to this supervisor.
     unsafe { libc::close(parent_fd) };
     let Some(listener) = listener else {
         return;
     };
     loop {
         let mut notif = SeccompNotif::zeroed();
+        // SAFETY: notif is a writable structure matching the ioctl request.
         let rc = unsafe { libc::ioctl(listener, NOTIF_RECV as _, &mut notif) };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
@@ -439,6 +450,7 @@ pub fn supervise_spawn_guard(parent_fd: i32) {
                 SECCOMP_USER_NOTIF_FLAG_CONTINUE
             },
         };
+        // SAFETY: resp has the kernel response layout and lives through the call.
         if unsafe { libc::ioctl(listener, NOTIF_SEND as _, &resp) } != 0 && !deny {
             let fallback = SeccompNotifResp {
                 id: notif.id,
@@ -446,9 +458,11 @@ pub fn supervise_spawn_guard(parent_fd: i32) {
                 error: libc::EPERM,
                 flags: 0,
             };
+            // SAFETY: fallback has the same layout and lifetime as resp.
             let _ = unsafe { libc::ioctl(listener, NOTIF_SEND as _, &fallback) };
         }
     }
+    // SAFETY: The supervisor owns the descriptor received from the child.
     unsafe { libc::close(listener) };
 }
 
@@ -571,6 +585,7 @@ fn install_filter(filter: &[libc::sock_filter], flags: libc::c_ulong) -> Result<
         len: filter.len() as u16,
         filter: filter.as_ptr() as *mut libc::sock_filter,
     };
+    // SAFETY: prog borrows the filter slice only for this synchronous call.
     let rc = unsafe { libc::syscall(libc::SYS_seccomp, SECCOMP_SET_MODE_FILTER, flags, &prog) };
     if rc < 0 {
         Err(format!("{}", std::io::Error::last_os_error()))
@@ -598,13 +613,19 @@ fn send_fd(sock: i32, fd: i32) -> Result<(), String> {
         iov_base: byte.as_mut_ptr() as *mut libc::c_void,
         iov_len: 1,
     };
-    let mut cbuf = [0u8; 64];
+    let mut cbuf = [0usize; 8];
+    // SAFETY: An empty msghdr permits null pointers and zero lengths.
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
+    // SAFETY: The payload is one fixed-size descriptor.
     let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<i32>() as libc::c_uint) } as usize;
     msg.msg_control = cbuf.as_mut_ptr() as *mut libc::c_void;
+    if space > std::mem::size_of_val(&cbuf) {
+        return Err("descriptor exceeds control buffer".into());
+    }
     msg.msg_controllen = space as _;
+    // SAFETY: The aligned control buffer fits the header and one descriptor. Both buffers live through sendmsg.
     unsafe {
         let hdr = libc::CMSG_FIRSTHDR(&msg);
         if hdr.is_null() {
@@ -628,25 +649,40 @@ fn recv_listener(sock: i32) -> Result<Option<i32>, String> {
         iov_base: byte.as_mut_ptr() as *mut libc::c_void,
         iov_len: 1,
     };
-    let mut cbuf = [0u8; 64];
+    let mut cbuf = [0usize; 8];
+    // SAFETY: An empty msghdr permits null pointers and zero lengths.
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = cbuf.as_mut_ptr() as *mut libc::c_void;
-    msg.msg_controllen = cbuf.len() as _;
-    let n = unsafe { libc::recvmsg(sock, &mut msg, 0) };
-    if n <= 0 {
+    // SAFETY: Limit reception to a single descriptor, including the aligned header.
+    msg.msg_controllen = unsafe { libc::CMSG_LEN(std::mem::size_of::<i32>() as _) } as _;
+    // SAFETY: The iovec and aligned control storage remain writable for the call.
+    let n = unsafe { libc::recvmsg(sock, &mut msg, libc::MSG_CMSG_CLOEXEC) };
+    if n < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    if n == 0 {
         return Ok(None);
     }
-    if byte[0] == 0 {
-        return Ok(None);
-    }
+    // SAFETY: Check the kernel header and payload length before reading the aligned descriptor.
     unsafe {
         let hdr = libc::CMSG_FIRSTHDR(&msg);
         if hdr.is_null() {
             return Ok(None);
         }
-        Ok(Some(*(libc::CMSG_DATA(hdr) as *const i32)))
+        if (*hdr).cmsg_level != libc::SOL_SOCKET
+            || (*hdr).cmsg_type != libc::SCM_RIGHTS
+            || (*hdr).cmsg_len as usize != libc::CMSG_LEN(std::mem::size_of::<i32>() as _) as usize
+        {
+            return Err("invalid descriptor control message".into());
+        }
+        let fd = *(libc::CMSG_DATA(hdr) as *const i32);
+        if byte[0] != 1 || msg.msg_flags & libc::MSG_CTRUNC != 0 {
+            libc::close(fd);
+            return Err("invalid descriptor notification".into());
+        }
+        Ok(Some(fd))
     }
 }
 
@@ -665,6 +701,7 @@ fn clone3_requests_user_ns(notif: &SeccompNotif) -> bool {
         iov_base: ptr as *mut libc::c_void,
         iov_len: 8,
     };
+    // SAFETY: The local iovec covers flags. The kernel validates the remote address in the target process.
     let n = unsafe { libc::process_vm_readv(notif.pid as libc::pid_t, &local, 1, &remote, 1, 0) };
     if n != 8 {
         return true;
@@ -703,6 +740,22 @@ pub fn reap_orphans_once() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn transfer_one_owned_descriptor() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::net::UnixStream;
+        let (sender, receiver) = UnixStream::pair().unwrap();
+        let file = std::fs::File::open("/dev/null").unwrap();
+        send_fd(sender.as_raw_fd(), file.as_raw_fd()).unwrap();
+        let fd = recv_listener(receiver.as_raw_fd()).unwrap().unwrap();
+        // SAFETY: recvmsg created a fresh descriptor owned by this test.
+        let received = unsafe { OwnedFd::from_raw_fd(fd) };
+        assert_ne!(received.as_raw_fd(), file.as_raw_fd());
+        drop(sender);
+        assert_eq!(recv_listener(receiver.as_raw_fd()).unwrap(), None);
+    }
 
     #[test]
     fn parse_proc_ipv4_and_skip_loopback_remote() {

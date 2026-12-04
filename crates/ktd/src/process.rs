@@ -142,6 +142,7 @@ impl KtdService {
         };
         let child_fd = spawn_guard.child_fd();
         #[cfg(unix)]
+        // SAFETY: The spawn guard keeps the inherited socket open until spawn returns.
         unsafe {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
@@ -355,6 +356,7 @@ fn terminate_child_group(child: &mut Child) {
     {
         // Hydrator commands run in their own process group. Kill descendants
         // too so inherited stdout/stderr pipes cannot keep the request open.
+        // SAFETY: The child owns the process group created before exec and has not been reaped.
         unsafe {
             let _ = libc::kill(-(child.id() as i32), libc::SIGKILL);
         }

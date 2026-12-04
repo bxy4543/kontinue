@@ -185,27 +185,37 @@ def check_pager_heartbeat(node, available):
     assert hb.get("remoteMemoryRestore") is available, node
 
 
+def worker_events(node):
+    pod = kubectl(
+        "-n",
+        "kontinue-system",
+        "get",
+        "pods",
+        "-l",
+        "app=kontinued",
+        "--field-selector",
+        "spec.nodeName=" + node,
+        "-o",
+        "name",
+    )
+    for line in kubectl("-n", "kontinue-system", "logs", pod).splitlines():
+        if line.startswith("{"):
+            yield json.loads(line)
+
+
 def prove_adoption(sb, marker, node, initial, memory_mib=8):
     def check():
         assert read_marker(sb) == marker, "guest RAM marker changed"
         route = json.loads(redis("GET", "kt:route:" + sb["sandboxId"]) or "{}")
         assert route.get("ownerKey") and route["executionId"] == initial["executionId"], route
         assert redis("HGET", route["ownerKey"], "state") == "ready"
-        logs = kubectl(
-            "-n",
-            "kontinue-system",
-            "get",
-            "pods",
-            "-l",
-            "app=kontinued",
-            "--field-selector",
-            "spec.nodeName=" + node,
-            "-o",
-            "name",
-        )
-        assert (
-            f"adopted slot {initial['slot']} sandbox {sb['sandboxId']} generation {initial['executionId']}"
-            in kubectl("-n", "kontinue-system", "logs", logs)
+        assert any(
+            event.get("msg") == "adopted slot"
+            and event.get("slot_id") == initial["slot"]
+            and event.get("sandbox_id") == sb["sandboxId"]
+            and event.get("execution_id") == initial["executionId"]
+            and event.get("container_id") == initial["containerId"]
+            for event in worker_events(node)
         )
 
     eventually(check)
@@ -251,20 +261,9 @@ def recover_with_delayed_runtime(sb, node, rec, marker):
             prove_adoption(peer, peer_marker, node, peer_rec)
 
             def withheld():
-                pod = kubectl(
-                    "-n",
-                    "kontinue-system",
-                    "get",
-                    "pod",
-                    "-l",
-                    "app=kontinued",
-                    "--field-selector",
-                    "spec.nodeName=" + node,
-                    "-o",
-                    "name",
-                )
-                assert "reconcile slot " + rec["slot"] + ":" in kubectl(
-                    "-n", "kontinue-system", "logs", pod
+                assert any(
+                    event.get("msg") == "reconcile slot" and event.get("slot_id") == rec["slot"]
+                    for event in worker_events(node)
                 )
                 assert not redis("GET", "kt:route:" + sb["sandboxId"])
                 assert api(sb)["state"] == "RUNNING"

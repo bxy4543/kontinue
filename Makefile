@@ -58,7 +58,7 @@ lint:
 	$(GO) vet ./...
 	staticcheck ./...
 	$(CARGO) fmt --all -- --check
-	$(CARGO) clippy --locked --workspace --all-targets -- -D warnings
+	$(CARGO) clippy --locked --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
 	npm --prefix sdk/typescript run lint
 	python3 hack/check-manifests.py
 

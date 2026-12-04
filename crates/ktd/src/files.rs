@@ -160,6 +160,7 @@ fn run_helper(
         cmd.arg(secondary);
     }
     #[cfg(unix)]
+    // SAFETY: The hook captures no borrowed state and changes credentials only in the child.
     unsafe {
         use std::os::unix::process::CommandExt;
         cmd.pre_exec(|| crate::platform::enter_workload_identity().map_err(io::Error::other));

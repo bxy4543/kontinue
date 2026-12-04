@@ -327,6 +327,7 @@ fn restore_child_usage() -> BTreeMap<String, String> {
     if unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, usage.as_mut_ptr()) } != 0 {
         return BTreeMap::new();
     }
+    // SAFETY: The error branch returned before this read.
     let usage = unsafe { usage.assume_init() };
     let micros = |t: libc::timeval| i128::from(t.tv_sec) * 1_000_000 + i128::from(t.tv_usec);
     [

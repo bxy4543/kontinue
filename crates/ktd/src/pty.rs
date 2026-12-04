@@ -80,6 +80,7 @@ impl PtyProcess {
 
         let mut master: libc::c_int = -1;
         let mut slave: libc::c_int = -1;
+        // SAFETY: openpty writes two descriptors. All optional arguments are null.
         if unsafe {
             libc::openpty(
                 &mut master,
@@ -98,21 +99,18 @@ impl PtyProcess {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        unsafe {
-            libc::ioctl(master, libc::TIOCSWINSZ, &winsz);
-            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+        // SAFETY: Successful openpty transfers two distinct open descriptors.
+        let (master_write, slave) =
+            unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+        // SAFETY: Both descriptors are live and the kernel copies winsz synchronously.
+        if unsafe {
+            libc::ioctl(master, libc::TIOCSWINSZ, &winsz) < 0
+                || libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) < 0
+                || libc::fcntl(slave.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0
+        } {
+            return Err(io::Error::last_os_error());
         }
-
-        let mut guard = match super::platform::begin_spawn_guard() {
-            Ok(g) => g,
-            Err(e) => {
-                unsafe {
-                    libc::close(master);
-                    libc::close(slave);
-                }
-                return Err(io::Error::other(e));
-            }
-        };
+        let mut guard = super::platform::begin_spawn_guard().map_err(io::Error::other)?;
         let child_fd = guard.child_fd();
         let mut cmd = Command::new(&argv[0]);
         if argv.len() > 1 {
@@ -131,27 +129,23 @@ impl PtyProcess {
         }
         cmd.env_remove("KTD_BOOTSTRAP_TOKEN");
         cmd.env_remove("KTD_INITIAL_ACCESS_TOKEN");
-        let tty_fd = unsafe {
-            let s_in = libc::dup(slave);
-            let s_out = libc::dup(slave);
-            let s_err = libc::dup(slave);
-            libc::close(slave);
-            cmd.stdin(Stdio::from_raw_fd(s_in));
-            cmd.stdout(Stdio::from_raw_fd(s_out));
-            cmd.stderr(Stdio::from_raw_fd(s_err));
-            s_in
-        };
+        cmd.stdin(Stdio::from(slave.try_clone()?));
+        cmd.stdout(Stdio::from(slave.try_clone()?));
+        cmd.stderr(Stdio::from(slave));
+        // SAFETY: Command installs the slave on stdin before the hook runs.
+        // The spawn guard keeps the child socket open across fork.
         unsafe {
             cmd.pre_exec(move || {
                 if libc::setsid() < 0 {
                     return Err(io::Error::last_os_error());
                 }
-                let _ = libc::ioctl(tty_fd, libc::TIOCSCTTY, 1);
+                if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 1) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 super::platform::finish_spawn_in_child(child_fd).map_err(io::Error::other)
             });
         }
 
-        let master_write = unsafe { File::from_raw_fd(master) };
         let master_read = master_write.try_clone()?;
         svc.enter_foreground_wait();
         let mut child = match cmd.spawn() {
@@ -213,6 +207,7 @@ impl PtyProcess {
             if self.stop.load(Ordering::Acquire) {
                 break;
             }
+            // SAFETY: fds holds one writable entry and master_read keeps its descriptor open.
             let rc = unsafe { libc::poll(fds.as_mut_ptr(), 1, 100) };
             if rc < 0 {
                 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
@@ -345,8 +340,9 @@ impl PtyProcess {
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             };
-            unsafe {
-                libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &winsz);
+            // SAFETY: The locked master and winsz both live through the ioctl.
+            if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &winsz) } < 0 {
+                return Err(io::Error::last_os_error());
             }
             return Ok(());
         }
@@ -359,6 +355,7 @@ impl PtyProcess {
 
     fn kill(&self) {
         self.stop.store(true, Ordering::Release);
+        // SAFETY: The session PID comes from a spawned child. Negative PID targets its process group.
         unsafe {
             let _ = libc::kill(-(self.pid as libc::pid_t), libc::SIGKILL);
             let _ = libc::kill(self.pid as libc::pid_t, libc::SIGKILL);

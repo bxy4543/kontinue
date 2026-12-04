@@ -352,7 +352,7 @@ kontinue/
 
 ## 租户凭证与生命周期归属权
 
-Kind 部署会将 `kontinue-api-credentials` 挂载到 API Server 中，其中的 `tenants.json` 保存了租户名到 Bearer 凭证的映射。发起生命周期与模板请求时，需在 `Authorization` 请求头中提供对应租户的 Bearer 凭证。Kind 引导脚本会在首次部署时为 `local` 租户生成随机凭证；修改 Secret 中的租户条目并滚动更新 API Server 即可变更访问权限。`trace-token` 键用于授权访问 API 与网关的管理链路追踪端点。`ktctl` 在发起生命周期请求时读取 `KONTINUE_TENANT_TOKEN`，在采集链路追踪时读取 `KONTINUE_TRACE_TOKEN`。
+Kind 部署会将 `kontinue-api-credentials` 挂载到 API Server 中，其中的 `tenants.json` 保存了租户名到非空 Bearer 凭证数组的映射。发起生命周期与模板请求时，需在 `Authorization` 请求头中提供对应租户的 Bearer 凭证。Kind 引导脚本会在首次部署时为 `local` 租户生成随机凭证；修改 Secret 中的租户条目并滚动更新 API Server 即可变更访问权限。`trace-token` 键用于授权访问 API 与网关的管理链路追踪端点。`ktctl` 在发起生命周期请求时读取 `KONTINUE_TENANT_TOKEN`，在采集链路追踪时读取 `KONTINUE_TRACE_TOKEN`。
 
 PostgreSQL 在沙箱与模板记录上持久化保存了归属租户；历史未标记归属者的记录默认归属于 `local`。分叉出的子沙箱继承其父沙箱的所属租户。创建请求携带的幂等键（Idempotency-Key）作用域限定在“租户 + 沙箱记录生命周期”之内：即使在 API 实例替换重启后，完全一致的重试请求仍可找回原始凭证，而参数变更的请求则会触发冲突错误。创建与分叉接口会签发沙箱凭证；元数据查询、挂起与恢复接口则不返回凭证。
 
