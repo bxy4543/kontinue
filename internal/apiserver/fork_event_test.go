@@ -17,15 +17,25 @@ func TestForkEventRecoveryKeepsOriginalBranchIdentities(t *testing.T) {
 		ctx := context.Background()
 		op := "fork-" + randHex(12)
 		ids := []string{op + "-one", op + "-two", op + "-three"}
-		source := &store.SandboxRecord{SandboxID: op, TenantID: op, State: store.SandboxStateSuspended,
-			PendingFork: &store.PendingFork{ForkReceipt: store.ForkReceipt{OperationID: op, ChildIDs: ids}}}
+		source := &store.SandboxRecord{
+			SandboxID:   op,
+			TenantID:    op,
+			State:       store.SandboxStateSuspended,
+			PendingFork: &store.PendingFork{ForkReceipt: store.ForkReceipt{OperationID: op, ChildIDs: ids}},
+		}
 		if err := meta.CreateSandbox(ctx, source); err != nil {
 			t.Fatal(err)
 		}
 		defer meta.DeleteSandbox(ctx, source.SandboxID)
 		children := make([]*store.SandboxRecord, len(ids))
 		for i, id := range ids {
-			children[i] = &store.SandboxRecord{SandboxID: id, TenantID: op, ForkOperationID: op, State: store.SandboxStateCreating, AccessToken: "private-credential"}
+			children[i] = &store.SandboxRecord{
+				SandboxID:       id,
+				TenantID:        op,
+				ForkOperationID: op,
+				State:           store.SandboxStateCreating,
+				AccessToken:     "private-credential",
+			}
 			defer meta.DeleteSandbox(ctx, id)
 		}
 		if err := meta.CommitFork(ctx, source, children); err != nil {

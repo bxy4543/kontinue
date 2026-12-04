@@ -1,8 +1,10 @@
-use crate::{KtdService,platform};
-use std::{fs};
-use std::path::{Path};
-use std::time::{Duration,Instant};
-use kt_protocol::{now_unix_nanos,FreezeRequest,FreezeResponse,HealthResponse,InitPayload,InitResponse};
+use crate::{platform, KtdService};
+use kt_protocol::{
+    now_unix_nanos, FreezeRequest, FreezeResponse, HealthResponse, InitPayload, InitResponse,
+};
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 impl KtdService {
     pub fn health(&self) -> HealthResponse {
@@ -35,7 +37,10 @@ impl KtdService {
     pub fn freeze(&self, req: FreezeRequest) -> Result<FreezeResponse, String> {
         // A disconnected freeze request can still be draining guest I/O when
         // the controller sends its compensating thaw. Order both transitions.
-        let _transition = self.checkpoint_transition.lock().map_err(|_| "poisoned checkpoint lock")?;
+        let _transition = self
+            .checkpoint_transition
+            .lock()
+            .map_err(|_| "poisoned checkpoint lock")?;
         let start = Instant::now();
         let wait_ms = if req.wait_in_flight_timeout > 0 {
             req.wait_in_flight_timeout as u64
@@ -84,7 +89,10 @@ impl KtdService {
     }
 
     pub fn thaw(&self) -> Result<(), String> {
-        let _transition = self.checkpoint_transition.lock().map_err(|_| "poisoned checkpoint lock")?;
+        let _transition = self
+            .checkpoint_transition
+            .lock()
+            .map_err(|_| "poisoned checkpoint lock")?;
         let mut g = self.state.lock().map_err(|_| "poisoned state lock")?;
         platform::set_cgroup_freeze(&self.cfg.workload_cgroup_dir, false)?;
         g.frozen = false;
@@ -92,7 +100,9 @@ impl KtdService {
     }
 
     pub fn apply_init(&self, payload: InitPayload) -> Result<InitResponse, (u16, String)> {
-        let _transition = self.checkpoint_transition.lock()
+        let _transition = self
+            .checkpoint_transition
+            .lock()
             .map_err(|_| (500u16, "poisoned checkpoint lock".to_string()))?;
         let local_now = now_unix_nanos();
         // Keep health from observing the new identity before HeldInit finishes.
@@ -182,5 +192,4 @@ impl KtdService {
             hostname_updated,
         })
     }
-
 }

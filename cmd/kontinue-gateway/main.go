@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +17,7 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "kontinue-gateway"))
 	var (
 		httpCert    = config.EnvString(flag.CommandLine, "http-cert-file", "PEM certificate chain for HTTPS", "KONTINUE_HTTP_CERT_FILE")
 		httpKey     = config.EnvString(flag.CommandLine, "http-key-file", "PEM private key for HTTPS", "KONTINUE_HTTP_KEY_FILE")
@@ -30,11 +31,13 @@ func main() {
 	flag.Parse()
 	serverTLS, err := config.HTTPServerTLS(*httpCert, *httpKey)
 	if err != nil {
-		log.Fatalf("configure HTTPS listener: %v", err)
+		slog.Error("configure HTTPS listener", "error", err)
+		os.Exit(1)
 	}
 	catalog, err := store.OpenRuntimeCatalog(*redisURL, *allowMemory)
 	if err != nil {
-		log.Fatalf("configure runtime catalog: %v", err)
+		slog.Error("configure runtime catalog", "error", err)
+		os.Exit(1)
 	}
 	defer catalog.Close()
 
@@ -43,13 +46,15 @@ func main() {
 
 	prov, err := telemetry.Setup(ctx, telemetry.Config{ServiceName: "kontinue-gateway"})
 	if err != nil {
-		log.Fatalf("telemetry setup: %v", err)
+		slog.Error("telemetry setup", "error", err)
+		os.Exit(1)
 	}
 	defer func() { _ = prov.Shutdown(context.Background()) }()
 
 	apiTLS, err := gateway.APIServerTLS(*apiURL, *apiCA)
 	if err != nil {
-		log.Fatalf("configure API server transport: %v", err)
+		slog.Error("configure API server transport", "error", err)
+		os.Exit(1)
 	}
 	gw := gateway.NewGateway(gateway.Config{
 		TraceCredentials: telemetry.OperatorCredentialsFromEnv(),
@@ -67,9 +72,10 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
-		log.Printf("kontinue-gateway listening on %s -> apiserver %s", *listenAddr, *apiURL)
+		slog.Info("listening", "address", *listenAddr, "api_url", *apiURL)
 		if err := config.ListenHTTP(httpSrv); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("gateway error: %v", err)
+			slog.Error("gateway error", "error", err)
+			os.Exit(1)
 		}
 	}()
 

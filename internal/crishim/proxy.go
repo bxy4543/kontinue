@@ -198,7 +198,7 @@ func (p *Proxy) ListContainers(ctx context.Context, req *runtimeapi.ListContaine
 	filtered := make([]*runtimeapi.Container, 0, len(resp.Containers))
 	for _, ctr := range resp.Containers {
 		// Only hide placeholder if the replacement container itself is managed inside CRI (subcontainer-swap mode).
-		// In standalone GVisorSandboxDriver mode, keeping the running placeholder visible keeps Kubelet PLEG & /checkpoint happy!
+		// In standalone GVisorSandboxDriver mode, keeping the running placeholder visible keeps Kubelet PLEG & /checkpoint happy.
 		if sm, hidden := p.mapper.IsHiddenPlaceholder(ctr.Id); hidden && presentInCRI[sm.ActiveContainerID] {
 			continue
 		}

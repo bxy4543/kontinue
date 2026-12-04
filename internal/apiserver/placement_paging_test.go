@@ -16,7 +16,11 @@ import (
 )
 
 func pagingFingerprint() protocol.CompatibilityFingerprint {
-	return protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc version fixture"}
+	return protocol.CompatibilityFingerprint{
+		Architecture:   "amd64",
+		CPUProfileHash: "cpu",
+		RunscVersion:   "runsc version fixture",
+	}
 }
 
 func TestMemoryPlacementDuringPagerOutage(t *testing.T) {
@@ -37,7 +41,11 @@ func TestMemoryPlacementDuringPagerOutage(t *testing.T) {
 			cat := store.NewMemoryRuntimeCatalog()
 			nodes := []protocol.NodeHeartbeat{{NodeID: "origin", Fingerprint: pagingFingerprint()}}
 			if tc.healthy {
-				nodes = append(nodes, protocol.NodeHeartbeat{NodeID: "target", Fingerprint: pagingFingerprint(), RemoteMemoryRestore: true})
+				nodes = append(nodes, protocol.NodeHeartbeat{
+					NodeID:              "target",
+					Fingerprint:         pagingFingerprint(),
+					RemoteMemoryRestore: true,
+				})
 			}
 			for _, node := range nodes {
 				if err := cat.UpsertNodeHeartbeat(ctx, node, time.Minute); err != nil {
@@ -48,14 +56,19 @@ func TestMemoryPlacementDuringPagerOutage(t *testing.T) {
 				}
 			}
 			probes := 0
-			req := PlacementRequest{RequiredFingerprint: pagingFingerprint(), SnapshotID: "snap", OriginNodeID: "origin", LifecycleID: "restore",
+			req := PlacementRequest{
+				RequiredFingerprint: pagingFingerprint(),
+				SnapshotID:          "snap",
+				OriginNodeID:        "origin",
+				LifecycleID:         "restore",
 				checkLocalRestore: func(_ context.Context, n protocol.NodeHeartbeat, snapshot string) (bool, error) {
 					probes++
 					if n.NodeID != "origin" || snapshot != "snap" {
 						t.Fatalf("unexpected probe of %s on %s", snapshot, n.NodeID)
 					}
 					return tc.local, tc.probeErr
-				}}
+				},
+			}
 			got, err := NewPlacementEngine(cat, nil).SelectAndClaimSlot(ctx, req)
 			if probes != tc.wantProbes {
 				t.Fatalf("got %d probes, want %d", probes, tc.wantProbes)
@@ -110,7 +123,11 @@ func TestDeleteDuringLocalRestoreProbe(t *testing.T) {
 		cat := store.NewMemoryRuntimeCatalog()
 		server := NewServer(ServerConfig{Meta: meta, Catalog: cat})
 		defer server.Close()
-		if err := cat.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: "worker", Fingerprint: pagingFingerprint(), GRPCAddr: lis.Addr().String()}, time.Minute); err != nil {
+		if err := cat.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
+			NodeID:      "worker",
+			Fingerprint: pagingFingerprint(),
+			GRPCAddr:    lis.Addr().String(),
+		}, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		slot := protocol.CarrierSlot{SlotID: "slot", NodeID: "worker"}
@@ -118,11 +135,27 @@ func TestDeleteDuringLocalRestoreProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := "local-check-" + randHex(6)
-		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: id, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, TotalMemoryBytes: 4096, Fingerprint: pagingFingerprint()}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        id,
+			TenantID:          localTenant,
+			Kind:              protocol.SnapshotKindPersistent,
+			TotalMemoryBytes:  4096,
+			Fingerprint:       pagingFingerprint(),
+		}); err != nil {
 			t.Fatal(err)
 		}
 		defer meta.DeleteSnapshot(context.Background(), id)
-		old := &store.SandboxRecord{SandboxID: id, TenantID: localTenant, ExecutionID: 3, LifecycleID: "previous", State: store.SandboxStateSuspended, ActiveSnapshotID: id}
+		old := &store.SandboxRecord{
+			SandboxID:        id,
+			TenantID:         localTenant,
+			ExecutionID:      3,
+			LifecycleID:      "previous",
+			State:            store.SandboxStateSuspended,
+			ActiveSnapshotID: id,
+		}
 		if err := meta.CreateSandbox(ctx, old); err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +174,13 @@ func TestDeleteDuringLocalRestoreProbe(t *testing.T) {
 		if err := server.DeleteSandbox(ctx, id); err != nil {
 			t.Fatalf("delete while local probe is pending: %v", err)
 		}
-		newer := &store.SandboxRecord{SandboxID: id, TenantID: localTenant, ExecutionID: 1, LifecycleID: "replacement", State: store.SandboxStateCreating}
+		newer := &store.SandboxRecord{
+			SandboxID:   id,
+			TenantID:    localTenant,
+			ExecutionID: 1,
+			LifecycleID: "replacement",
+			State:       store.SandboxStateCreating,
+		}
 		if err := meta.CreateSandbox(ctx, newer); err != nil {
 			t.Fatal(err)
 		}
@@ -173,10 +212,15 @@ func TestLocalRestoreOnWarmOnlyPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	probes := 0
-	req := PlacementRequest{RequiredFingerprint: pagingFingerprint(), SnapshotID: "snap", LifecycleID: "life", checkLocalRestore: func(context.Context, protocol.NodeHeartbeat, string) (bool, error) {
-		probes++
-		return true, nil
-	}}
+	req := PlacementRequest{
+		RequiredFingerprint: pagingFingerprint(),
+		SnapshotID:          "snap",
+		LifecycleID:         "life",
+		checkLocalRestore: func(context.Context, protocol.NodeHeartbeat, string) (bool, error) {
+			probes++
+			return true, nil
+		},
+	}
 	p := NewPlacementEngine(cat, nil)
 	first, err := p.SelectAndClaimSlot(ctx, req)
 	if err != nil || first.Slot.SlotID != "assigned" {

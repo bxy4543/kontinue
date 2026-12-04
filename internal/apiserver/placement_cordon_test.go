@@ -30,7 +30,10 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 			return
 		}
 		id := path.Base(r.URL.Path)
-		node := corev1.Node{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Node"}, ObjectMeta: metav1.ObjectMeta{Name: id}}
+		node := corev1.Node{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Node"},
+			ObjectMeta: metav1.ObjectMeta{Name: id},
+		}
 		node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 		switch id {
 		case "origin":
@@ -49,10 +52,10 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 		case "evict":
 			node.Spec.Taints = []corev1.Taint{{Key: "dedicated", Value: "kontinue-sandbox", Effect: corev1.TaintEffectNoExecute}}
 		case "missing":
-			http.Error(w, "missing", 404)
+			http.Error(w, "missing", http.StatusNotFound)
 			return
 		case "offline":
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(node)

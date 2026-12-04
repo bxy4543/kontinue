@@ -86,7 +86,15 @@ func (s *Server) withSnapshotClaim(ctx context.Context, prep *protocol.PrepareCh
 	if owner == "" {
 		owner = localTenant
 	}
-	capture := store.SnapshotCapture{SnapshotID: prep.TargetSnapshotID, SourceID: prep.SandboxID, TenantID: owner, LifecycleID: prep.LifecycleID, ExecutionID: prep.ExecutionID, SlotID: prep.SlotID, Kind: prep.Kind}
+	capture := store.SnapshotCapture{
+		SnapshotID:  prep.TargetSnapshotID,
+		SourceID:    prep.SandboxID,
+		TenantID:    owner,
+		LifecycleID: prep.LifecycleID,
+		ExecutionID: prep.ExecutionID,
+		SlotID:      prep.SlotID,
+		Kind:        prep.Kind,
+	}
 	published, err := s.cfg.Meta.ClaimSnapshot(ctx, capture)
 	if err != nil {
 		return nil, err

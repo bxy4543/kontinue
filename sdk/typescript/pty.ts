@@ -4,7 +4,7 @@ import { type Sandbox } from "./sandbox.ts"
 import { encodeBase64 } from "./encoding.ts"
 
 export type PtyCreateOptions = {
-  env?: Record<string,string>
+  env?: Record<string, string>
   cmd?: string
   args?: string[]
   command?: string
@@ -17,10 +17,19 @@ export type PtyCreateOptions = {
 }
 
 function base64Url(value: string): string {
-  return encodeBase64(new TextEncoder().encode(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return encodeBase64(new TextEncoder().encode(value))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "")
 }
 
-function ptyWebSocketURL(baseUrl: string, sandboxId: string, accessToken: string, options: PtyCreateOptions, pid?: number): { url: string; protocols: string[] } {
+function ptyWebSocketURL(
+  baseUrl: string,
+  sandboxId: string,
+  accessToken: string,
+  options: PtyCreateOptions,
+  pid?: number,
+): { url: string; protocols: string[] } {
   const url = new URL("/v1/pty", baseUrl)
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   if (pid !== undefined) {
@@ -35,7 +44,8 @@ function ptyWebSocketURL(baseUrl: string, sandboxId: string, accessToken: string
     url.searchParams.set("rows", String(options.rows ?? 24))
     if (options.cwd) url.searchParams.set("cwd", options.cwd)
     if (options.env) url.searchParams.set("envs", JSON.stringify(options.env))
-    if (options.timeoutMs !== undefined) url.searchParams.set("timeoutMs", String(options.timeoutMs))
+    if (options.timeoutMs !== undefined)
+      url.searchParams.set("timeoutMs", String(options.timeoutMs))
   }
   const authProtocol = `kontinue-auth.${base64Url(sandboxId)}.${base64Url(accessToken)}`
   return { url: url.toString(), protocols: [authProtocol, "kontinue"] }
@@ -63,9 +73,13 @@ export class PtySession {
       this.readyResolve = resolve
       this.readyReject = reject
     })
-    this.closedPromise = new Promise((resolve) => { this.closedResolve = resolve })
+    this.closedPromise = new Promise((resolve) => {
+      this.closedResolve = resolve
+    })
     socket.binaryType = "arraybuffer"
-    socket.onmessage = (event) => { void this.handleMessage(event.data) }
+    socket.onmessage = (event) => {
+      void this.handleMessage(event.data)
+    }
     socket.onerror = () => {
       const error = new Error("PTY WebSocket failed")
       if (!this.sawReady) this.readyReject(error)
@@ -113,13 +127,14 @@ export class PtySession {
   }
 
   private async handleMessage(raw: unknown): Promise<void> {
-    const data = raw instanceof ArrayBuffer
-      ? new Uint8Array(raw)
-      : raw instanceof Uint8Array
-        ? raw
-        : raw instanceof Blob
-          ? new Uint8Array(await raw.arrayBuffer())
-          : String(raw)
+    const data =
+      raw instanceof ArrayBuffer
+        ? new Uint8Array(raw)
+        : raw instanceof Uint8Array
+          ? raw
+          : raw instanceof Blob
+            ? new Uint8Array(await raw.arrayBuffer())
+            : String(raw)
     const text = typeof data === "string" ? data : new TextDecoder().decode(data)
     if (typeof data === "string" || text.startsWith("{")) {
       try {
@@ -164,8 +179,17 @@ export class Pty {
   }
 
   private async open(options: PtyCreateOptions, pid?: number): Promise<PtySession> {
-    if (!this.client.webSocket) throw new Error("PTY requires a WebSocket implementation in ClientOptions.webSocket or globalThis.WebSocket")
-    const connection = ptyWebSocketURL(this.client.gatewayUrl, this.sandbox.sandboxId, this.sandbox.accessToken, options, pid)
+    if (!this.client.webSocket)
+      throw new Error(
+        "PTY requires a WebSocket implementation in ClientOptions.webSocket or globalThis.WebSocket",
+      )
+    const connection = ptyWebSocketURL(
+      this.client.gatewayUrl,
+      this.sandbox.sandboxId,
+      this.sandbox.accessToken,
+      options,
+      pid,
+    )
     const socket = new this.client.webSocket(connection.url, connection.protocols)
     const session = new PtySession(socket, options)
     const socketError = socket.onerror

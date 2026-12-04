@@ -47,18 +47,37 @@ func (m *measuredForkStore) TryLeader(ctx context.Context, key string) (func(), 
 
 func TestForkLimitPreservesAcceptedWorkAndBoundsConcurrentReplays(t *testing.T) {
 	ctx := t.Context()
-	meta := &measuredForkStore{MetadataStore: store.NewMemoryMetadataStore(), started: make(chan struct{}, 6), release: make(chan struct{})}
+	meta := &measuredForkStore{
+		MetadataStore: store.NewMemoryMetadataStore(),
+		started:       make(chan struct{}, 6),
+		release:       make(chan struct{}),
+	}
 	original := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), MaxForkChildren: 3})
 	defer original.Close()
-	replacement := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), MaxForkChildren: 1, ForkParallelism: 2})
+	replacement := NewServer(ServerConfig{
+		Meta:            meta,
+		Catalog:         store.NewMemoryRuntimeCatalog(),
+		MaxForkChildren: 1,
+		ForkParallelism: 2,
+	})
 	defer replacement.Close()
 	requests := make(map[string]ForkSandboxRequest)
 	for _, label := range []string{"one", "two"} {
-		src := &store.SandboxRecord{SandboxID: "limit-parent-" + label, State: store.SandboxStateSuspended, ActiveSnapshotID: "base-" + label}
+		src := &store.SandboxRecord{
+			SandboxID:        "limit-parent-" + label,
+			State:            store.SandboxStateSuspended,
+			ActiveSnapshotID: "base-" + label,
+		}
 		if err := meta.CreateSandbox(ctx, src); err != nil {
 			t.Fatal(err)
 		}
-		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: src.ActiveSnapshotID}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+			TenantID:          "local",
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        src.ActiveSnapshotID,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		req := ForkSandboxRequest{Count: 3, RequestKey: "original"}

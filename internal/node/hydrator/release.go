@@ -81,7 +81,12 @@ func (s *Service) ReleaseSlot(ctx context.Context, req *protocol.ReleaseSlotRequ
 }
 
 func (s *Service) finishInterruptedRelease(ctx context.Context, st *activeSlotState) error {
-	req := &protocol.ReleaseSlotRequest{SlotID: st.Slot.SlotID, SandboxID: st.SandboxID, ExecutionID: st.ExecutionID, LifecycleID: st.LifecycleID}
+	req := &protocol.ReleaseSlotRequest{
+		SlotID:      st.Slot.SlotID,
+		SandboxID:   st.SandboxID,
+		ExecutionID: st.ExecutionID,
+		LifecycleID: st.LifecycleID,
+	}
 	receipt, err := s.journal.previousRelease(req)
 	if err != nil {
 		return err

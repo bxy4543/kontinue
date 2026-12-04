@@ -174,9 +174,28 @@ func buildSandboxIntent(ctx context.Context, sources store.SandboxSources, req C
 			return nil, nil, fmt.Errorf("incomplete snapshot metadata for %s", snap.SnapshotID)
 		}
 	}
-	sbx := &store.SandboxRecord{EgressPolicy: policy, CreateKey: createKey, CreateRequestHash: requestHash, TenantID: tenantID(ctx), SandboxID: req.SandboxID, TemplateID: req.TemplateID, BaseImage: baseImage, Tier: tier,
-		State: store.SandboxStateCreating, ExecutionID: executionID, LifecycleID: "life-" + randHex(6), ActiveSnapshotID: snapID,
-		AccessToken: "kt_live_" + randHex(16), BootstrapToken: bootTok, EnvVars: req.EnvVars, IdleTimeoutSeconds: req.IdleTimeoutSeconds,
-		CPUMillis: req.CPUMillis, MemoryBytes: req.MemoryBytes, AllowFilesystemOnlyFallback: req.AllowFilesystemOnlyFallback, Metadata: req.Metadata, Volumes: req.Volumes}
+	sbx := &store.SandboxRecord{
+		EgressPolicy:                policy,
+		CreateKey:                   createKey,
+		CreateRequestHash:           requestHash,
+		TenantID:                    tenantID(ctx),
+		SandboxID:                   req.SandboxID,
+		TemplateID:                  req.TemplateID,
+		BaseImage:                   baseImage,
+		Tier:                        tier,
+		State:                       store.SandboxStateCreating,
+		ExecutionID:                 executionID,
+		LifecycleID:                 "life-" + randHex(6),
+		ActiveSnapshotID:            snapID,
+		AccessToken:                 "kt_live_" + randHex(16),
+		BootstrapToken:              bootTok,
+		EnvVars:                     req.EnvVars,
+		IdleTimeoutSeconds:          req.IdleTimeoutSeconds,
+		CPUMillis:                   req.CPUMillis,
+		MemoryBytes:                 req.MemoryBytes,
+		AllowFilesystemOnlyFallback: req.AllowFilesystemOnlyFallback,
+		Metadata:                    req.Metadata,
+		Volumes:                     req.Volumes,
+	}
 	return sbx, snap, nil
 }

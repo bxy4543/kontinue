@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,8 +28,11 @@ type lifecycleErrorStore struct {
 
 func TestLifecycleRoutingErrorsKeepHTTPStatusAndChallenge(t *testing.T) {
 	const credential = "tenant-test-token"
-	s := NewServer(ServerConfig{Meta: store.NewMemoryMetadataStore(), Catalog: store.NewMemoryRuntimeCatalog(),
-		TenantKeys: TenantKeys{sha256.Sum256([]byte(credential)): localTenant}})
+	s := NewServer(ServerConfig{
+		Meta:       store.NewMemoryMetadataStore(),
+		Catalog:    store.NewMemoryRuntimeCatalog(),
+		TenantKeys: TenantKeys{sha256.Sum256([]byte(credential)): localTenant},
+	})
 	defer s.Close()
 	for _, tc := range []struct {
 		method, path  string
@@ -76,9 +79,9 @@ func TestLifecycleErrorsKeepDetailsInServerLogs(t *testing.T) {
 	const traceID = "0123456789abcdef0123456789abcdef"
 	internal := errors.New(detail)
 	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	for _, tc := range []struct {
 		name, method, path string
 		failure            error
@@ -129,7 +132,11 @@ func TestLifecycleErrorsKeepDetailsInServerLogs(t *testing.T) {
 
 func TestLifecycleFailedSandboxHidesStoredDiagnostic(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
-	box := &store.SandboxRecord{SandboxID: "box", State: store.SandboxStateFailed, FailureReason: "worker rejected bootstrap credential private-value"}
+	box := &store.SandboxRecord{
+		SandboxID:     "box",
+		State:         store.SandboxStateFailed,
+		FailureReason: "worker rejected bootstrap credential private-value",
+	}
 	if err := meta.CreateSandbox(context.Background(), box); err != nil {
 		t.Fatal(err)
 	}

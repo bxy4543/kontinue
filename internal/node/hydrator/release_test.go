@@ -28,7 +28,12 @@ func TestReleaseOnlyStopsTheClaimedExecution(t *testing.T) {
 	routes := store.NewMemoryRuntimeCatalog()
 	d := &recordingDriver{}
 	s := NewService(ServiceConfig{Driver: d, Routes: routes, ScratchDir: t.TempDir()})
-	live := &activeSlotState{ownership: ownership{SandboxID: "session", ExecutionID: 2, Slot: protocol.CarrierSlot{SlotID: "current"}, ContainerID: "live"}}
+	live := &activeSlotState{ownership: ownership{
+		SandboxID:   "session",
+		ExecutionID: 2,
+		Slot:        protocol.CarrierSlot{SlotID: "current"},
+		ContainerID: "live",
+	}}
 	s.activeSlots["current"] = live
 	s.byContainer["live"] = live
 	route := protocol.RouteRecord{SandboxID: "session", SlotID: "current", ExecutionID: 2}
@@ -66,7 +71,11 @@ func TestReleaseOnlyStopsTheClaimedExecution(t *testing.T) {
 func TestReleaseWithoutClaimUsesTheFencedPodIdentity(t *testing.T) {
 	s := NewService(ServiceConfig{ScratchDir: t.TempDir()})
 	response, err := s.ReleaseSlot(context.Background(), &protocol.ReleaseSlotRequest{
-		SlotID: "slot", SandboxID: "box", PodUID: "pod", ExecutionID: 1, LifecycleID: "life",
+		SlotID:      "slot",
+		SandboxID:   "box",
+		PodUID:      "pod",
+		ExecutionID: 1,
+		LifecycleID: "life",
 	})
 	if err != nil || response == nil || !response.Released || response.PodUID != "pod" {
 		t.Fatalf("unclaimed release was not idempotent: response=%+v err=%v", response, err)
@@ -77,8 +86,12 @@ func TestReleaseWithoutClaimUsesTheFencedPodIdentity(t *testing.T) {
 	if !w.cfg.IsClaimed("slot", "pod") || w.cfg.IsClaimed("slot", "replacement") {
 		t.Fatal("discovery lost the Pod UID deletion fence on restart")
 	}
-	if _, err := restarted.hydrateSlot(t.Context(), &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeCold,
-		Slot: protocol.CarrierSlot{SlotID: "slot", PodUID: "pod"}, SandboxID: "new", ExecutionID: 1, LifecycleID: "new-life",
+	if _, err := restarted.hydrateSlot(t.Context(), &protocol.ActivateSlotRequest{
+		RestoreMode: protocol.RestoreModeCold,
+		Slot:        protocol.CarrierSlot{SlotID: "slot", PodUID: "pod"},
+		SandboxID:   "new",
+		ExecutionID: 1,
+		LifecycleID: "new-life",
 	}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("retired Pod accepted a new activation: %v", err)
 	}
@@ -87,10 +100,21 @@ func TestReleaseWithoutClaimUsesTheFencedPodIdentity(t *testing.T) {
 func TestPendingReleasePreservesDifferentClaim(t *testing.T) {
 	d := &recordingDriver{}
 	s := NewService(ServiceConfig{Driver: d, ScratchDir: t.TempDir()})
-	st := &activeSlotState{ownership: ownership{SandboxID: "running", ExecutionID: 1, LifecycleID: "running-life",
-		Slot: protocol.CarrierSlot{SlotID: "slot", PodUID: "pod"}, ContainerID: "current"}}
+	st := &activeSlotState{ownership: ownership{
+		SandboxID:   "running",
+		ExecutionID: 1,
+		LifecycleID: "running-life",
+		Slot:        protocol.CarrierSlot{SlotID: "slot", PodUID: "pod"},
+		ContainerID: "current",
+	}}
 	s.activeSlots["slot"] = st
-	req := &protocol.ReleaseSlotRequest{SlotID: "slot", PodUID: "pod", SandboxID: "pending", ExecutionID: 1, LifecycleID: "pending-life"}
+	req := &protocol.ReleaseSlotRequest{
+		SlotID:      "slot",
+		PodUID:      "pod",
+		SandboxID:   "pending",
+		ExecutionID: 1,
+		LifecycleID: "pending-life",
+	}
 	for _, node := range []*Service{s, NewService(s.cfg)} {
 		receipt, err := node.ReleaseSlot(t.Context(), req)
 		if err != nil || !receipt.Released || receipt.Tainted || receipt.PodUID != "" {
@@ -130,11 +154,23 @@ func TestReleaseReceiptSurvivesRestartAndDistinguishesUnknownLife(t *testing.T) 
 	d := &recordingDriver{}
 	cfg := ServiceConfig{Driver: d, ScratchDir: t.TempDir()}
 	s := NewService(cfg)
-	o := ownership{Slot: protocol.CarrierSlot{SlotID: "slot", PodUID: "pod-uid"}, SandboxID: "box", ExecutionID: 1, LifecycleID: "life", ContainerID: "kt-one", Phase: activeExecution}
+	o := ownership{
+		Slot:        protocol.CarrierSlot{SlotID: "slot", PodUID: "pod-uid"},
+		SandboxID:   "box",
+		ExecutionID: 1,
+		LifecycleID: "life",
+		ContainerID: "kt-one",
+		Phase:       activeExecution,
+	}
 	st := &activeSlotState{ownership: o}
 	s.activeSlots["slot"] = st
 	s.byContainer["kt-one"] = st
-	req := protocol.ReleaseSlotRequest{SlotID: "slot", SandboxID: "box", ExecutionID: 1, LifecycleID: "life"}
+	req := protocol.ReleaseSlotRequest{
+		SlotID:      "slot",
+		SandboxID:   "box",
+		ExecutionID: 1,
+		LifecycleID: "life",
+	}
 	for _, node := range []*Service{s, NewService(cfg)} {
 		resp, err := node.ReleaseSlot(ctx, &req)
 		if err != nil || !resp.Released || resp.PodUID != "pod-uid" || len(d.stopped) != 1 {
@@ -153,11 +189,20 @@ func TestReleaseRetryFinishesClaimAfterReceiptWasPersisted(t *testing.T) {
 	driver := &inspectingDriver{inspectErr: errInstanceLost}
 	cfg := ServiceConfig{Driver: driver, ScratchDir: t.TempDir(), NodeID: "node"}
 	previous := NewService(cfg)
-	req := protocol.ReleaseSlotRequest{SlotID: "slot", SandboxID: "box", ExecutionID: 1, LifecycleID: "old-life"}
+	req := protocol.ReleaseSlotRequest{
+		SlotID:      "slot",
+		SandboxID:   "box",
+		ExecutionID: 1,
+		LifecycleID: "old-life",
+	}
 	claim := ownership{
-		Version: 1, Phase: releasing, ContainerID: "kt-original",
-		Slot:      protocol.CarrierSlot{SlotID: req.SlotID, NodeID: cfg.NodeID, PodUID: "original-pod"},
-		SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, LifecycleID: req.LifecycleID,
+		Version:     1,
+		Phase:       releasing,
+		ContainerID: "kt-original",
+		Slot:        protocol.CarrierSlot{SlotID: req.SlotID, NodeID: cfg.NodeID, PodUID: "original-pod"},
+		SandboxID:   req.SandboxID,
+		ExecutionID: req.ExecutionID,
+		LifecycleID: req.LifecycleID,
 	}
 	receipt := protocol.ReleaseSlotResponse{Released: true, Tainted: true, PodUID: claim.Slot.PodUID}
 	if err := previous.journal.write(claim, true); err != nil {
@@ -203,12 +248,22 @@ func TestRecoverFinishesReleaseClaimWithoutReceipt(t *testing.T) {
 	ctx := context.Background()
 	driver := &recordingDriver{}
 	routes := store.NewMemoryRuntimeCatalog()
-	cfg := ServiceConfig{Driver: driver, Routes: routes, ScratchDir: t.TempDir(), NodeID: "node"}
+	cfg := ServiceConfig{
+		Driver:     driver,
+		Routes:     routes,
+		ScratchDir: t.TempDir(),
+		NodeID:     "node",
+	}
 	previous := NewService(cfg)
 	claim := ownership{
-		Version: 1, Phase: releasing, ReleaseTainted: true, ContainerID: "kt-original",
-		Slot:      protocol.CarrierSlot{SlotID: "slot", NodeID: cfg.NodeID, PodUID: "pod"},
-		SandboxID: "box", ExecutionID: 1, LifecycleID: "life",
+		Version:        1,
+		Phase:          releasing,
+		ReleaseTainted: true,
+		ContainerID:    "kt-original",
+		Slot:           protocol.CarrierSlot{SlotID: "slot", NodeID: cfg.NodeID, PodUID: "pod"},
+		SandboxID:      "box",
+		ExecutionID:    1,
+		LifecycleID:    "life",
 	}
 	if err := previous.journal.write(claim, true); err != nil {
 		t.Fatal(err)
@@ -224,7 +279,12 @@ func TestRecoverFinishesReleaseClaimWithoutReceipt(t *testing.T) {
 	if claims, err := restarted.journal.load(cfg.NodeID); err != nil || len(claims) != 0 {
 		t.Fatalf("release claim remained after recovery: claims=%v err=%v", claims, err)
 	}
-	req := &protocol.ReleaseSlotRequest{SlotID: claim.Slot.SlotID, SandboxID: claim.SandboxID, ExecutionID: claim.ExecutionID, LifecycleID: claim.LifecycleID}
+	req := &protocol.ReleaseSlotRequest{
+		SlotID:      claim.Slot.SlotID,
+		SandboxID:   claim.SandboxID,
+		ExecutionID: claim.ExecutionID,
+		LifecycleID: claim.LifecycleID,
+	}
 	receipt, err := restarted.journal.previousRelease(req)
 	if err != nil || !receipt.Released || receipt.PodUID != claim.Slot.PodUID || !receipt.Tainted {
 		t.Fatalf("recovery did not persist release receipt: receipt=%+v err=%v", receipt, err)

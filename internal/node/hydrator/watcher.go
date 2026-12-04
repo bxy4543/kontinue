@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -165,7 +165,7 @@ func (w *CarrierPodWatcher) syncOnce(ctx context.Context) {
 	w.mu.Unlock()
 	for id, slot := range stale {
 		if err := w.catalog.RemoveIdleSlot(ctx, slot); err != nil {
-			log.Printf("withdraw stale Carrier %s: %v", slot.SlotID, err)
+			slog.Warn("withdraw stale Carrier", "slot_id", slot.SlotID, "error", err)
 			continue
 		}
 		if w.cfg.Withdrawn != nil {
@@ -218,8 +218,7 @@ func (w *CarrierPodWatcher) registerCarrier(ctx context.Context, sb *runtimeapi.
 		if expected == slot.SlotID {
 			slot.NetworkReadyOnly = true
 			if published, err := w.catalog.RegisterColdCarrier(ctx, slot, life, writer); err == nil && published {
-				log.Printf("kontinued registered idle Carrier Slot %s (pod=%s/%s uid=%s networkOnly=true)",
-					slot.SlotID, slot.PodNamespace, slot.PodName, slot.PodUID)
+				slog.Info("registered idle Carrier", "slot_id", slot.SlotID, "namespace", slot.PodNamespace, "pod_name", slot.PodName, "pod_uid", slot.PodUID, "network_only", true)
 			}
 			// Keep it discoverable. If the reservation is cancelled before
 			// activation, the fully started Pod can later join the idle pool.
@@ -238,7 +237,7 @@ func (w *CarrierPodWatcher) registerCarrier(ctx context.Context, sb *runtimeapi.
 			return
 		}
 	}
-	// Never register a Carrier Pod into the idle pool if a live ktd sandbox is already listening on :49983!
+	// Never register a Carrier Pod into the idle pool if a live ktd sandbox is already listening on :49983.
 	if conn, dialErr := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", podIP, protocol.DefaultKtdPort), 40*time.Millisecond); dialErr == nil {
 		_ = conn.Close()
 		w.mu.Lock()
@@ -279,8 +278,7 @@ func (w *CarrierPodWatcher) registerCarrier(ctx context.Context, sb *runtimeapi.
 		w.mu.Lock()
 		w.seen[sb.Id] = slot
 		w.mu.Unlock()
-		log.Printf("kontinued registered idle Carrier Slot %s (pod=%s/%s ip=%s netns=%s)",
-			slot.SlotID, slot.PodNamespace, slot.PodName, slot.PodIP, slot.NetNSPath)
+		slog.Info("registered idle Carrier", "slot_id", slot.SlotID, "namespace", slot.PodNamespace, "pod_name", slot.PodName, "pod_ip", slot.PodIP, "netns", slot.NetNSPath, "network_only", false)
 	}
 }
 

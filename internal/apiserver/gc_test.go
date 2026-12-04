@@ -49,13 +49,33 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 	hash := func(data string) string { return fmt.Sprintf("%x", blake3.Sum256([]byte(data))) }
 	save := func(id string, doomed bool, pages ...string) {
 		t.Helper()
-		mf := &protocol.SnapshotManifest{SchemaVersion: 1, SnapshotID: id, Kind: protocol.SnapshotKindSessionSuspend, BaseImage: "image",
-			IncludeMemory: true, PagesImgTotalSize: int64(len(pages)), ChunkSize: 1, DirtyChunkCount: int32(len(pages)), DirtyMemoryBytes: int64(len(pages)),
-			CheckpointImgHash: hash("c"), CheckpointImgSize: 1, PagesMetaImgHash: hash(""),
-			Fingerprint: protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc-test"}}
+		mf := &protocol.SnapshotManifest{
+			SchemaVersion:     1,
+			SnapshotID:        id,
+			Kind:              protocol.SnapshotKindSessionSuspend,
+			BaseImage:         "image",
+			IncludeMemory:     true,
+			PagesImgTotalSize: int64(len(pages)),
+			ChunkSize:         1,
+			DirtyChunkCount:   int32(len(pages)),
+			DirtyMemoryBytes:  int64(len(pages)),
+			CheckpointImgHash: hash("c"),
+			CheckpointImgSize: 1,
+			PagesMetaImgHash:  hash(""),
+			Fingerprint: protocol.CompatibilityFingerprint{
+				Architecture:   "amd64",
+				CPUProfileHash: "cpu",
+				RunscVersion:   "runsc-test",
+			},
+		}
 		for i, page := range pages {
 			h := hash(page)
-			mf.Chunks = append(mf.Chunks, protocol.ChunkRef{Index: uint32(i), Offset: int64(i), Length: 1, Blake3Hash: h})
+			mf.Chunks = append(mf.Chunks, protocol.ChunkRef{
+				Index:      uint32(i),
+				Offset:     int64(i),
+				Length:     1,
+				Blake3Hash: h,
+			})
 			if err := cas.PutBlob(ctx, storage.ChunkKey(h), strings.NewReader(page), int64(len(page))); err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +87,20 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: digest, SnapshotID: id, Superseded: doomed, TotalMemoryBytes: mf.PagesImgTotalSize, Kind: mf.Kind, BaseImage: mf.BaseImage, DirtyMemoryBytes: mf.DirtyMemoryBytes, DirtyChunks: mf.DirtyChunkCount, Fingerprint: mf.Fingerprint}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+			TenantID:          "local",
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    digest,
+			SnapshotID:        id,
+			Superseded:        doomed,
+			TotalMemoryBytes:  mf.PagesImgTotalSize,
+			Kind:              mf.Kind,
+			BaseImage:         mf.BaseImage,
+			DirtyMemoryBytes:  mf.DirtyMemoryBytes,
+			DirtyChunks:       mf.DirtyChunkCount,
+			Fingerprint:       mf.Fingerprint,
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,7 +138,11 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 	if _, err := cas.PutManifest(ctx, "active", active); err != nil {
 		t.Fatal(err)
 	}
-	pending := &store.SandboxRecord{SandboxID: "publisher", State: store.SandboxStateSuspending, PendingSnapshotID: "new"}
+	pending := &store.SandboxRecord{
+		SandboxID:         "publisher",
+		State:             store.SandboxStateSuspending,
+		PendingSnapshotID: "new",
+	}
 	if err := meta.CreateSandbox(ctx, pending); err != nil {
 		t.Fatal(err)
 	}
@@ -153,22 +190,42 @@ func TestDeleteSupersedesInterruptedSnapshotIntents(t *testing.T) {
 	defer server.Close()
 
 	for _, snap := range []*store.SnapshotRecord{
-		{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "pending-suspend", Kind: protocol.SnapshotKindSessionSuspend},
-		{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "pending-fork", Kind: protocol.SnapshotKindLiveFork},
+		{
+			TenantID:          "local",
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        "pending-suspend",
+			Kind:              protocol.SnapshotKindSessionSuspend,
+		},
+		{
+			TenantID:          "local",
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        "pending-fork",
+			Kind:              protocol.SnapshotKindLiveFork,
+		},
 	} {
 		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{
-		SandboxID: "suspending", State: store.SandboxStateSuspending, ExecutionID: 1,
-		LifecycleID: "suspend-life", PendingSnapshotID: "pending-suspend",
+		SandboxID:         "suspending",
+		State:             store.SandboxStateSuspending,
+		ExecutionID:       1,
+		LifecycleID:       "suspend-life",
+		PendingSnapshotID: "pending-suspend",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{
-		SandboxID: "forking", State: store.SandboxStateFailed, ExecutionID: 1,
-		LifecycleID: "fork-life", PendingFork: &store.PendingFork{SnapshotID: "pending-fork"},
+		SandboxID:   "forking",
+		State:       store.SandboxStateFailed,
+		ExecutionID: 1,
+		LifecycleID: "fork-life",
+		PendingFork: &store.PendingFork{SnapshotID: "pending-fork"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -204,28 +261,39 @@ func TestRestorePinsSnapshotBeforeGCRechecksReachability(t *testing.T) {
 	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
 		ctx := t.Context()
 		id := "restore-pin-" + randHex(6)
-		snap := &store.SnapshotRecord{CarrierTier: "default", ManifestDigest: storetest.ManifestDigest, SnapshotID: id, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, BaseImage: "image", SourceExecutionID: 3}
+		snap := &store.SnapshotRecord{
+			CarrierTier:       "default",
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        id,
+			TenantID:          localTenant,
+			Kind:              protocol.SnapshotKindPersistent,
+			BaseImage:         "image",
+			SourceExecutionID: 3,
+		}
 		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(t.Context(), id) })
-		hook := beforeSandboxInsert{MetadataStore: meta, before: func(ctx context.Context) error {
-			// DELETE can retire the snapshot after the create request selected it.
-			if err := meta.MarkSnapshotSuperseded(ctx, id); err != nil {
-				return err
-			}
-			check, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
-			defer cancel()
-			unlock, err := meta.LockSnapshotSet(check, true)
-			if err == nil {
-				unlock()
-				return errors.New("GC could delete objects before the sandbox pinned the snapshot")
-			}
-			if check.Err() != context.DeadlineExceeded {
-				return err
-			}
-			return nil
-		}}
+		hook := beforeSandboxInsert{
+			MetadataStore: meta,
+			before: func(ctx context.Context) error {
+				// DELETE can retire the snapshot after the create request selected it.
+				if err := meta.MarkSnapshotSuperseded(ctx, id); err != nil {
+					return err
+				}
+				check, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
+				defer cancel()
+				unlock, err := meta.LockSnapshotSet(check, true)
+				if err == nil {
+					unlock()
+					return errors.New("GC could delete objects before the sandbox pinned the snapshot")
+				}
+				if check.Err() != context.DeadlineExceeded {
+					return err
+				}
+				return nil
+			},
+		}
 		server := NewServer(ServerConfig{Meta: hook, Catalog: store.NewMemoryRuntimeCatalog()})
 		defer server.Close()
 		_, err := server.CreateSandbox(ctx, CreateSandboxRequest{SandboxID: id, SnapshotID: id})

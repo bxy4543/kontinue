@@ -15,7 +15,12 @@ func TestPreparedCarrierHintRemainsScopedAndReplayable(t *testing.T) {
 		ctx := context.Background()
 		node := "prepared-test-" + rand.Text()
 		slot := func(host string) protocol.CarrierSlot {
-			return protocol.CarrierSlot{NodeID: host, Tier: "default", SlotID: "slot-" + rand.Text(), PodUID: rand.Text()}
+			return protocol.CarrierSlot{
+				NodeID: host,
+				Tier:   "default",
+				SlotID: "slot-" + rand.Text(),
+				PodUID: rand.Text(),
+			}
 		}
 		a, b, other := slot(node), slot(node), slot(node+"-other")
 		for _, s := range []protocol.CarrierSlot{a, b, other} {

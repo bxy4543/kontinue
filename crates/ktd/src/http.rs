@@ -1,13 +1,17 @@
-use crate::KtdService;
 #[cfg(target_os = "linux")]
 use crate::pty;
-use std::collections::{BTreeMap,HashMap};
-use std::io::{BufReader,Read,Write,BufRead};
-use std::net::{TcpListener,TcpStream};
-use std::sync::{Arc};
-use std::{thread};
-use std::time::{Duration,Instant,SystemTime};
-use kt_protocol::{format_rfc3339_utc,generate_span_id,ExecRequest,FileWriteRequest,FreezeRequest,InitPayload,RecordedSpan,TraceContext,HEADER_BOOTSTRAP_TOKEN,HEADER_KONTINUE_TOKEN,HEADER_TRACEPARENT,HEADER_TRACE_ID};
+use crate::KtdService;
+use kt_protocol::{
+    format_rfc3339_utc, generate_span_id, ExecRequest, FileWriteRequest, FreezeRequest,
+    InitPayload, RecordedSpan, TraceContext, HEADER_BOOTSTRAP_TOKEN, HEADER_KONTINUE_TOKEN,
+    HEADER_TRACEPARENT, HEADER_TRACE_ID,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 impl KtdService {
     pub fn stream_process_logs(&self, pid: u32, stream: &mut TcpStream) -> std::io::Result<()> {
@@ -20,7 +24,10 @@ impl KtdService {
                     .lock()
                     .map_err(|_| std::io::Error::other("poisoned state lock"))?;
                 let Some(info) = g.procs.get(&pid).cloned() else {
-                    write_chunked_json(stream, serde_json::json!({"type":"error","error": format!("process {} not found", pid)}))?;
+                    write_chunked_json(
+                        stream,
+                        serde_json::json!({"type":"error","error": format!("process {} not found", pid)}),
+                    )?;
                     stream.write_all(b"0\r\n\r\n")?;
                     stream.flush()?;
                     return Ok(());
@@ -43,7 +50,10 @@ impl KtdService {
                 stderr_offset = stderr.len();
             }
             if !info.running && stdout_offset >= stdout.len() && stderr_offset >= stderr.len() {
-                write_chunked_json(stream, serde_json::json!({"type":"exit","exitCode":info.exit_code}))?;
+                write_chunked_json(
+                    stream,
+                    serde_json::json!({"type":"exit","exitCode":info.exit_code}),
+                )?;
                 stream.write_all(b"0\r\n\r\n")?;
                 stream.flush()?;
                 return Ok(());
@@ -99,7 +109,13 @@ fn handle_connection(mut stream: TcpStream, svc: Arc<KtdService>) -> std::io::Re
         }
         let parts: Vec<&str> = req_trimmed.split_whitespace().collect();
         if parts.len() < 2 {
-            return write_json_resp(&mut stream, 400, "", br#"{"error":"bad request line"}"#, true);
+            return write_json_resp(
+                &mut stream,
+                400,
+                "",
+                br#"{"error":"bad request line"}"#,
+                true,
+            );
         }
         let method = parts[0].to_string();
         let raw_target = parts[1].to_string();
@@ -131,12 +147,27 @@ fn handle_connection(mut stream: TcpStream, svc: Arc<KtdService>) -> std::io::Re
                 .unwrap_or(false);
             if !upgrade {
                 drop(reader);
-                return write_json_resp(&mut stream, 426, "", br#"{"error":"websocket upgrade required"}"#, true);
+                return write_json_resp(
+                    &mut stream,
+                    426,
+                    "",
+                    br#"{"error":"websocket upgrade required"}"#,
+                    true,
+                );
             }
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 drop(reader);
-                return write_json_resp(&mut stream, 401, "", br#"{"error":"invalid sandbox access token"}"#, true);
+                return write_json_resp(
+                    &mut stream,
+                    401,
+                    "",
+                    br#"{"error":"invalid sandbox access token"}"#,
+                    true,
+                );
             }
             #[cfg(target_os = "linux")]
             {
@@ -148,7 +179,13 @@ fn handle_connection(mut stream: TcpStream, svc: Arc<KtdService>) -> std::io::Re
             #[cfg(not(target_os = "linux"))]
             {
                 drop(reader);
-                return write_json_resp(&mut stream, 501, "", br#"{"error":"pty requires linux"}"#, true);
+                return write_json_resp(
+                    &mut stream,
+                    501,
+                    "",
+                    br#"{"error":"pty requires linux"}"#,
+                    true,
+                );
             }
         }
 
@@ -163,10 +200,16 @@ fn handle_connection(mut stream: TcpStream, svc: Arc<KtdService>) -> std::io::Re
 
         if content_len > 64 * 1024 * 1024 {
             drop(reader);
-            return write_json_resp(&mut stream, 413, "", br#"{"error":"payload too large"}"#, true);
+            return write_json_resp(
+                &mut stream,
+                413,
+                "",
+                br#"{"error":"payload too large"}"#,
+                true,
+            );
         }
 
-        // E2B Held-Request protocol: flush 100 Continue right before streaming body!
+        // Flush 100 Continue before reading the held request body.
         if expect_continue {
             (&stream).write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
             (&stream).flush()?;
@@ -179,13 +222,28 @@ fn handle_connection(mut stream: TcpStream, svc: Arc<KtdService>) -> std::io::Re
         drop(reader);
 
         if method == "GET" && path == "/v1/process/logs/stream" {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
-                return write_json_resp(&mut stream, 401, "", br#"{"error":"invalid sandbox access token"}"#, true);
+                return write_json_resp(
+                    &mut stream,
+                    401,
+                    "",
+                    br#"{"error":"invalid sandbox access token"}"#,
+                    true,
+                );
             }
             let pid = parse_query(&query).get("pid").and_then(|v| v.parse().ok());
             let Some(pid) = pid else {
-                return write_json_resp(&mut stream, 400, "", br#"{"error":"missing pid query parameter"}"#, true);
+                return write_json_resp(
+                    &mut stream,
+                    400,
+                    "",
+                    br#"{"error":"missing pid query parameter"}"#,
+                    true,
+                );
             };
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")?;
             stream.flush()?;
@@ -312,7 +370,10 @@ fn dispatch_route(
             (200, "application/json", raw, String::new())
         }
         ("POST", "/internal/freeze") => {
-            let tok = headers.get(HEADER_BOOTSTRAP_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_BOOTSTRAP_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_bootstrap(tok) {
                 return json_err(401, "invalid bootstrap token");
             }
@@ -335,7 +396,10 @@ fn dispatch_route(
             }
         }
         ("POST", "/internal/thaw") => {
-            let tok = headers.get(HEADER_BOOTSTRAP_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_BOOTSTRAP_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_bootstrap(tok) {
                 return json_err(401, "invalid bootstrap token");
             }
@@ -345,7 +409,10 @@ fn dispatch_route(
             }
         }
         ("POST", "/internal/init") => {
-            let tok = headers.get(HEADER_BOOTSTRAP_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_BOOTSTRAP_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_bootstrap(tok) {
                 return json_err(401, "invalid bootstrap token");
             }
@@ -364,7 +431,10 @@ fn dispatch_route(
             }
         }
         ("POST", "/v1/process/exec") | ("POST", "/v1/pty") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -386,7 +456,10 @@ fn dispatch_route(
             }
         }
         ("GET", "/v1/process/list") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -399,7 +472,10 @@ fn dispatch_route(
             )
         }
         ("POST", "/v1/process/kill") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -413,7 +489,10 @@ fn dispatch_route(
             }
         }
         ("GET", "/v1/process/logs") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -422,12 +501,20 @@ fn dispatch_route(
                 return json_err(400, "missing pid query parameter");
             };
             match svc.process_logs(pid) {
-                Ok(resp) => (200, "application/json", serde_json::to_vec(&resp).unwrap_or_default(), String::new()),
+                Ok(resp) => (
+                    200,
+                    "application/json",
+                    serde_json::to_vec(&resp).unwrap_or_default(),
+                    String::new(),
+                ),
                 Err((code, message)) => json_err(code, &message),
             }
         }
         ("GET", "/v1/files") | ("GET", "/v1/files/stream") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -441,7 +528,10 @@ fn dispatch_route(
             }
         }
         ("PUT", "/v1/files") | ("POST", "/v1/files") | ("PUT", "/v1/files/stream") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -468,7 +558,10 @@ fn dispatch_route(
             }
         }
         ("GET", "/v1/files/info") | ("GET", "/v1/files/list") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -476,14 +569,21 @@ fn dispatch_route(
             let Some(file_path) = params.get("path") else {
                 return json_err(400, "missing path query parameter");
             };
-            let operation = if path.ends_with("/info") { "stat" } else { "list" };
+            let operation = if path.ends_with("/info") {
+                "stat"
+            } else {
+                "list"
+            };
             match svc.file_operation(operation, file_path, None, None) {
                 Ok(bytes) => (200, "application/json", bytes, String::new()),
                 Err((code, message)) => json_err(code, &message),
             }
         }
         ("POST", "/v1/files/mkdir") | ("DELETE", "/v1/files") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -491,14 +591,21 @@ fn dispatch_route(
             let Some(file_path) = params.get("path") else {
                 return json_err(400, "missing path query parameter");
             };
-            let operation = if path.ends_with("/mkdir") { "mkdir" } else { "remove" };
+            let operation = if path.ends_with("/mkdir") {
+                "mkdir"
+            } else {
+                "remove"
+            };
             match svc.file_operation(operation, file_path, None, None) {
                 Ok(_) => (204, "application/json", Vec::new(), String::new()),
                 Err((code, message)) => json_err(code, &message),
             }
         }
         ("POST", "/v1/files/rename") => {
-            let tok = headers.get(HEADER_KONTINUE_TOKEN).map(String::as_str).unwrap_or("");
+            let tok = headers
+                .get(HEADER_KONTINUE_TOKEN)
+                .map(String::as_str)
+                .unwrap_or("");
             if !svc.verify_access(tok) {
                 return json_err(401, "invalid sandbox access token");
             }
@@ -601,10 +708,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(val) = u8::from_str_radix(
-                std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
-                16,
-            ) {
+            if let Ok(val) =
+                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
+            {
                 out.push(val);
                 i += 3;
                 continue;

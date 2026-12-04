@@ -37,7 +37,7 @@ import (
 )
 
 // realRustKtdDriver launches actual compiled Rust `bin/ktd` child processes for each sandbox container
-// and persists/restores simulated gVisor split memory images + container rootfs overlays across checkpoints!
+// and persists/restores simulated gVisor split memory images + container rootfs overlays across checkpoints.
 type realRustKtdDriver struct {
 	ktdBin string
 	root   string
@@ -150,7 +150,9 @@ func (d *realRustKtdDriver) SwapAndStartSandboxContainer(ctx context.Context, op
 		client := protocol.NewKtdClient(time.Second)
 		for {
 			_, err := client.HeldInit(startup, addr, opts.BootstrapToken, protocol.InitPayload{
-				SandboxID: inherited.SandboxID, ExecutionID: inherited.ExecutionID, SkipThaw: true,
+				SandboxID:   inherited.SandboxID,
+				ExecutionID: inherited.ExecutionID,
+				SkipThaw:    true,
 			})
 			if err == nil {
 				break
@@ -232,7 +234,7 @@ func (d *realRustKtdDriver) StopSandboxContainer(_ context.Context, _ protocol.C
 	return nil
 }
 
-// mockKubeletBridge routes Kubelet POST /checkpoint/{ns}/{pod}/{ctr} directly through kontinue-cri-shim!
+// mockKubeletBridge routes Kubelet POST /checkpoint/{ns}/{pod}/{ctr} directly through kontinue-cri-shim.
 type mockKubeletBridge struct {
 	t       *testing.T
 	shims   map[string]*crishim.Proxy
@@ -327,7 +329,11 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		db = pg
 	}
 	meta := &interruptedSuspend{MetadataStore: db, catalog: catalog}
-	hook := store.WebhookRecord{WebhookID: "e2e-lifecycle", TenantID: "local", Events: []string{"sandbox.created", "sandbox.suspended", "sandbox.resumed"}}
+	hook := store.WebhookRecord{
+		WebhookID: "e2e-lifecycle",
+		TenantID:  "local",
+		Events:    []string{"sandbox.created", "sandbox.suspended", "sandbox.resumed"},
+	}
 	if err := meta.CreateWebhook(ctx, &hook); err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +557,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	if err := catalog.PublishRoute(ctx, *route); err != nil {
 		t.Fatalf("idempotent route publication: %v", err)
 	}
-	// Security check: Gateway MUST reject external calls to /internal/init!
+	// Security check: Gateway MUST reject external calls to /internal/init.
 	secReq, _ := http.NewRequest(http.MethodPost, gwHTTP.URL+protocol.PathInternalInit, strings.NewReader(`{}`))
 	secReq.Header.Set(protocol.HeaderKontinueSandboxID, sbx.SandboxID)
 	secResp, _ := httpClient.Do(secReq)
@@ -560,7 +566,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	}
 	_ = secResp.Body.Close()
 
-	// Verify Golden Template state + dynamically injected secret env via Gateway -> Rust ktd!
+	// Verify Golden Template state + dynamically injected secret env via Gateway -> Rust ktd.
 	execThroughGateway := func(sandboxID, token, shellCmd string) (*protocol.ExecResponse, string, error) {
 		raw, _ := json.Marshal(protocol.ExecRequest{Command: []string{"/bin/sh", "-c", shellCmd}})
 		req, _ := http.NewRequest(http.MethodPost, gwHTTP.URL+protocol.PathProcessExec, bytes.NewReader(raw))
@@ -646,7 +652,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	_ = json.NewDecoder(suspResp.Body).Decode(&suspSnap)
 	_ = suspResp.Body.Close()
 
-	// Verify 2MiB Blake3 incremental deduplication reused unchanged template chunk!
+	// Verify 2MiB Blake3 incremental deduplication reused unchanged template chunk.
 	if suspSnap.BootstrapToken != "" {
 		t.Fatal("suspend disclosed the bootstrap credential")
 	}
@@ -654,7 +660,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		t.Fatalf("expected incremental Blake3 dedup (1 dirty, 1 reused), got dirty=%d reused=%d", suspSnap.DirtyChunks, suspSnap.ReusedChunks)
 	}
 
-	// Drain remaining slots on Node A and register a slot ONLY on Node B to force Cross-Node P2P + Lazy Arena restore!
+	// Drain remaining slots on Node A and register a slot ONLY on Node B to force Cross-Node P2P + Lazy Arena restore.
 	for {
 		if _, cErr := catalog.ClaimIdleSlot(ctx, "worker-node-a", protocol.DefaultCarrierTier); cErr != nil {
 			break
@@ -678,7 +684,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		t.Fatal(err)
 	}
 
-	// Fire 16 concurrent Agent requests at kontinue-gateway while sbx-agent-007 is SUSPENDED!
+	// Fire 16 concurrent Agent requests at kontinue-gateway while sbx-agent-007 is SUSPENDED.
 	const concurrentCallers = 16
 	var wg sync.WaitGroup
 	errs := make(chan error, concurrentCallers)
@@ -775,7 +781,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	}
 
 	// =========================================================================
-	// 5. Verify Unified Cross-Language (Go + Rust ktd) Trace Waterfall!
+	// 5. Verify Unified Cross-Language (Go + Rust ktd) Trace Waterfall.
 	// =========================================================================
 	var sampleTraceID string
 	for tid := range traceIDs {
@@ -788,7 +794,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		t.Fatalf("expected non-empty X-Trace-ID header from gateway")
 	}
 
-	// Query both Go FlightRecorder AND live Rust ktd's /debug/traces endpoint!
+	// Query both Go FlightRecorder AND live Rust ktd's /debug/traces endpoint.
 	liveRoute, err := catalog.GetRoute(ctx, sbx.SandboxID)
 	if err != nil {
 		t.Fatalf("GetRoute after resume: %v", err)
@@ -812,7 +818,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 			servicesSeen = append(servicesSeen, sp.Service)
 		}
 	}
-	// Both Go ("kontinue-e2e") and Rust ("ktd") must appear in the unified trace query!
+	// Both Go ("kontinue-e2e") and Rust ("ktd") must appear in the unified trace query.
 	if !slices.Contains(servicesSeen, "kontinue-e2e") || !slices.Contains(servicesSeen, "ktd") {
 		t.Fatalf("expected spans from both Go services and Rust ktd, got services=%v", servicesSeen)
 	}

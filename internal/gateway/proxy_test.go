@@ -81,7 +81,10 @@ func TestGatewayDependencyFailuresHideInternalDiagnostics(t *testing.T) {
 				routes = failedAdmissionCatalog{RuntimeCatalog: catalog, err: internalErr}
 			} else {
 				publishTestRoute(t, catalog, protocol.RouteRecord{
-					SandboxID: "box", ExecutionID: 1, PodIP: "127.0.0.1", AccessDigest: protocol.AccessDigest(token),
+					SandboxID:    "box",
+					ExecutionID:  1,
+					PodIP:        "127.0.0.1",
+					AccessDigest: protocol.AccessDigest(token),
 				})
 			}
 			gateway := NewGateway(Config{Catalog: routes})
@@ -154,7 +157,12 @@ func TestGatewayWebSocketSubprotocolEndToEnd(t *testing.T) {
 	defer backend.Close()
 
 	catalog := store.NewMemoryRuntimeCatalog()
-	publishTestRoute(t, catalog, protocol.RouteRecord{SandboxID: sandboxID, ExecutionID: 1, PodIP: strings.TrimPrefix(backend.URL, "http://"), AccessDigest: protocol.AccessDigest(token)})
+	publishTestRoute(t, catalog, protocol.RouteRecord{
+		SandboxID:    sandboxID,
+		ExecutionID:  1,
+		PodIP:        strings.TrimPrefix(backend.URL, "http://"),
+		AccessDigest: protocol.AccessDigest(token),
+	})
 	gateway := httptest.NewServer(NewGateway(Config{Catalog: catalog}).Handler())
 	defer gateway.Close()
 

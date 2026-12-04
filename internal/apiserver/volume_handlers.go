@@ -36,7 +36,12 @@ func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, r, invalidVolume, nil)
 			return
 		}
-		volume := &store.VolumeRecord{TenantID: tenantID(r.Context()), VolumeID: req.VolumeID, Name: req.Name, Metadata: req.Metadata}
+		volume := &store.VolumeRecord{
+			TenantID: tenantID(r.Context()),
+			VolumeID: req.VolumeID,
+			Name:     req.Name,
+			Metadata: req.Metadata,
+		}
 		if err := s.cfg.Meta.CreateVolume(r.Context(), volume); err != nil {
 			writeLifecycleError(w, r, err)
 			return

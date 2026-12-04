@@ -1,15 +1,27 @@
-import { APIError, type SandboxInfo, type ClientOptions, type WebSocketConstructor, type SandboxCreateOptions, type Webhook, type DashboardSummary } from "./types.ts"
+import {
+  APIError,
+  type SandboxInfo,
+  type ClientOptions,
+  type WebSocketConstructor,
+  type SandboxCreateOptions,
+  type Webhook,
+  type DashboardSummary,
+} from "./types.ts"
 import { type Sandbox } from "./sandbox.ts"
 import { SandboxResource, VolumeResource, TemplateResource } from "./resources.ts"
 
 type FetchLike = typeof globalThis.fetch
 
 function environment(name: string): string | undefined {
-  const runtime = globalThis as typeof globalThis & { process?: { env?: Record<string, string | undefined> } }
+  const runtime = globalThis as typeof globalThis & {
+    process?: { env?: Record<string, string | undefined> }
+  }
   return runtime.process?.env?.[name]
 }
 
-function defaultClientOptions(): Required<Pick<ClientOptions, "baseUrl" | "gatewayUrl" | "tenantToken">> {
+function defaultClientOptions(): Required<
+  Pick<ClientOptions, "baseUrl" | "gatewayUrl" | "tenantToken">
+> {
   return {
     baseUrl: environment("KONTINUE_API_URL") ?? "http://127.0.0.1:8081",
     gatewayUrl: environment("KONTINUE_GATEWAY_URL") ?? "http://127.0.0.1:8080",
@@ -53,7 +65,13 @@ export class Client {
     })
   }
 
-  async sandboxRequest<T>(sandboxId: string, accessToken: string, method: string, path: string, body?: unknown): Promise<T> {
+  async sandboxRequest<T>(
+    sandboxId: string,
+    accessToken: string,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
     return this.fetchJSON<T>(this.gatewayUrl, method, path, body, {
       "X-Kontinue-Sandbox-ID": sandboxId,
       "X-Kontinue-Token": accessToken,
@@ -74,7 +92,13 @@ export class Client {
     return raw
   }
 
-  async sandboxBytes(sandboxId: string, accessToken: string, method: string, path: string, body?: Uint8Array): Promise<Uint8Array> {
+  async sandboxBytes(
+    sandboxId: string,
+    accessToken: string,
+    method: string,
+    path: string,
+    body?: Uint8Array,
+  ): Promise<Uint8Array> {
     const response = await this.requestFetch(this.gatewayUrl + path, {
       method,
       headers: {
@@ -89,7 +113,11 @@ export class Client {
     return raw
   }
 
-  async *sandboxStream(sandboxId: string, accessToken: string, path: string): AsyncGenerator<Record<string, unknown>> {
+  async *sandboxStream(
+    sandboxId: string,
+    accessToken: string,
+    path: string,
+  ): AsyncGenerator<Record<string, unknown>> {
     const response = await this.requestFetch(this.gatewayUrl + path, {
       method: "GET",
       headers: { "X-Kontinue-Sandbox-ID": sandboxId, "X-Kontinue-Token": accessToken },
@@ -115,7 +143,13 @@ export class Client {
     if (buffer.trim()) yield JSON.parse(buffer) as Record<string, unknown>
   }
 
-  private async fetchJSON<T>(origin: string, method: string, path: string, body: unknown, extraHeaders: Record<string, string>): Promise<T> {
+  private async fetchJSON<T>(
+    origin: string,
+    method: string,
+    path: string,
+    body: unknown,
+    extraHeaders: Record<string, string>,
+  ): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       const controller = this.timeoutMs ? new AbortController() : undefined
       const timeout = controller ? setTimeout(() => controller.abort(), this.timeoutMs) : undefined
@@ -142,48 +176,138 @@ export class Client {
   private errorFromResponse(status: number, raw: string | Uint8Array): APIError {
     const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw)
     let problem: { code?: string; error?: string } = {}
-    try { problem = JSON.parse(text) } catch { /* preserve the response body in detail */ }
+    try {
+      problem = JSON.parse(text)
+    } catch {
+      /* preserve the response body in detail */
+    }
     return new APIError(status, problem.code ?? "", problem.error ?? text)
   }
 
   createSandbox(options: SandboxCreateOptions = {}) {
     return this.request<SandboxInfo>("POST", "/v1/sandboxes", options)
   }
-  listSandboxes(options: { state?: string; templateId?: string; cursor?: string; limit?: number } = {}) {
+  listSandboxes(
+    options: { state?: string; templateId?: string; cursor?: string; limit?: number } = {},
+  ) {
     const query = new URLSearchParams()
-    for (const [key, value] of Object.entries({ state: options.state, templateId: options.templateId, cursor: options.cursor, limit: options.limit })) {
+    for (const [key, value] of Object.entries({
+      state: options.state,
+      templateId: options.templateId,
+      cursor: options.cursor,
+      limit: options.limit,
+    })) {
       if (value !== undefined && value !== "") query.set(key, String(value))
     }
     if (!query.has("limit")) query.set("limit", "100")
-    return this.request<{ sandboxes: SandboxInfo[]; nextCursor: string }>("GET", `/v1/sandboxes?${query}`)
+    return this.request<{ sandboxes: SandboxInfo[]; nextCursor: string }>(
+      "GET",
+      `/v1/sandboxes?${query}`,
+    )
   }
-  connect(sandboxId: string) { return this.request<SandboxInfo>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/connect`) }
-  suspend(sandboxId: string) { return this.request<unknown>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/suspend`) }
-  resume(sandboxId: string) { return this.request<SandboxInfo>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/resume`) }
-  snapshot(sandboxId: string) { return this.request<unknown>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/snapshots`) }
-  deleteSandbox(sandboxId: string) { return this.request<void>("DELETE", `/v1/sandboxes/${encodeURIComponent(sandboxId)}`) }
+  connect(sandboxId: string) {
+    return this.request<SandboxInfo>(
+      "POST",
+      `/v1/sandboxes/${encodeURIComponent(sandboxId)}/connect`,
+    )
+  }
+  suspend(sandboxId: string) {
+    return this.request<unknown>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/suspend`)
+  }
+  resume(sandboxId: string) {
+    return this.request<SandboxInfo>(
+      "POST",
+      `/v1/sandboxes/${encodeURIComponent(sandboxId)}/resume`,
+    )
+  }
+  snapshot(sandboxId: string) {
+    return this.request<unknown>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/snapshots`)
+  }
+  deleteSandbox(sandboxId: string) {
+    return this.request<void>("DELETE", `/v1/sandboxes/${encodeURIComponent(sandboxId)}`)
+  }
   setSandboxTimeout(sandboxId: string, timeoutMs: number) {
-    return this.request<SandboxInfo>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/timeout`, { idleTimeoutSeconds: Math.max(1, Math.ceil(timeoutMs / 1000)) })
+    return this.request<SandboxInfo>(
+      "POST",
+      `/v1/sandboxes/${encodeURIComponent(sandboxId)}/timeout`,
+      { idleTimeoutSeconds: Math.max(1, Math.ceil(timeoutMs / 1000)) },
+    )
   }
-  fork(sandboxId: string, options: { count?: number; envVars?: Record<string, string>; children?: unknown[] } = {}) {
-    return this.request<unknown[]>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/fork`, options)
+  fork(
+    sandboxId: string,
+    options: { count?: number; envVars?: Record<string, string>; children?: unknown[] } = {},
+  ) {
+    return this.request<unknown[]>(
+      "POST",
+      `/v1/sandboxes/${encodeURIComponent(sandboxId)}/fork`,
+      options,
+    )
   }
-  signedFileUrl(sandboxId: string, options: { path: string; operation: "read" | "write" | "download" | "upload"; expiresInSeconds?: number }) {
-    return this.request<{ url: string; path: string; operation: string; expiresAtUnixSeconds: number }>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/files/urls`, options)
+  signedFileUrl(
+    sandboxId: string,
+    options: {
+      path: string
+      operation: "read" | "write" | "download" | "upload"
+      expiresInSeconds?: number
+    },
+  ) {
+    return this.request<{
+      url: string
+      path: string
+      operation: string
+      expiresAtUnixSeconds: number
+    }>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/files/urls`, options)
   }
-  createVolume(options: Record<string, unknown> = {}) { return this.request<unknown>("POST", "/v1/volumes", options) }
-  listVolumes() { return this.request<unknown[]>("GET", "/v1/volumes") }
-  listTemplates() { return this.request<unknown[]>("GET", "/v1/templates") }
-  createTemplate(options: Record<string, unknown>) { return this.request<unknown>("POST", "/v1/templates", options) }
-  getTemplate(templateId: string) { return this.request<unknown>("GET", `/v1/templates/${encodeURIComponent(templateId)}`) }
-  rebuildTemplate(templateId: string, options: Record<string, unknown> = {}) { return this.request<unknown>("POST", `/v1/templates/${encodeURIComponent(templateId)}/builds`, options) }
-  templateBuilds(templateId: string) { return this.request<unknown[]>("GET", `/v1/templates/${encodeURIComponent(templateId)}/builds`) }
-  templateLogs(templateId: string) { return this.request<unknown>("GET", `/v1/templates/${encodeURIComponent(templateId)}/logs`) }
-  tagTemplate(templateId: string, tag: string, snapshotId?: string) { return this.request<unknown>("POST", `/v1/templates/${encodeURIComponent(templateId)}/tags`, { tag, ...(snapshotId ? { snapshotId } : {}) }) }
-  deleteTemplate(templateId: string) { return this.request<void>("DELETE", `/v1/templates/${encodeURIComponent(templateId)}`) }
-  createWebhook(options: { url: string; events?: string[]; secret?: string }) { return this.request<Webhook>("POST", "/v1/webhooks", options) }
-  listWebhooks() { return this.request<Webhook[]>("GET", "/v1/webhooks") }
-  getWebhook(webhookId: string) { return this.request<Webhook>("GET", `/v1/webhooks/${encodeURIComponent(webhookId)}`) }
-  deleteWebhook(webhookId: string) { return this.request<void>("DELETE", `/v1/webhooks/${encodeURIComponent(webhookId)}`) }
-  dashboard() { return this.request<DashboardSummary>("GET", "/v1/dashboard") }
+  createVolume(options: Record<string, unknown> = {}) {
+    return this.request<unknown>("POST", "/v1/volumes", options)
+  }
+  listVolumes() {
+    return this.request<unknown[]>("GET", "/v1/volumes")
+  }
+  listTemplates() {
+    return this.request<unknown[]>("GET", "/v1/templates")
+  }
+  createTemplate(options: Record<string, unknown>) {
+    return this.request<unknown>("POST", "/v1/templates", options)
+  }
+  getTemplate(templateId: string) {
+    return this.request<unknown>("GET", `/v1/templates/${encodeURIComponent(templateId)}`)
+  }
+  rebuildTemplate(templateId: string, options: Record<string, unknown> = {}) {
+    return this.request<unknown>(
+      "POST",
+      `/v1/templates/${encodeURIComponent(templateId)}/builds`,
+      options,
+    )
+  }
+  templateBuilds(templateId: string) {
+    return this.request<unknown[]>("GET", `/v1/templates/${encodeURIComponent(templateId)}/builds`)
+  }
+  templateLogs(templateId: string) {
+    return this.request<unknown>("GET", `/v1/templates/${encodeURIComponent(templateId)}/logs`)
+  }
+  tagTemplate(templateId: string, tag: string, snapshotId?: string) {
+    return this.request<unknown>("POST", `/v1/templates/${encodeURIComponent(templateId)}/tags`, {
+      tag,
+      ...(snapshotId ? { snapshotId } : {}),
+    })
+  }
+  deleteTemplate(templateId: string) {
+    return this.request<void>("DELETE", `/v1/templates/${encodeURIComponent(templateId)}`)
+  }
+  createWebhook(options: { url: string; events?: string[]; secret?: string }) {
+    return this.request<Webhook>("POST", "/v1/webhooks", options)
+  }
+  listWebhooks() {
+    return this.request<Webhook[]>("GET", "/v1/webhooks")
+  }
+  getWebhook(webhookId: string) {
+    return this.request<Webhook>("GET", `/v1/webhooks/${encodeURIComponent(webhookId)}`)
+  }
+  deleteWebhook(webhookId: string) {
+    return this.request<void>("DELETE", `/v1/webhooks/${encodeURIComponent(webhookId)}`)
+  }
+  dashboard() {
+    return this.request<DashboardSummary>("GET", "/v1/dashboard")
+  }
 }

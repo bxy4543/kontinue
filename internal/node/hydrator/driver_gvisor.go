@@ -118,7 +118,7 @@ func (d *GVisorSandboxDriver) runHostCmdWithFileLog(ctx context.Context, logPath
 	capturework.Inherit(ctx, cmd)
 	// CRITICAL: Use *os.File (NOT an os.Pipe / CombinedOutput!) so Go's cmd.Run() returns immediately
 	// upon `runsc create/start/restore` exit without blocking on background `runsc-sandbox` daemons
-	// that inherit container stdio file descriptors!
+	// that inherit container stdio file descriptors.
 	cmd.Stdin = devNull
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -142,10 +142,7 @@ func (d *GVisorSandboxDriver) hostCommand(ctx context.Context, bin string, args 
 		cmd.Env = telemetry.InjectEnv(ctx, os.Environ())
 		return cmd
 	}
-	var envArgs []string
-	for _, kv := range telemetry.InjectEnv(ctx, nil) {
-		envArgs = append(envArgs, kv)
-	}
+	envArgs := telemetry.InjectEnv(ctx, nil)
 	nsArgs := []string{"-t", "1", "-m", "--"}
 	if len(envArgs) > 0 {
 		nsArgs = append(nsArgs, "env")
@@ -210,8 +207,15 @@ func (d *GVisorSandboxDriver) SwapAndStartSandboxContainer(ctx context.Context, 
 	}
 
 	// Keep ownership outside the OCI spec shared by checkpoint and restore.
-	instance := bundleIdentity{ContainerID: cid, SlotID: opts.Slot.SlotID, PodUID: opts.Slot.PodUID,
-		SandboxID: opts.SandboxID, ExecutionID: opts.ExecutionID, LifecycleID: opts.LifecycleID, ViewPath: opts.RestoreViewDir}
+	instance := bundleIdentity{
+		ContainerID: cid,
+		SlotID:      opts.Slot.SlotID,
+		PodUID:      opts.Slot.PodUID,
+		SandboxID:   opts.SandboxID,
+		ExecutionID: opts.ExecutionID,
+		LifecycleID: opts.LifecycleID,
+		ViewPath:    opts.RestoreViewDir,
+	}
 	rawOwner, err := json.Marshal(instance)
 	if err != nil {
 		return "", "", err
@@ -222,9 +226,24 @@ func (d *GVisorSandboxDriver) SwapAndStartSandboxContainer(ctx context.Context, 
 
 	mounts := []map[string]any{
 		{"destination": "/proc", "type": "proc", "source": "proc"},
-		{"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "strictatime", "mode=755"}},
-		{"destination": "/sys", "type": "sysfs", "source": "sysfs", "options": []string{"nosuid", "noexec", "nodev", "ro"}},
-		{"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "nodev", "mode=1777"}},
+		{
+			"destination": "/dev",
+			"type":        "tmpfs",
+			"source":      "tmpfs",
+			"options":     []string{"nosuid", "strictatime", "mode=755"},
+		},
+		{
+			"destination": "/sys",
+			"type":        "sysfs",
+			"source":      "sysfs",
+			"options":     []string{"nosuid", "noexec", "nodev", "ro"},
+		},
+		{
+			"destination": "/tmp",
+			"type":        "tmpfs",
+			"source":      "tmpfs",
+			"options":     []string{"nosuid", "nodev", "mode=1777"},
+		},
 	}
 	volumeRoot := opts.VolumeRootDir
 	if volumeRoot == "" {
@@ -294,7 +313,7 @@ func (d *GVisorSandboxDriver) SwapAndStartSandboxContainer(ctx context.Context, 
 		},
 		// Keep OCI spec fields (hostname, args, env) invariant across checkpoint and restore
 		// to satisfy gVisor's validateRestoreSpec; dynamic SandboxID, Hostname, AccessToken,
-		// and EnvVars are injected immediately after boot/restore via ktd HeldInit!
+		// and EnvVars are injected immediately after boot/restore via ktd HeldInit.
 		"hostname": "kontinue-sandbox",
 		"process": map[string]any{
 			"terminal": false,

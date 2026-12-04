@@ -29,7 +29,9 @@ type PullActivationServer interface {
 }
 
 var pullActivationStream = grpc.StreamDesc{
-	StreamName: "PullActivation", ServerStreams: true, ClientStreams: true,
+	StreamName:    "PullActivation",
+	ServerStreams: true,
+	ClientStreams: true,
 	Handler: func(service any, stream grpc.ServerStream) error {
 		server, ok := service.(PullActivationServer)
 		if !ok {

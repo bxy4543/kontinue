@@ -73,18 +73,14 @@ def wait_full(k, nodes, snapshots):
         )
         if counts == [20, 20]:
             status = [
-                json.loads(s)
-                for s in redis("MGET", *["kt:node:status:" + w for w in nodes])
-                if s
+                json.loads(s) for s in redis("MGET", *["kt:node:status:" + w for w in nodes]) if s
             ]
             if len(status) == 2 and all(
                 snapshots <= set(s.get("l1Snapshots") or []) for s in status
             ):
                 return counts
         time.sleep(0.2)
-    raise RuntimeError(
-        f"Timed out waiting for two L1 snapshots and full pools, counts {counts}"
-    )
+    raise RuntimeError(f"Timed out waiting for two L1 snapshots and full pools, counts {counts}")
 
 
 def traces(api, nodes, token, ids):
@@ -116,16 +112,8 @@ def traces(api, nodes, token, ids):
         return json.loads(data)["spans"] or []
 
     with ThreadPoolExecutor(3) as ex:
-        spans = [
-            s
-            for batch in ex.map(get, [None, *nodes])
-            for s in batch
-            if s["traceId"] in ids
-        ]
-    if any(
-        (s.get("attributes") or {}).get("hydrator.prepared_guest") == "true"
-        for s in spans
-    ):
+        spans = [s for batch in ex.map(get, [None, *nodes]) for s in batch if s["traceId"] in ids]
+    if any((s.get("attributes") or {}).get("hydrator.prepared_guest") == "true" for s in spans):
         raise ValueError("Unexpected prepared guest")
     wanted = {
         "apiserver.create_sandbox",
@@ -154,9 +142,7 @@ def burst(client, work, templates):
         local.trace = secrets.token_hex(16)
         barrier.wait(timeout=10)
         start = time.perf_counter()
-        info = client.create_sandbox(
-            sandbox_id=sid, template_id=tpl, idle_timeout_seconds=300
-        )
+        info = client.create_sandbox(sandbox_id=sid, template_id=tpl, idle_timeout_seconds=300)
         ack = time.perf_counter()
         if info["sandboxId"] != sid or info["templateId"] != tpl:
             raise ValueError("Unexpected sandbox")
@@ -186,9 +172,7 @@ def run(args, stack):
     args.out.mkdir(parents=True, exist_ok=False)
     out = stack.enter_context((args.out / "waves.jsonl").open("x"))
     data = json.loads(
-        subprocess.check_output(
-            [*k, "get", "secret", "kontinue-api-credentials", "-o", "json"]
-        )
+        subprocess.check_output([*k, "get", "secret", "kontinue-api-credentials", "-o", "json"])
     )["data"]
     tenant = json.loads(base64.b64decode(data["tenants.json"]))["local"]
     token = base64.b64decode(data["trace-token"]).decode()
@@ -240,9 +224,7 @@ def run(args, stack):
                 assert len(list(split(wave))) == 16
                 out.write(json.dumps(wave) + "\n")
                 out.flush()
-                print(
-                    block, arm, round(sum(r["ready"] for r in rows) / 16, 2), flush=True
-                )
+                print(block, arm, round(sum(r["ready"] for r in rows) / 16, 2), flush=True)
             finally:
                 work.cleanup()
     if work.audit():

@@ -287,7 +287,12 @@ func (r *CarrierPoolReplenisher) NodeAvailable(ctx context.Context, nodeID strin
 }
 
 func carrierToleration() corev1.Toleration {
-	return corev1.Toleration{Key: "dedicated", Operator: corev1.TolerationOpEqual, Value: "kontinue-sandbox", Effect: corev1.TaintEffectNoSchedule}
+	return corev1.Toleration{
+		Key:      "dedicated",
+		Operator: corev1.TolerationOpEqual,
+		Value:    "kontinue-sandbox",
+		Effect:   corev1.TaintEffectNoSchedule,
+	}
 }
 
 func (r *CarrierPoolReplenisher) PendingColdNode(ctx context.Context, tier, life string) (string, error) {

@@ -48,7 +48,16 @@ func TestSnapshotEgressPersistsThroughCreateAndUnqualifiedPlacement(t *testing.T
 		defer server.Close()
 		id := "eg-" + randHex(7)
 		policy := &protocol.EgressPolicy{Allow: []protocol.EgressRule{{CIDR: "192.0.2.0/24", Protocol: "tcp", Ports: []uint16{80, 443}}}}
-		capture := &store.SnapshotRecord{CarrierTier: "default", ManifestDigest: storetest.ManifestDigest, SnapshotID: id, SourceExecutionID: 7, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, BaseImage: "image", EgressPolicy: policy.Clone()}
+		capture := &store.SnapshotRecord{
+			CarrierTier:       "default",
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        id,
+			SourceExecutionID: 7,
+			TenantID:          localTenant,
+			Kind:              protocol.SnapshotKindPersistent,
+			BaseImage:         "image",
+			EgressPolicy:      policy.Clone(),
+		}
 		if err := storetest.PublishSnapshot(ctx, meta, capture); err != nil {
 			t.Fatal(err)
 		}

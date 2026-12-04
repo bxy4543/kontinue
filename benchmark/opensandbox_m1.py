@@ -1,4 +1,5 @@
 """Kontinue guest HTTP readiness probe for the OpenSandbox M1 workload."""
+
 import http.client
 import time
 from urllib.parse import urlsplit
@@ -14,7 +15,9 @@ curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/p
 
 def create_to_ping(work, config, warmup=False):
     gateway = urlsplit(work.client.gateway_url)
-    connection = {"http": http.client.HTTPConnection, "https": http.client.HTTPSConnection}[gateway.scheme]
+    connection = {"http": http.client.HTTPConnection, "https": http.client.HTTPSConnection}[
+        gateway.scheme
+    ]
     start = time.perf_counter()
     sandbox, info = work.create(idle_timeout=3600)
     ack = time.perf_counter()
@@ -28,18 +31,25 @@ def create_to_ping(work, config, warmup=False):
                 break
             conn = connection(gateway.hostname, gateway.port, timeout=timeout)
             try:
-                conn.request("GET", gateway.path.rstrip("/") + "/ping", headers={
-                    "Host": f"8000-{sandbox.sandbox_id}.sandbox.local",
-                    "X-Kontinue-Token": sandbox.access_token,
-                })
+                conn.request(
+                    "GET",
+                    gateway.path.rstrip("/") + "/ping",
+                    headers={
+                        "Host": f"8000-{sandbox.sandbox_id}.sandbox.local",
+                        "X-Kontinue-Token": sandbox.access_token,
+                    },
+                )
                 response = conn.getresponse()
                 body = response.read(64)
                 if response.status == 200:
                     if body != b"pong":
                         raise ValueError("unexpected body from guest /ping")
-                    return {"first_ping_ms": round((time.perf_counter() - start) * 1000, 3),
-                            "api_ack_ms": round((ack - start) * 1000, 3),
-                            "allocation": info["poolAllocation"], "probe_attempts": attempts}
+                    return {
+                        "first_ping_ms": round((time.perf_counter() - start) * 1000, 3),
+                        "api_ack_ms": round((ack - start) * 1000, 3),
+                        "allocation": info["poolAllocation"],
+                        "probe_attempts": attempts,
+                    }
                 if response.status not in (404, 502, 503, 504):
                     raise ValueError(f"guest /ping returned HTTP {response.status}")
             except (OSError, http.client.HTTPException):

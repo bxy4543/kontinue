@@ -98,7 +98,12 @@ func (p *PTY) open(ctx context.Context, options PtyCreateOptions, pid int) (*Pty
 	if err != nil {
 		return nil, err
 	}
-	session := &PtySession{conn: conn, done: make(chan struct{}), ready: make(chan error, 1), options: options}
+	session := &PtySession{
+		conn:    conn,
+		done:    make(chan struct{}),
+		ready:   make(chan error, 1),
+		options: options,
+	}
 	go session.readLoop()
 	select {
 	case err := <-session.ready:

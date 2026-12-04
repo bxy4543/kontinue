@@ -20,11 +20,20 @@ func TestVolumeAPIRejectsInvalidAndForeignMountsBeforePlacement(t *testing.T) {
 	if err := meta.CreateVolume(ctx, volume); err != nil {
 		t.Fatal(err)
 	}
-	parent := &store.SandboxRecord{TenantID: "caller", SandboxID: "parent", State: store.SandboxStateSuspended, ActiveSnapshotID: "snap"}
+	parent := &store.SandboxRecord{
+		TenantID:         "caller",
+		SandboxID:        "parent",
+		State:            store.SandboxStateSuspended,
+		ActiveSnapshotID: "snap",
+	}
 	if err := meta.CreateSandbox(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), TenantKeys: TenantKeys{sha256.Sum256([]byte("test-key")): "caller"}})
+	s := NewServer(ServerConfig{
+		Meta:       meta,
+		Catalog:    store.NewMemoryRuntimeCatalog(),
+		TenantKeys: TenantKeys{sha256.Sum256([]byte("test-key")): "caller"},
+	})
 	defer s.Close()
 	for _, tc := range []struct {
 		path, body string

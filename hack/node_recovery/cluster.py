@@ -16,7 +16,9 @@ def run(*command, data=None):
 
 
 def kubectl(*command):
-    return run("kubectl", "--kubeconfig", args.kubeconfig, "--context", "kind-" + args.cluster, *command)
+    return run(
+        "kubectl", "--kubeconfig", args.kubeconfig, "--context", "kind-" + args.cluster, *command
+    )
 
 
 def node_exec(node, *command, data=None):
@@ -28,13 +30,29 @@ def http(path, method="GET", body=None, sandbox=None, expect=None):
     port = 30080 if sandbox else 30081
     headers = ["-H", "Content-Type: application/json"]
     if sandbox:
-        headers += ["-H", "X-Kontinue-Sandbox-ID: " + sandbox["sandboxId"],
-                    "-H", "X-Kontinue-Token: " + sandbox["accessToken"]]
+        headers += [
+            "-H",
+            "X-Kontinue-Sandbox-ID: " + sandbox["sandboxId"],
+            "-H",
+            "X-Kontinue-Token: " + sandbox["accessToken"],
+        ]
     else:
         headers += ["-H", "Authorization: Bearer " + tenant_token]
-    raw = node_exec(control, "curl", "-sS", "--max-time", "100", "-w", "\n%{http_code}",
-                    "-X", method, *headers, *(["--data-binary", "@-"] if body else []),
-                    f"http://127.0.0.1:{port}{path}", data=json.dumps(body) if body else None)
+    raw = node_exec(
+        control,
+        "curl",
+        "-sS",
+        "--max-time",
+        "100",
+        "-w",
+        "\n%{http_code}",
+        "-X",
+        method,
+        *headers,
+        *(["--data-binary", "@-"] if body else []),
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(body) if body else None,
+    )
     raw_body, status = raw.rsplit("\n", 1) if "\n" in raw else ("", raw)
     status = int(status)
     if expect is None and not 200 <= status < 300:
@@ -57,8 +75,11 @@ def eventually(fn, timeout=60):
 
 def create():
     sandbox_id = "restart-" + secrets.token_hex(6)
-    _, sb = http("/v1/sandboxes", "POST", {"sandboxId": sandbox_id,
-                 "baseImage": args.base_image, "idleTimeoutSeconds": 86400})
+    _, sb = http(
+        "/v1/sandboxes",
+        "POST",
+        {"sandboxId": sandbox_id, "baseImage": args.base_image, "idleTimeoutSeconds": 86400},
+    )
     return sb
 
 
@@ -67,8 +88,12 @@ def api(sb, action="", method="GET"):
 
 
 def execute(sb, code, background=False):
-    _, result = http("/v1/process/exec", "POST", {"command": ["python3", "-c", code],
-                     "background": background}, sb)
+    _, result = http(
+        "/v1/process/exec",
+        "POST",
+        {"command": ["python3", "-c", code], "background": background},
+        sb,
+    )
     assert result["exitCode"] == 0, result.get("stderr")
     return result.get("stdout", "").strip()
 
@@ -76,8 +101,12 @@ def execute(sb, code, background=False):
 def start_marker(sb, memory_mib=8, pattern=None):
     # Recompute the digest for each request so the destination must fault in the entire buffer.
     size = memory_mib * 1024 * 1024
-    memory = f"os.urandom({size})" if pattern is None else f"{pattern.encode()!r}*{size // len(pattern)}"
-    execute(sb, f"""import hashlib,os,socket
+    memory = (
+        f"os.urandom({size})" if pattern is None else f"{pattern.encode()!r}*{size // len(pattern)}"
+    )
+    execute(
+        sb,
+        f"""import hashlib,os,socket
 pages={memory}
 sock=socket.socket()
 sock.bind(('127.0.0.1',23465))
@@ -85,20 +114,30 @@ sock.listen()
 while True:
  conn,_=sock.accept()
  conn.sendall((str(os.getpid()) + " " + hashlib.sha256(pages).hexdigest()).encode())
- conn.close()""", True)
+ conn.close()""",
+        True,
+    )
     return eventually(lambda: read_marker(sb))
 
 
 def read_marker(sb):
-    return execute(sb, "import socket; s=socket.create_connection(('127.0.0.1',23465),2); s.settimeout(75); print(s.makefile().read())")
+    return execute(
+        sb,
+        "import socket; s=socket.create_connection(('127.0.0.1',23465),2); s.settimeout(75); print(s.makefile().read())",
+    )
 
 
 def owner(sb):
     node = api(sb)["currentNodeId"]
     # Return only public identity fields, excluding the journal credential.
-    raw = node_exec(node, "sh", "-c",
-                    """jq -cs --arg id "$1" '[.[]|select(.sandboxId==$id)|{phase,containerId,slot:.slot.slotId,viewPath,arenaFS:.view.arenaFs,executionId,failureReason}]' /var/lib/kontinue-arena/cas/scratch/ownership/*.json""",
-                    "sh", sb["sandboxId"])
+    raw = node_exec(
+        node,
+        "sh",
+        "-c",
+        """jq -cs --arg id "$1" '[.[]|select(.sandboxId==$id)|{phase,containerId,slot:.slot.slotId,viewPath,arenaFS:.view.arenaFs,executionId,failureReason}]' /var/lib/kontinue-arena/cas/scratch/ownership/*.json""",
+        "sh",
+        sb["sandboxId"],
+    )
     owners = json.loads(raw)
     assert len(owners) == 1, owners
     return node, owners[0]
@@ -129,7 +168,16 @@ def restart(node):
 
 
 def redis(*command):
-    return kubectl("-n", "kontinue-system", "exec", "deploy/kontinue-redis", "--", "redis-cli", "--raw", *command)
+    return kubectl(
+        "-n",
+        "kontinue-system",
+        "exec",
+        "deploy/kontinue-redis",
+        "--",
+        "redis-cli",
+        "--raw",
+        *command,
+    )
 
 
 def check_pager_heartbeat(node, available):
@@ -143,14 +191,31 @@ def prove_adoption(sb, marker, node, initial, memory_mib=8):
         route = json.loads(redis("GET", "kt:route:" + sb["sandboxId"]) or "{}")
         assert route.get("ownerKey") and route["executionId"] == initial["executionId"], route
         assert redis("HGET", route["ownerKey"], "state") == "ready"
-        logs = kubectl("-n", "kontinue-system", "get", "pods", "-l", "app=kontinued",
-                       "--field-selector", "spec.nodeName=" + node, "-o", "name")
-        assert f"adopted slot {initial['slot']} sandbox {sb['sandboxId']} generation {initial['executionId']}" in kubectl("-n", "kontinue-system", "logs", logs)
+        logs = kubectl(
+            "-n",
+            "kontinue-system",
+            "get",
+            "pods",
+            "-l",
+            "app=kontinued",
+            "--field-selector",
+            "spec.nodeName=" + node,
+            "-o",
+            "name",
+        )
+        assert (
+            f"adopted slot {initial['slot']} sandbox {sb['sandboxId']} generation {initial['executionId']}"
+            in kubectl("-n", "kontinue-system", "logs", logs)
+        )
+
     eventually(check)
     assert owner(sb)[1]["containerId"] == initial["containerId"]
     pid, value = marker.split()
-    print(f"{sb['sandboxId']} generation {initial['executionId']} runsc {initial['containerId']} "
-          f"guest PID {pid} before/after {memory_mib}MiB guest memory SHA256 {value}", flush=True)
+    print(
+        f"{sb['sandboxId']} generation {initial['executionId']} runsc {initial['containerId']} "
+        f"guest PID {pid} before/after {memory_mib}MiB guest memory SHA256 {value}",
+        flush=True,
+    )
 
 
 @contextmanager
@@ -176,7 +241,9 @@ def recover_with_delayed_runtime(sb, node, rec, marker):
         assert peer_node == node
         peer_marker = start_marker(peer)
         cid = rec["containerId"]
-        state = json.loads(node_exec(node, "kontinue-runsc", "--root=/run/kontinue/runsc", "state", cid))
+        state = json.loads(
+            node_exec(node, "kontinue-runsc", "--root=/run/kontinue/runsc", "state", cid)
+        )
         assert state["id"] == cid and state["status"] == "running" and state["pid"] > 1
         assert state["bundle"] == "/var/lib/kontinue-arena/bundles/" + cid
         with stopped_process(node, state["pid"]):
@@ -184,11 +251,24 @@ def recover_with_delayed_runtime(sb, node, rec, marker):
             prove_adoption(peer, peer_marker, node, peer_rec)
 
             def withheld():
-                pod = kubectl("-n", "kontinue-system", "get", "pod", "-l", "app=kontinued",
-                              "--field-selector", "spec.nodeName=" + node, "-o", "name")
-                assert "reconcile slot " + rec["slot"] + ":" in kubectl("-n", "kontinue-system", "logs", pod)
+                pod = kubectl(
+                    "-n",
+                    "kontinue-system",
+                    "get",
+                    "pod",
+                    "-l",
+                    "app=kontinued",
+                    "--field-selector",
+                    "spec.nodeName=" + node,
+                    "-o",
+                    "name",
+                )
+                assert "reconcile slot " + rec["slot"] + ":" in kubectl(
+                    "-n", "kontinue-system", "logs", pod
+                )
                 assert not redis("GET", "kt:route:" + sb["sandboxId"])
                 assert api(sb)["state"] == "RUNNING"
+
             eventually(withheld)
             assert read_marker(peer) == peer_marker
         prove_adoption(sb, marker, node, rec)
@@ -199,20 +279,46 @@ def recover_with_delayed_runtime(sb, node, rec, marker):
 def assert_failed(sb, reason):
     def check():
         state = api(sb)
-        assert state["state"] == "FAILED" and state.get("failureCode") == "sandbox_failed", (state["state"], state.get("failureCode"))
+        assert state["state"] == "FAILED" and state.get("failureCode") == "sandbox_failed", (
+            state["state"],
+            state.get("failureCode"),
+        )
         assert state.get("failureReason") == "sandbox execution failed", state.get("failureReason")
         assert not redis("GET", "kt:route:" + sb["sandboxId"])
+
     eventually(check)
     for _ in range(3):
-        status, _ = http("/v1/process/exec", "POST", {"command": ["echo", "should-not-forward"]},
-                         sb, expect=range(400, 600))
-    rows = kubectl("-n", "kontinue-system", "exec", "deploy/kontinue-postgres", "--",
-                   "psql", "-U", "kontinue", "-d", "kontinue", "-At", "-c",
-                   "SELECT sandbox_id,state,payload_json->>'failureReason' FROM kt_sandboxes WHERE state='FAILED'")
-    assert any(row.startswith(sb["sandboxId"] + "|FAILED|") and reason in row for row in rows.splitlines())
+        status, _ = http(
+            "/v1/process/exec",
+            "POST",
+            {"command": ["echo", "should-not-forward"]},
+            sb,
+            expect=range(400, 600),
+        )
+    rows = kubectl(
+        "-n",
+        "kontinue-system",
+        "exec",
+        "deploy/kontinue-postgres",
+        "--",
+        "psql",
+        "-U",
+        "kontinue",
+        "-d",
+        "kontinue",
+        "-At",
+        "-c",
+        "SELECT sandbox_id,state,payload_json->>'failureReason' FROM kt_sandboxes WHERE state='FAILED'",
+    )
+    assert any(
+        row.startswith(sb["sandboxId"] + "|FAILED|") and reason in row for row in rows.splitlines()
+    )
     node, rec = owner(sb)
     assert rec["phase"] == "lost", rec
-    print(f"{sb['sandboxId']} {node} {rec['containerId']} FAILED {reason}; PostgreSQL row verified; Redis route absent; gateway HTTP {status}", flush=True)
+    print(
+        f"{sb['sandboxId']} {node} {rec['containerId']} FAILED {reason}; PostgreSQL row verified; Redis route absent; gateway HTTP {status}",
+        flush=True,
+    )
 
 
 def checkpoint_trace(node, pod, snapshot):
@@ -224,34 +330,82 @@ def checkpoint_trace(node, pod, snapshot):
         assert len(matches) == 1, (name, len(matches))
         return matches[0]
 
-    by_snapshot = spans("http://127.0.0.1:8082/debug/traces?snapshot_id=" + snapshot,
-                        "-H", "Authorization: Bearer " + trace_token)
+    by_snapshot = spans(
+        "http://127.0.0.1:8082/debug/traces?snapshot_id=" + snapshot,
+        "-H",
+        "Authorization: Bearer " + trace_token,
+    )
     execute = one(by_snapshot, "hydrator.execute_checkpoint")
     driver = one(by_snapshot, "hydrator.driver_checkpoint")
     ingest = one(by_snapshot, "arena.ingest_checkpoint")
     upload = one(by_snapshot, "arena.upload_snapshot")
-    shim = one(spans("http://localhost/debug/traces?trace_id=" + execute["traceId"],
-                     "--unix-socket", "/run/kontinue/cri-shim-admin.sock"), "crishim.checkpoint_container")
-    api_rows = spans("http://127.0.0.1:30081/debug/traces?limit=4096", "-H", "Authorization: Bearer " + trace_token)
+    shim = one(
+        spans(
+            "http://localhost/debug/traces?trace_id=" + execute["traceId"],
+            "--unix-socket",
+            "/run/kontinue/cri-shim-admin.sock",
+        ),
+        "crishim.checkpoint_container",
+    )
+    api_rows = spans(
+        "http://127.0.0.1:30081/debug/traces?limit=4096",
+        "-H",
+        "Authorization: Bearer " + trace_token,
+    )
     # The Kubelet starts its own CRI trace. Match this unique Carrier and capture interval.
-    kubelet = one([r for r in api_rows if r.get("attributes", {}).get("k8s.pod") == pod
-                   and datetime.fromisoformat(r["startTime"]) <= datetime.fromisoformat(execute["startTime"])
-                   and datetime.fromisoformat(r["endTime"]) >= datetime.fromisoformat(execute["endTime"])], "kubelet.checkpoint_api")
+    kubelet = one(
+        [
+            r
+            for r in api_rows
+            if r.get("attributes", {}).get("k8s.pod") == pod
+            and datetime.fromisoformat(r["startTime"])
+            <= datetime.fromisoformat(execute["startTime"])
+            and datetime.fromisoformat(r["endTime"]) >= datetime.fromisoformat(execute["endTime"])
+        ],
+        "kubelet.checkpoint_api",
+    )
     archive = shim["attributes"]["cri.location"]
     assert pod in archive
     entries = node_exec(node, "tar", "-tf", archive).splitlines()
     assert entries == ["kontinue-descriptor.json", "kontinue-manifest.json"], entries
     for entry in entries:
-        assert node_exec(node, "sh", "-ec", 'tar -xOf "$1" "$2" | jq -er .snapshotId',
-                         "sh", archive, entry) == snapshot
-    print("checkpoint " + json.dumps({"snapshot": snapshot, "pod": pod, "apiTrace": kubelet["traceId"],
-          "nodeTrace": execute["traceId"], "ms": {r["name"]: r["durationMs"]
-          for r in (kubelet, shim, execute, driver, ingest, upload)}}), flush=True)
+        assert (
+            node_exec(
+                node, "sh", "-ec", 'tar -xOf "$1" "$2" | jq -er .snapshotId', "sh", archive, entry
+            )
+            == snapshot
+        )
+    print(
+        "checkpoint "
+        + json.dumps(
+            {
+                "snapshot": snapshot,
+                "pod": pod,
+                "apiTrace": kubelet["traceId"],
+                "nodeTrace": execute["traceId"],
+                "ms": {
+                    r["name"]: r["durationMs"]
+                    for r in (kubelet, shim, execute, driver, ingest, upload)
+                },
+            }
+        ),
+        flush=True,
+    )
 
 
 def pod_on(node, app):
-    raw = kubectl("-n", "kontinue-system", "get", "pod", "-l", "app=" + app,
-                  "--field-selector", "spec.nodeName=" + node, "-o", "json")
+    raw = kubectl(
+        "-n",
+        "kontinue-system",
+        "get",
+        "pod",
+        "-l",
+        "app=" + app,
+        "--field-selector",
+        "spec.nodeName=" + node,
+        "-o",
+        "json",
+    )
     pods = [p for p in json.loads(raw)["items"] if not p["metadata"].get("deletionTimestamp")]
     assert len(pods) == 1
     pod = pods[0]
@@ -263,8 +417,22 @@ def pod_on(node, app):
 
 
 def sql(query):
-    return kubectl("-n", "kontinue-system", "exec", "deploy/kontinue-postgres", "--",
-                   "psql", "-U", "kontinue", "-d", "kontinue", "-v", "ON_ERROR_STOP=1", "-Atc", query)
+    return kubectl(
+        "-n",
+        "kontinue-system",
+        "exec",
+        "deploy/kontinue-postgres",
+        "--",
+        "psql",
+        "-U",
+        "kontinue",
+        "-d",
+        "kontinue",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-Atc",
+        query,
+    )
 
 
 @contextmanager
@@ -276,14 +444,34 @@ def pagers_on(hostname):
     limited = {**selector, "kubernetes.io/hostname": hostname}
 
     def replace(old, new):
-        kubectl(*scope, "patch", "ds/kontinue-arenafs", "--type=json", "-p", json.dumps([
-            {"op": "test", "path": path, "value": old}, {"op": "replace", "path": path, "value": new}]))
+        kubectl(
+            *scope,
+            "patch",
+            "ds/kontinue-arenafs",
+            "--type=json",
+            "-p",
+            json.dumps(
+                [
+                    {"op": "test", "path": path, "value": old},
+                    {"op": "replace", "path": path, "value": new},
+                ]
+            ),
+        )
 
     def reported(expected):
         for node in nodes - {control}:
             want = expected.get("kubernetes.io/hostname", node) == node
-            count = kubectl(*scope, "get", "pod", "-l", "app=kontinue-arenafs",
-                            "--field-selector", "spec.nodeName=" + node, "-o", "name")
+            count = kubectl(
+                *scope,
+                "get",
+                "pod",
+                "-l",
+                "app=kontinue-arenafs",
+                "--field-selector",
+                "spec.nodeName=" + node,
+                "-o",
+                "name",
+            )
             assert bool(count) == want
             check_pager_heartbeat(node, want)
 
@@ -336,24 +524,57 @@ exec '{backup}' "$@"
 """
     node_exec(node, "sh", "-ec", 'ln "$1" "$2"', "sh", binary, backup)
     try:
-        node_exec(node, "sh", "-ec", 'cat > "$2.new"; chmod 0755 "$2.new"; mv "$2.new" "$1"',
-                  "sh", binary, backup, data=wrapper)
+        node_exec(
+            node,
+            "sh",
+            "-ec",
+            'cat > "$2.new"; chmod 0755 "$2.new"; mv "$2.new" "$1"',
+            "sh",
+            binary,
+            backup,
+            data=wrapper,
+        )
         yield
     finally:
         node_exec(node, "sh", "-ec", 'mv -f "$2" "$1"; rm -f "$2.new"', "sh", binary, backup)
 
 
 def configure(options):
-    global args,nodes,control,tenant_token,trace_token
-    args=options
+    global args, nodes, control, tenant_token, trace_token
+    args = options
     nodes = set(run("kind", "get", "nodes", "--name", args.cluster).split())
     control = args.cluster + "-control-plane"
     assert control in nodes and args.cluster != "kontinue-dev"
     for node in nodes:
-        assert run("docker", "inspect", "--format", '{{index .Config.Labels "io.x-k8s.kind.cluster"}}', node) == args.cluster
-    secret = kubectl("-n", "kontinue-system", "get", "secret", "kontinue-api-credentials",
-                     "-o", r"jsonpath={.data.tenants\.json}")
+        assert (
+            run(
+                "docker",
+                "inspect",
+                "--format",
+                '{{index .Config.Labels "io.x-k8s.kind.cluster"}}',
+                node,
+            )
+            == args.cluster
+        )
+    secret = kubectl(
+        "-n",
+        "kontinue-system",
+        "get",
+        "secret",
+        "kontinue-api-credentials",
+        "-o",
+        r"jsonpath={.data.tenants\.json}",
+    )
     local_keys = json.loads(base64.b64decode(secret))["local"]
     tenant_token = local_keys[0] if isinstance(local_keys, list) else local_keys
-    trace_token = base64.b64decode(kubectl("-n", "kontinue-system", "get", "secret", "kontinue-api-credentials",
-                                         "-o", "jsonpath={.data.trace-token}")).decode()
+    trace_token = base64.b64decode(
+        kubectl(
+            "-n",
+            "kontinue-system",
+            "get",
+            "secret",
+            "kontinue-api-credentials",
+            "-o",
+            "jsonpath={.data.trace-token}",
+        )
+    ).decode()

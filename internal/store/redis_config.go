@@ -38,7 +38,7 @@ func OpenRedisRuntimeCatalog(endpoint string) (*RedisRuntimeCatalog, error) {
 
 func redisOptions(endpoint string) (*redis.Options, error) {
 	if !strings.HasPrefix(endpoint, "redis://") && !strings.HasPrefix(endpoint, "rediss://") {
-		return nil, errors.New("Redis URL must use redis or rediss")
+		return nil, errors.New("use redis or rediss as the Redis URL scheme")
 	}
 	opts, err := redis.ParseURL(endpoint)
 	if err != nil || opts.DB < 0 {
@@ -53,16 +53,16 @@ func redisOptions(endpoint string) (*redis.Options, error) {
 	opts.ContextTimeoutEnabled = true
 	ca, cert, key := os.Getenv("REDIS_CA_FILE"), os.Getenv("REDIS_CLIENT_CERT_FILE"), os.Getenv("REDIS_CLIENT_KEY_FILE")
 	if (cert == "") != (key == "") {
-		return nil, errors.New("Redis client certificate and key must be provided together")
+		return nil, errors.New("provide both Redis client certificate and key")
 	}
 	if (ca != "" || cert != "") && opts.TLSConfig == nil {
-		return nil, errors.New("Redis TLS files require a rediss URL")
+		return nil, errors.New("use a rediss URL with TLS files")
 	}
 	if opts.TLSConfig == nil {
 		return opts, nil
 	}
 	if opts.TLSConfig.InsecureSkipVerify {
-		return nil, errors.New("Redis server certificate verification is required")
+		return nil, errors.New("enable Redis server certificate verification")
 	}
 	if ca != "" {
 		raw, err := os.ReadFile(ca)
@@ -71,7 +71,7 @@ func redisOptions(endpoint string) (*redis.Options, error) {
 		}
 		roots := x509.NewCertPool()
 		if !roots.AppendCertsFromPEM(raw) {
-			return nil, errors.New("Redis CA file contains no trusted certificates")
+			return nil, errors.New("no trusted certificates in Redis CA file")
 		}
 		opts.TLSConfig.RootCAs = roots
 	}
@@ -87,7 +87,10 @@ func redisOptions(endpoint string) (*redis.Options, error) {
 	if opts.DialTimeout == 0 {
 		opts.DialTimeout = 5 * time.Second
 	}
-	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: opts.DialTimeout, KeepAlive: 5 * time.Minute}, Config: opts.TLSConfig}
+	dialer := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: opts.DialTimeout, KeepAlive: 5 * time.Minute},
+		Config:    opts.TLSConfig,
+	}
 	opts.Dialer = dialer.DialContext
 	return opts, nil
 }

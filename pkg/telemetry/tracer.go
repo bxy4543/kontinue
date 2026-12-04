@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -153,18 +152,6 @@ func TraceIDFromContext(ctx context.Context) string {
 		return sc.TraceID().String()
 	}
 	return ""
-}
-
-func Logger(ctx context.Context, component string) *slog.Logger {
-	base := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", component)
-	sc := trace.SpanContextFromContext(ctx)
-	if sc.IsValid() {
-		return base.With(
-			"trace_id", sc.TraceID().String(),
-			"span_id", sc.SpanID().String(),
-		)
-	}
-	return base
 }
 
 func InjectEnv(ctx context.Context, env []string) []string {

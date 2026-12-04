@@ -59,7 +59,7 @@ func (m *Manager) hasLocalPages(ctx context.Context, mf *protocol.SnapshotManife
 // PrepareRestoreView selects the fastest Arena Tier available for restoring a resolved manifest:
 // 1. L1_TMPFS: zero-copy hardlink view into host RAM tmpfs;
 // 2. L2_NVME: local CAS materialization when all chunks exist on local NVMe;
-// 3. L3_ARENAFS: instant FUSE mount backed by LazyPageReader (P2P + S3 Range + Hot-Page Prefetcher)!
+// 3. L3_ARENAFS: instant FUSE mount backed by LazyPageReader (P2P + S3 Range + Hot-Page Prefetcher).
 func (m *Manager) PrepareRestoreView(ctx context.Context, mf *protocol.SnapshotManifest, viewID string) (viewPath string, tier string, copiedBytes int64, err error) {
 	return m.prepareRestoreView(ctx, mf, viewID, false)
 }
@@ -182,7 +182,7 @@ func (m *Manager) preparePages(ctx context.Context, viewDir string, req pageRequ
 		return TierL2NVMe, reader.copiedBytes.Load(), nil
 	}
 
-	// Tier 3: Cross-node / cold-cache L3 ArenaFS FUSE lazy mount + Hot-Page Prefetcher!
+	// Tier 3: Cross-node / cold-cache L3 ArenaFS FUSE lazy mount + Hot-Page Prefetcher.
 	core, err := m.openMountedCore(ctx, req.Manifest, filepath.Dir(stagingPages))
 	if err != nil {
 		_ = reader.Close()

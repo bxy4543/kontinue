@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -41,7 +41,7 @@ type Config struct {
 // - Routes https://<port>-<sandbox-id>.<domain> and X-Kontinue-Sandbox-ID traffic directly to PodIP via Redis;
 // - Blocks /internal/* control paths unconditionally;
 // - Tracks active connections and debounces kt:active_at:{id} heartbeats;
-// - Transparently wakes SUSPENDED sandboxes via singleflight.Group auto-resume!
+// - Transparently wakes SUSPENDED sandboxes via singleflight.Group auto-resume.
 type Gateway struct {
 	cfg        Config
 	httpClient *http.Client
@@ -95,7 +95,7 @@ func (g *Gateway) ActiveConnections(sandboxID string) int64 {
 }
 
 func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
-	// Security boundary: NEVER allow external ingress to reach ktd's /internal/* endpoints!
+	// Security boundary: NEVER allow external ingress to reach ktd's /internal/* endpoints.
 	if protocol.IsInternalControlPath(r.URL.Path) {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
@@ -124,7 +124,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 	requestID := rand.Text()
 	route, err := g.cfg.Catalog.AdmitRoute(ctx, sandboxID, requestID)
 	if errors.Is(err, store.ErrNotFound) {
-		// Auto-Resume path: coalesce concurrent requests for this suspended sandbox into ONE wakeup flight!
+		// Auto-Resume path: coalesce concurrent requests for this suspended sandbox into ONE wakeup flight.
 		if err = g.autoResumeSingleflight(ctx, sandboxID, token); err == nil {
 			route, err = g.cfg.Catalog.AdmitRoute(ctx, sandboxID, requestID)
 		}
@@ -164,7 +164,9 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	proxy := &httputil.ReverseProxy{
-		Director: func(outReq *http.Request) {
+		Rewrite: func(req *httputil.ProxyRequest) {
+			req.SetXForwarded()
+			outReq := req.Out
 			outReq.URL.Scheme = targetURL.Scheme
 			outReq.URL.Host = targetURL.Host
 			outReq.Host = targetURL.Host
@@ -181,7 +183,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeUpstreamError(w http.ResponseWriter, r *http.Request, statusCode int, code, message string, err error) {
-	log.Printf("sandbox proxy failed trace_id=%q status=%d code=%s detail=%q", telemetry.TraceIDFromContext(r.Context()), statusCode, code, err)
+	slog.Warn("sandbox proxy failed", "trace_id", telemetry.TraceIDFromContext(r.Context()), "status", statusCode, "code", code, "error", err)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "error": message})

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +21,7 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "kontinue-cri-shim"))
 	var (
 		rpcInsecure  = flag.Bool("node-rpc-insecure", false, "Use plaintext node RPC for local development")
 		listenSock   = flag.String("listen-sock", "/run/kontinue/cri.sock", "CRI Unix socket exposed to Kubelet")
@@ -36,11 +37,13 @@ func main() {
 	}
 	nodeRPC, err := noderpc.Load(noderpc.Shim, *nodeID, *rpcInsecure)
 	if err != nil {
-		log.Fatalf("configure node RPC: %v", err)
+		slog.Error("configure node RPC", "error", err)
+		os.Exit(1)
 	}
 	nodeCreds, err := nodeRPC.ClientCredentials(*nodeID)
 	if err != nil {
-		log.Fatalf("configure local worker identity: %v", err)
+		slog.Error("configure local worker identity", "error", err)
+		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -53,7 +56,8 @@ func main() {
 		grpc.WithUnaryInterceptor(telemetry.UnaryClientInterceptor("kontinue-cri-shim")),
 	)
 	if err != nil {
-		log.Fatalf("dial containerd %s: %v", *upstreamSock, err)
+		slog.Error("dial containerd", "address", *upstreamSock, "error", err)
+		os.Exit(1)
 	}
 	defer upstreamConn.Close()
 
@@ -62,7 +66,8 @@ func main() {
 		grpc.WithUnaryInterceptor(telemetry.UnaryClientInterceptor("kontinue-cri-shim")),
 	)
 	if err != nil {
-		log.Fatalf("dial kontinued %s: %v", *nodeGRPCAddr, err)
+		slog.Error("dial kontinued", "address", *nodeGRPCAddr, "error", err)
+		os.Exit(1)
 	}
 	defer nodeConn.Close()
 
@@ -76,11 +81,13 @@ func main() {
 
 	criLis, err := net.Listen("unix", *listenSock)
 	if err != nil {
-		log.Fatalf("listen %s: %v", *listenSock, err)
+		slog.Error("listen", "address", *listenSock, "error", err)
+		os.Exit(1)
 	}
 	adminLis, err := net.Listen("unix", *adminSock)
 	if err != nil {
-		log.Fatalf("listen %s: %v", *adminSock, err)
+		slog.Error("listen", "address", *adminSock, "error", err)
+		os.Exit(1)
 	}
 
 	grpcSrv := grpc.NewServer(grpc.UnaryInterceptor(telemetry.UnaryServerInterceptor("kontinue-cri-shim")))
@@ -94,9 +101,10 @@ func main() {
 
 	go func() { _ = httpSrv.Serve(adminLis) }()
 	go func() {
-		log.Printf("kontinue-cri-shim listening on unix://%s -> unix://%s", *listenSock, *upstreamSock)
+		slog.Info("listening", "address", *listenSock, "upstream", *upstreamSock)
 		if err := grpcSrv.Serve(criLis); err != nil {
-			log.Fatalf("grpc serve: %v", err)
+			slog.Error("grpc serve", "error", err)
+			os.Exit(1)
 		}
 	}()
 

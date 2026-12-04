@@ -20,8 +20,11 @@ func (s *Server) handleSandboxes(w http.ResponseWriter, r *http.Request) {
 			limit = parsed
 		}
 		page, nextCursor, err := s.cfg.Meta.ListSandboxPage(r.Context(), store.SandboxPageQuery{
-			TenantID: tenantID(r.Context()), State: store.SandboxState(params.Get("state")),
-			TemplateID: params.Get("templateId"), Cursor: params.Get("cursor"), Limit: limit,
+			TenantID:   tenantID(r.Context()),
+			State:      store.SandboxState(params.Get("state")),
+			TemplateID: params.Get("templateId"),
+			Cursor:     params.Get("cursor"),
+			Limit:      limit,
 		})
 		if err != nil {
 			writeLifecycleError(w, r, err)
@@ -86,7 +89,14 @@ func (s *Server) handleSandboxActions(w http.ResponseWriter, r *http.Request) {
 			writeLifecycleError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"events": []map[string]any{{"type": "sandbox." + strings.ToLower(string(sbx.State)), "sandboxId": sbx.SandboxID, "state": sbx.State, "executionId": sbx.ExecutionID, "lifecycleId": sbx.LifecycleID, "at": sbx.UpdatedAt}}})
+		writeJSON(w, http.StatusOK, map[string]any{"events": []map[string]any{{
+			"type":        "sandbox." + strings.ToLower(string(sbx.State)),
+			"sandboxId":   sbx.SandboxID,
+			"state":       sbx.State,
+			"executionId": sbx.ExecutionID,
+			"lifecycleId": sbx.LifecycleID,
+			"at":          sbx.UpdatedAt,
+		}}})
 		return
 	}
 	if len(parts) == 2 && parts[1] == "logs" && r.Method == http.MethodGet {

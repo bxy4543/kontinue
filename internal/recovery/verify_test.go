@@ -43,23 +43,60 @@ func (f fixture) snapshot(t *testing.T, id string) *protocol.SnapshotManifest {
 	t.Helper()
 	hash := digest("page")
 	mf := &protocol.SnapshotManifest{
-		SchemaVersion: 1, SnapshotID: id, Kind: protocol.SnapshotKindSessionSuspend, BaseImage: "test",
-		IncludeMemory: true, ChunkSize: 4, PagesImgTotalSize: 10,
-		DirtyMemoryBytes: 8, DirtyChunkCount: 2, ZeroChunkCount: 1,
-		CheckpointImgHash: digest("core"), CheckpointImgSize: 4, PagesMetaImgHash: digest("meta"), PagesMetaImgSize: 4,
-		BootstrapToken: "fixture-private", Fingerprint: protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc version build"},
+		SchemaVersion:     1,
+		SnapshotID:        id,
+		Kind:              protocol.SnapshotKindSessionSuspend,
+		BaseImage:         "test",
+		IncludeMemory:     true,
+		ChunkSize:         4,
+		PagesImgTotalSize: 10,
+		DirtyMemoryBytes:  8,
+		DirtyChunkCount:   2,
+		ZeroChunkCount:    1,
+		CheckpointImgHash: digest("core"),
+		CheckpointImgSize: 4,
+		PagesMetaImgHash:  digest("meta"),
+		PagesMetaImgSize:  4,
+		BootstrapToken:    "fixture-private",
+		Fingerprint: protocol.CompatibilityFingerprint{
+			Architecture:   "amd64",
+			CPUProfileHash: "cpu",
+			RunscVersion:   "runsc version build",
+		},
 		Chunks: []protocol.ChunkRef{
 			{Length: 4, Blake3Hash: hash},
-			{Index: 1, Offset: 4, Length: 4, Blake3Hash: hash},
-			{Index: 2, Offset: 8, Length: 2, ZeroChunk: true},
+			{
+				Index:      1,
+				Offset:     4,
+				Length:     4,
+				Blake3Hash: hash,
+			},
+			{
+				Index:     2,
+				Offset:    8,
+				Length:    2,
+				ZeroChunk: true,
+			},
 		},
 	}
 	manifestDigest, err := mf.CheckpointDigest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: manifestDigest, SnapshotID: id, Kind: mf.Kind, BaseImage: mf.BaseImage, BootstrapToken: mf.BootstrapToken, Fingerprint: mf.Fingerprint,
-		TotalMemoryBytes: 10, DirtyMemoryBytes: 8, DirtyChunks: 2}
+	rec := &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    manifestDigest,
+		SnapshotID:        id,
+		Kind:              mf.Kind,
+		BaseImage:         mf.BaseImage,
+		BootstrapToken:    mf.BootstrapToken,
+		Fingerprint:       mf.Fingerprint,
+		TotalMemoryBytes:  10,
+		DirtyMemoryBytes:  8,
+		DirtyChunks:       2,
+	}
 	if err := storetest.PublishSnapshot(t.Context(), f.meta, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -76,13 +113,27 @@ func TestVerifySharedPageObjectsAndFilesystem(t *testing.T) {
 	f := newFixture(t)
 	f.snapshot(t, "a")
 	f.snapshot(t, "b")
-	layer := &protocol.SnapshotManifest{SchemaVersion: 1, Kind: protocol.SnapshotKindPersistent,
-		SnapshotID: "fs", Fingerprint: protocol.CompatibilityFingerprint{Architecture: "arm64"}, RootfsUpperTarHash: digest("layer"), RootfsUpperTarSize: 5}
+	layer := &protocol.SnapshotManifest{
+		SchemaVersion:      1,
+		Kind:               protocol.SnapshotKindPersistent,
+		SnapshotID:         "fs",
+		Fingerprint:        protocol.CompatibilityFingerprint{Architecture: "arm64"},
+		RootfsUpperTarHash: digest("layer"),
+		RootfsUpperTarSize: 5,
+	}
 	manifestDigest, err := layer.CheckpointDigest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := storetest.PublishSnapshot(t.Context(), f.meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: manifestDigest, SnapshotID: "fs", Kind: layer.Kind, Fingerprint: layer.Fingerprint}); err != nil {
+	if err := storetest.PublishSnapshot(t.Context(), f.meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    manifestDigest,
+		SnapshotID:        "fs",
+		Kind:              layer.Kind,
+		Fingerprint:       layer.Fingerprint,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.cas.PutManifest(t.Context(), "fs", layer); err != nil {
@@ -98,11 +149,24 @@ func TestVerifySharedPageObjectsAndFilesystem(t *testing.T) {
 func TestVerifyRejectsFilesystemArchitectureMismatch(t *testing.T) {
 	f := newFixture(t)
 	fp := protocol.CompatibilityFingerprint{Architecture: "amd64"}
-	if err := storetest.PublishSnapshot(t.Context(), f.meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "fs", Fingerprint: fp}); err != nil {
+	if err := storetest.PublishSnapshot(t.Context(), f.meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "fs",
+		Fingerprint:       fp,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	fp.Architecture = "arm64"
-	mf := &protocol.SnapshotManifest{SchemaVersion: 1, SnapshotID: "fs", Fingerprint: fp, RootfsUpperTarHash: digest("layer"), RootfsUpperTarSize: 5}
+	mf := &protocol.SnapshotManifest{
+		SchemaVersion:      1,
+		SnapshotID:         "fs",
+		Fingerprint:        fp,
+		RootfsUpperTarHash: digest("layer"),
+		RootfsUpperTarSize: 5,
+	}
 	if _, err := f.cas.PutManifest(t.Context(), mf.SnapshotID, mf); err != nil {
 		t.Fatal(err)
 	}

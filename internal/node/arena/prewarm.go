@@ -72,7 +72,14 @@ func (m *Manager) PrewarmToL1Tmpfs(ctx context.Context, mf *protocol.SnapshotMan
 	if err != nil {
 		return "", err
 	}
-	reader, err := NewLazyPageReader(ctx, LazyReaderOptions{Manifest: mf, LocalCASDir: m.cfg.L2CASDir, BackingFile: filepath.Join(tmp, "backing"), RemoteStore: m.cfg.RemoteStore, NodeRPC: m.cfg.NodeRPC, OriginPeerAddr: m.originPeer(ctx, mf)})
+	reader, err := NewLazyPageReader(ctx, LazyReaderOptions{
+		Manifest:       mf,
+		LocalCASDir:    m.cfg.L2CASDir,
+		BackingFile:    filepath.Join(tmp, "backing"),
+		RemoteStore:    m.cfg.RemoteStore,
+		NodeRPC:        m.cfg.NodeRPC,
+		OriginPeerAddr: m.originPeer(ctx, mf),
+	})
 	if err != nil {
 		return "", err
 	}

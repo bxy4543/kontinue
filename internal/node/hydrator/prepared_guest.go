@@ -88,9 +88,18 @@ func (s *Service) buildPreparedGuest(ctx context.Context, slot protocol.CarrierS
 		return nil, err
 	}
 	g := &preparedGuest{
-		record:     preparedRecord{ContainerID: preparedIDPrefix + rand.Text(), Slot: slot, ViewPath: dir, View: view},
-		snapshotID: mf.SnapshotID, manifestDigest: s.cfg.PreparedManifestDigest, templateID: mf.TemplateID,
-		baseImage: mf.BaseImage, bootstrapToken: mf.BootstrapToken, network: network,
+		record: preparedRecord{
+			ContainerID: preparedIDPrefix + rand.Text(),
+			Slot:        slot,
+			ViewPath:    dir,
+			View:        view,
+		},
+		snapshotID:     mf.SnapshotID,
+		manifestDigest: s.cfg.PreparedManifestDigest,
+		templateID:     mf.TemplateID,
+		baseImage:      mf.BaseImage,
+		bootstrapToken: mf.BootstrapToken,
+		network:        network,
 	}
 	// Persist the idle owner before starting native restore. Its receipt survives
 	// handoff until the execution releases both the runtime and its view.
@@ -99,9 +108,13 @@ func (s *Service) buildPreparedGuest(ctx context.Context, slot protocol.CarrierS
 		return nil, errors.Join(err, s.cfg.Arena.ReleaseView(dir))
 	}
 	_, g.endpoint, err = d.SwapAndStartSandboxContainer(ctx, SwapContainerOptions{
-		ContainerID: g.record.ContainerID, Slot: slot, BaseImage: g.baseImage,
-		BootstrapToken: g.bootstrapToken, RestoreMode: protocol.RestoreModeMemory,
-		RestoreViewDir: dir, pinnedNetwork: network,
+		ContainerID:    g.record.ContainerID,
+		Slot:           slot,
+		BaseImage:      g.baseImage,
+		BootstrapToken: g.bootstrapToken,
+		RestoreMode:    protocol.RestoreModeMemory,
+		RestoreViewDir: dir,
+		pinnedNetwork:  network,
 	})
 	if err == nil {
 		err = s.checkPreparedHealth(ctx, g.endpoint)
@@ -163,8 +176,15 @@ func (d *GVisorSandboxDriver) bindPreparedGuest(g *preparedGuest, opts SwapConta
 	if !os.SameFile(prev, curr) {
 		return "", "", errors.New("prepared guest network namespace changed")
 	}
-	dest := bundleIdentity{ContainerID: g.record.ContainerID, SlotID: opts.Slot.SlotID, PodUID: opts.Slot.PodUID, ViewPath: g.record.ViewPath,
-		SandboxID: opts.SandboxID, ExecutionID: opts.ExecutionID, LifecycleID: opts.LifecycleID}
+	dest := bundleIdentity{
+		ContainerID: g.record.ContainerID,
+		SlotID:      opts.Slot.SlotID,
+		PodUID:      opts.Slot.PodUID,
+		ViewPath:    g.record.ViewPath,
+		SandboxID:   opts.SandboxID,
+		ExecutionID: opts.ExecutionID,
+		LifecycleID: opts.LifecycleID,
+	}
 	if err := d.bindPreparedIdentity(g.record, dest); err != nil {
 		return "", "", err
 	}

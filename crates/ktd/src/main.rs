@@ -1,13 +1,17 @@
 use std::net::TcpListener;
 
-use ktd::{serve_http, KtdConfig, KtdService};
 use kt_protocol::ExecRequest;
+use ktd::{serve_http, KtdConfig, KtdService};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--workload-file") {
-        let [_, operation, path, mode, rest @ ..] = args.as_slice() else { std::process::exit(1) };
-        let Ok(mode) = mode.parse::<u32>() else { std::process::exit(1) };
+        let [_, operation, path, mode, rest @ ..] = args.as_slice() else {
+            std::process::exit(1)
+        };
+        let Ok(mode) = mode.parse::<u32>() else {
+            std::process::exit(1)
+        };
         std::process::exit(ktd::files::helper(
             operation,
             std::path::Path::new(path),
@@ -18,8 +22,7 @@ fn main() {
     let mut listen_addr = "0.0.0.0:49983".to_string();
     let mut bootstrap_token = std::env::var("KTD_BOOTSTRAP_TOKEN")
         .unwrap_or_else(|_| "kontinue-default-bootstrap-token".to_string());
-    let mut initial_access_token =
-        std::env::var("KTD_INITIAL_ACCESS_TOKEN").unwrap_or_default();
+    let mut initial_access_token = std::env::var("KTD_INITIAL_ACCESS_TOKEN").unwrap_or_default();
     let mut sandbox_id = std::env::var("SANDBOX_ID").unwrap_or_default();
     let mut machine_id_path = "/etc/machine-id".to_string();
     let mut workload_cgroup = "/sys/fs/cgroup/kontinue-workload".to_string();
@@ -83,10 +86,16 @@ fn main() {
     let listener = match TcpListener::bind(&listen_addr) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("ktd failed to bind {}: {}", listen_addr, e);
+            eprintln!(
+                "{}",
+                serde_json::json!({"component":env!("CARGO_BIN_NAME"),"level":"ERROR","msg":"bind listener","address":listen_addr,"error":e.to_string()})
+            );
             std::process::exit(1);
         }
     };
-    eprintln!("ktd listening on {}", listen_addr);
+    eprintln!(
+        "{}",
+        serde_json::json!({"component":env!("CARGO_BIN_NAME"),"level":"INFO","msg":"listening","address":listen_addr})
+    );
     serve_http(listener, svc);
 }

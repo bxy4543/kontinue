@@ -61,7 +61,13 @@ func Load(role Role, node string, allowPlaintext bool) (*Identity, error) {
 	if !roots.AppendCertsFromPEM(pem) {
 		return nil, errors.New("node RPC CA file contains no certificates")
 	}
-	id := &Identity{role: role, node: node, roots: roots, certFile: cert, keyFile: key}
+	id := &Identity{
+		role:     role,
+		node:     node,
+		roots:    roots,
+		certFile: cert,
+		keyFile:  key,
+	}
 	_, err = id.certificate()
 	if err != nil {
 		return nil, err
@@ -97,7 +103,11 @@ func (id *Identity) certificate() (*tls.Certificate, error) {
 	if workloadURI(leaf) != identityURI(id.role, id.node) {
 		return nil, errors.New("node RPC certificate does not identify this workload")
 	}
-	opts := x509.VerifyOptions{Roots: id.roots, Intermediates: x509.NewCertPool(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	opts := x509.VerifyOptions{
+		Roots:         id.roots,
+		Intermediates: x509.NewCertPool(),
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
 	for _, raw := range cert.Certificate[1:] {
 		ca, err := x509.ParseCertificate(raw)
 		if err != nil {
@@ -126,7 +136,8 @@ func (id *Identity) ClientCredentials(node string) (credentials.TransportCredent
 		return nil, errors.New("node RPC requires the destination worker name")
 	}
 	return credentials.NewTLS(&tls.Config{
-		MinVersion: tls.VersionTLS13, RootCAs: id.roots,
+		MinVersion:           tls.VersionTLS13,
+		RootCAs:              id.roots,
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return id.certificate() },
 		VerifyConnection: func(state tls.ConnectionState) error {
 			// Standard TLS verification has already checked roots, EKU and host/IP.
@@ -143,8 +154,12 @@ func (id *Identity) ServerOptions() []grpc.ServerOption {
 		return nil
 	}
 	return []grpc.ServerOption{
-		grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, ClientCAs: id.roots, ClientAuth: tls.RequireAndVerifyClientCert,
-			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return id.certificate() }})),
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			MinVersion:     tls.VersionTLS13,
+			ClientCAs:      id.roots,
+			ClientAuth:     tls.RequireAndVerifyClientCert,
+			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return id.certificate() },
+		})),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute}),
 		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 			if err := id.authorize(ctx, info.FullMethod); err != nil {

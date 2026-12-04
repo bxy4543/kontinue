@@ -153,9 +153,16 @@ func (m *MemoryMetadataStore) enqueueWebhookLocked(tenant string, event WebhookE
 		}
 		key := [2]string{hook.WebhookID, event.ID}
 		if m.deliveries[key] == nil {
-			m.deliveries[key] = &queuedWebhook{availableAt: now, delivery: WebhookDelivery{
-				WebhookID: hook.WebhookID, EventID: event.ID, URL: hook.URL, Secret: hook.Secret, Payload: bytes.Clone(event.Payload),
-			}}
+			m.deliveries[key] = &queuedWebhook{
+				availableAt: now,
+				delivery: WebhookDelivery{
+					WebhookID: hook.WebhookID,
+					EventID:   event.ID,
+					URL:       hook.URL,
+					Secret:    hook.Secret,
+					Payload:   bytes.Clone(event.Payload),
+				},
+			}
 			added = true
 		}
 	}

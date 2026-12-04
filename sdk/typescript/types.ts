@@ -1,4 +1,3 @@
-
 export class APIError extends Error {
   readonly status: number
   readonly code: string

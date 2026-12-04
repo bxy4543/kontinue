@@ -249,14 +249,38 @@ var NodeControlServiceDesc = grpc.ServiceDesc{
 	ServiceName: "kontinue.node.v1.NodeControlService",
 	HandlerType: (*NodeControlServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{MethodName: "CheckLocalRestore", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/CheckLocalRestore", NodeControlServer.CheckLocalRestore)},
-		{MethodName: "PrepareCheckpoint", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/PrepareCheckpoint", NodeControlServer.PrepareCheckpoint)},
-		{MethodName: "ExecuteCheckpoint", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/ExecuteCheckpoint", NodeControlServer.ExecuteCheckpoint)},
-		{MethodName: "ActivateSlot", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/ActivateSlot", NodeControlServer.ActivateSlot)},
-		{MethodName: "ActivateVolumeSlot", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/ActivateVolumeSlot", NodeControlServer.ActivateSlot)},
-		{MethodName: "ReleaseSlot", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/ReleaseSlot", NodeControlServer.ReleaseSlot)},
-		{MethodName: "PrewarmTemplate", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/PrewarmTemplate", NodeControlServer.PrewarmTemplate)},
-		{MethodName: "GetLatestSnapshotResult", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/GetLatestSnapshotResult", NodeControlServer.GetLatestSnapshotResult)},
+		{
+			MethodName: "CheckLocalRestore",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/CheckLocalRestore", NodeControlServer.CheckLocalRestore),
+		},
+		{
+			MethodName: "PrepareCheckpoint",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/PrepareCheckpoint", NodeControlServer.PrepareCheckpoint),
+		},
+		{
+			MethodName: "ExecuteCheckpoint",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/ExecuteCheckpoint", NodeControlServer.ExecuteCheckpoint),
+		},
+		{
+			MethodName: "ActivateSlot",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/ActivateSlot", NodeControlServer.ActivateSlot),
+		},
+		{
+			MethodName: "ActivateVolumeSlot",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/ActivateVolumeSlot", NodeControlServer.ActivateSlot),
+		},
+		{
+			MethodName: "ReleaseSlot",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/ReleaseSlot", NodeControlServer.ReleaseSlot),
+		},
+		{
+			MethodName: "PrewarmTemplate",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/PrewarmTemplate", NodeControlServer.PrewarmTemplate),
+		},
+		{
+			MethodName: "GetLatestSnapshotResult",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/GetLatestSnapshotResult", NodeControlServer.GetLatestSnapshotResult),
+		},
 	},
 	Streams:  []grpc.StreamDesc{pullActivationStream},
 	Metadata: "kontinue/node_control.json",

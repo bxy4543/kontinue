@@ -22,15 +22,25 @@ func TestRestoreRepairsCoreCacheOnlyFromVerifiedObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	m, err := NewManager(ManagerConfig{L1TmpfsDir: t.TempDir(), L2CASDir: root, ViewsDir: filepath.Join(root, "views"), RemoteStore: remote})
+	m, err := NewManager(ManagerConfig{
+		L1TmpfsDir:  t.TempDir(),
+		L2CASDir:    root,
+		ViewsDir:    filepath.Join(root, "views"),
+		RemoteStore: remote,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
 	checkpoint, meta := []byte("expected checkpoint"), []byte("expected meta")
-	mf := &protocol.SnapshotManifest{SnapshotID: "cache-repair", IncludeMemory: true,
-		CheckpointImgSize: int64(len(checkpoint)), CheckpointImgHash: fmt.Sprintf("%x", blake3.Sum256(checkpoint)),
-		PagesMetaImgSize: int64(len(meta)), PagesMetaImgHash: fmt.Sprintf("%x", blake3.Sum256(meta))}
+	mf := &protocol.SnapshotManifest{
+		SnapshotID:        "cache-repair",
+		IncludeMemory:     true,
+		CheckpointImgSize: int64(len(checkpoint)),
+		CheckpointImgHash: fmt.Sprintf("%x", blake3.Sum256(checkpoint)),
+		PagesMetaImgSize:  int64(len(meta)),
+		PagesMetaImgHash:  fmt.Sprintf("%x", blake3.Sum256(meta)),
+	}
 	if _, err := remote.PutManifest(ctx, mf.SnapshotID, mf); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +109,13 @@ func TestPublishedManifestRejectsChangedPagesAndRepairsStalePin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManager(ManagerConfig{L1TmpfsDir: t.TempDir(), L2CASDir: t.TempDir(), ViewsDir: t.TempDir(), NodeID: "worker", RemoteStore: remote})
+	m, err := NewManager(ManagerConfig{
+		L1TmpfsDir:  t.TempDir(),
+		L2CASDir:    t.TempDir(),
+		ViewsDir:    t.TempDir(),
+		NodeID:      "worker",
+		RemoteStore: remote,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +214,11 @@ func TestLargeCoreRestoreUnderMemoryLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{SnapshotID: "large-core", Kind: protocol.SnapshotKindPersistent, RawCheckpointDir: raw})
+	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{
+		SnapshotID:       "large-core",
+		Kind:             protocol.SnapshotKindPersistent,
+		RawCheckpointDir: raw,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

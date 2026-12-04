@@ -8,14 +8,15 @@ mod pty;
 mod http;
 mod lifecycle;
 mod process;
-#[cfg(test)] mod tests;
+#[cfg(test)]
+mod tests;
 pub use http::serve_http;
-use std::collections::{BTreeMap,HashMap};
-use std::process::{Child};
-use std::sync::{Arc,Condvar,Mutex};
+use std::collections::{BTreeMap, HashMap};
+use std::process::Child;
+use std::sync::{Arc, Condvar, Mutex};
 
-use std::time::{Duration,Instant};
-use kt_protocol::{constant_time_eq,FlightRecorder,ProcessInfo};
+use kt_protocol::{constant_time_eq, FlightRecorder, ProcessInfo};
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct KtdConfig {
@@ -44,8 +45,6 @@ struct InnerState {
     process_outputs: HashMap<u32, ProcessOutput>,
     process_children: HashMap<u32, Arc<Mutex<Child>>>,
 }
-
-
 
 struct ProcessOutput {
     stdout: Vec<u8>,
@@ -177,5 +176,4 @@ impl KtdService {
             .map(|g| g.sandbox_id.clone())
             .unwrap_or_default()
     }
-
 }

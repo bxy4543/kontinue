@@ -38,7 +38,12 @@ func (s *Service) forgetPreparedGuest(cid string) error {
 }
 
 func (g preparedRecord) idleIdentity() bundleIdentity {
-	return bundleIdentity{ContainerID: g.ContainerID, SlotID: g.Slot.SlotID, PodUID: g.Slot.PodUID, ViewPath: g.ViewPath}
+	return bundleIdentity{
+		ContainerID: g.ContainerID,
+		SlotID:      g.Slot.SlotID,
+		PodUID:      g.Slot.PodUID,
+		ViewPath:    g.ViewPath,
+	}
 }
 
 func (d *GVisorSandboxDriver) bindPreparedIdentity(g preparedRecord, dest bundleIdentity) error {

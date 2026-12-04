@@ -38,9 +38,7 @@ def split(w):
         h, he = one("hydrator.hydrate_slot")
         n, ne = one("runsc.restore")
         assert c <= p <= pe <= h <= n <= ne <= he <= ce
-        assert (
-            r["pool"] == "WARM_POOL" and r["arena"] == "L1_TMPFS" and not r["prepared"]
-        )
+        assert r["pool"] == "WARM_POOL" and r["arena"] == "L1_TMPFS" and not r["prepared"]
         row = {
             "block": w["block"],
             "arm": w["arm"],
@@ -108,9 +106,7 @@ def split(w):
                     row[stage + "_" + op] = total("db." + op, window)
             row["gap_other"] = round(
                 row["gap"]
-                - sum(
-                    row[k] for k in ("save", "finish", "unlock", "transport", "admit")
-                ),
+                - sum(row[k] for k in ("save", "finish", "unlock", "transport", "admit")),
                 3,
             )
         yield row

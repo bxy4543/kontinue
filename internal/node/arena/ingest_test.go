@@ -43,8 +43,16 @@ func TestIngestRequiresArtifactsForRequestedRestoreMode(t *testing.T) {
 				{name: "missing-state", omit: map[string]bool{protocol.GVisorCheckpointImg: true}},
 				{name: "missing-page-metadata", omit: map[string]bool{protocol.GVisorPagesMetaImg: true}},
 				{name: "missing-pages", omit: map[string]bool{protocol.GVisorPagesImg: true}},
-				{name: "layer-instead-of-memory", omit: map[string]bool{protocol.GVisorCheckpointImg: true, protocol.GVisorPagesMetaImg: true, protocol.GVisorPagesImg: true}},
-				{name: "explicit-layer", layerOnly: true, valid: true, omit: map[string]bool{protocol.GVisorCheckpointImg: true, protocol.GVisorPagesMetaImg: true, protocol.GVisorPagesImg: true}},
+				{
+					name: "layer-instead-of-memory",
+					omit: map[string]bool{protocol.GVisorCheckpointImg: true, protocol.GVisorPagesMetaImg: true, protocol.GVisorPagesImg: true},
+				},
+				{
+					name:      "explicit-layer",
+					layerOnly: true,
+					valid:     true,
+					omit:      map[string]bool{protocol.GVisorCheckpointImg: true, protocol.GVisorPagesMetaImg: true, protocol.GVisorPagesImg: true},
+				},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					ctx := t.Context()
@@ -52,7 +60,13 @@ func TestIngestRequiresArtifactsForRequestedRestoreMode(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					cfg := ManagerConfig{L1TmpfsDir: t.TempDir(), L2CASDir: t.TempDir(), ViewsDir: t.TempDir(), RemoteStore: remote, RustArenaHelper: helper}
+					cfg := ManagerConfig{
+						L1TmpfsDir:      t.TempDir(),
+						L2CASDir:        t.TempDir(),
+						ViewsDir:        t.TempDir(),
+						RemoteStore:     remote,
+						RustArenaHelper: helper,
+					}
 					m, err := NewManager(cfg)
 					if err != nil {
 						t.Fatal(err)
@@ -67,10 +81,16 @@ func TestIngestRequiresArtifactsForRequestedRestoreMode(t *testing.T) {
 						}
 					}
 					staged := false
-					mf, _, err := m.IngestRawCheckpoint(ctx, IngestOptions{SnapshotID: tc.name, Kind: protocol.SnapshotKindPersistent, RawCheckpointDir: raw, FilesystemOnly: tc.layerOnly, BeforePublish: func(*protocol.SnapshotManifest, string) error {
-						staged = true
-						return nil
-					}})
+					mf, _, err := m.IngestRawCheckpoint(ctx, IngestOptions{
+						SnapshotID:       tc.name,
+						Kind:             protocol.SnapshotKindPersistent,
+						RawCheckpointDir: raw,
+						FilesystemOnly:   tc.layerOnly,
+						BeforePublish: func(*protocol.SnapshotManifest, string) error {
+							staged = true
+							return nil
+						},
+					})
 					if (err == nil) != tc.valid || staged != tc.valid {
 						t.Fatalf("stage=%v err=%v", staged, err)
 					}
@@ -119,7 +139,13 @@ func TestIncrementalCaptureRepairsReusedPages(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			opts := IngestOptions{SnapshotID: "base", Kind: protocol.SnapshotKindPersistent, RawCheckpointDir: raw, ParentSnapshotID: "unavailable-parent", BootstrapToken: "guest-credential"}
+			opts := IngestOptions{
+				SnapshotID:       "base",
+				Kind:             protocol.SnapshotKindPersistent,
+				RawCheckpointDir: raw,
+				ParentSnapshotID: "unavailable-parent",
+				BootstrapToken:   "guest-credential",
+			}
 			base, _, err := m.IngestRawCheckpoint(t.Context(), opts)
 			if err != nil {
 				t.Fatal(err)
@@ -238,11 +264,31 @@ exit 1
 		t.Fatal(err)
 	}
 	defer m.Close()
-	fp := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "profile", RunscVersion: "source"}
-	opts := IngestOptions{SnapshotID: "capture", Kind: protocol.SnapshotKindPersistent, RawCheckpointDir: t.TempDir(), Fingerprint: fp, BootstrapToken: "private-guest-credential",
-		BeforePublish: func(*protocol.SnapshotManifest, string) error { t.Fatal("staged a mislabeled snapshot"); return nil }}
-	mf := protocol.SnapshotManifest{SchemaVersion: 1, SnapshotID: opts.SnapshotID, Kind: opts.Kind, OriginNodeID: "worker", Fingerprint: fp, ChunkSize: protocol.DefaultChunkSize, IncludeMemory: true,
-		CheckpointImgHash: fmt.Sprintf("%x", blake3.Sum256([]byte("a"))), CheckpointImgSize: 1, PagesMetaImgHash: fmt.Sprintf("%x", blake3.Sum256(nil))}
+	fp := protocol.CompatibilityFingerprint{
+		Architecture:   "amd64",
+		CPUProfileHash: "profile",
+		RunscVersion:   "source",
+	}
+	opts := IngestOptions{
+		SnapshotID:       "capture",
+		Kind:             protocol.SnapshotKindPersistent,
+		RawCheckpointDir: t.TempDir(),
+		Fingerprint:      fp,
+		BootstrapToken:   "private-guest-credential",
+		BeforePublish:    func(*protocol.SnapshotManifest, string) error { t.Fatal("staged a mislabeled snapshot"); return nil },
+	}
+	mf := protocol.SnapshotManifest{
+		SchemaVersion:     1,
+		SnapshotID:        opts.SnapshotID,
+		Kind:              opts.Kind,
+		OriginNodeID:      "worker",
+		Fingerprint:       fp,
+		ChunkSize:         protocol.DefaultChunkSize,
+		IncludeMemory:     true,
+		CheckpointImgHash: fmt.Sprintf("%x", blake3.Sum256([]byte("a"))),
+		CheckpointImgSize: 1,
+		PagesMetaImgHash:  fmt.Sprintf("%x", blake3.Sum256(nil)),
+	}
 	for _, change := range []func(*protocol.SnapshotManifest){
 		func(m *protocol.SnapshotManifest) { m.Fingerprint.RunscVersion = "other" },
 		func(m *protocol.SnapshotManifest) { m.ParentSnapshotID = "other" },

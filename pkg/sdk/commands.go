@@ -173,7 +173,13 @@ func (c *Commands) Wait(ctx context.Context, pid int) (*CommandResult, error) {
 		if err := c.client.sandboxJSON(ctx, c.sandbox, http.MethodGet, protocol.PathProcessLogs+"?pid="+url.QueryEscape(fmt.Sprint(pid)), nil, &response); err != nil {
 			return nil, err
 		}
-		result := CommandResult{PID: response.PID, Stdout: response.Stdout, Stderr: response.Stderr, ExitCode: response.ExitCode, Running: response.Running}
+		result := CommandResult{
+			PID:      response.PID,
+			Stdout:   response.Stdout,
+			Stderr:   response.Stderr,
+			ExitCode: response.ExitCode,
+			Running:  response.Running,
+		}
 		if !response.Running {
 			return &result, nil
 		}
@@ -188,5 +194,12 @@ func (c *Commands) Wait(ctx context.Context, pid int) (*CommandResult, error) {
 }
 
 func commandResult(response protocol.ExecResponse) CommandResult {
-	return CommandResult{PID: response.PID, Stdout: response.Stdout, Stderr: response.Stderr, ExitCode: response.ExitCode, TimedOut: response.TimedOut, Duration: time.Duration(response.DurationMs) * time.Millisecond}
+	return CommandResult{
+		PID:      response.PID,
+		Stdout:   response.Stdout,
+		Stderr:   response.Stderr,
+		ExitCode: response.ExitCode,
+		TimedOut: response.TimedOut,
+		Duration: time.Duration(response.DurationMs) * time.Millisecond,
+	}
 }

@@ -251,7 +251,11 @@ func (c *KtdClient) HeldInit(ctx context.Context, addr, bootstrapToken string, p
 		return nil, fmt.Errorf("ktd init failed (%d): %s", resp.StatusCode, string(msg))
 	}
 	if resp.StatusCode == http.StatusNoContent {
-		return &InitResponse{SandboxID: payload.SandboxID, ExecutionID: payload.ExecutionID, Thawed: !payload.SkipThaw}, nil
+		return &InitResponse{
+			SandboxID:   payload.SandboxID,
+			ExecutionID: payload.ExecutionID,
+			Thawed:      !payload.SkipThaw,
+		}, nil
 	}
 	var out InitResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {

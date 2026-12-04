@@ -20,7 +20,15 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 			t.Run(string(state), func(t *testing.T) {
 				id := "conflict-" + randHex(8)
 				free, taken := id+"-a", id+"-z"
-				owner := &store.SandboxRecord{SandboxID: id, TenantID: id, State: state, ExecutionID: 1, CurrentSlotID: "slot", LifecycleID: id, BootstrapToken: "parent"}
+				owner := &store.SandboxRecord{
+					SandboxID:      id,
+					TenantID:       id,
+					State:          state,
+					ExecutionID:    1,
+					CurrentSlotID:  "slot",
+					LifecycleID:    id,
+					BootstrapToken: "parent",
+				}
 				if err := meta.CreateSandbox(ctx, owner); err != nil {
 					t.Fatal(err)
 				}
@@ -30,8 +38,25 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer meta.DeleteSandbox(ctx, taken)
-				snap := &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: id + "-capture", SourceSandboxID: id, TenantID: id, Kind: protocol.SnapshotKindLiveFork, BootstrapToken: owner.BootstrapToken}
-				capture := store.SnapshotCapture{SnapshotID: snap.SnapshotID, TenantID: id, SourceID: id, ExecutionID: owner.ExecutionID, Kind: snap.Kind, LifecycleID: owner.LifecycleID, SlotID: owner.CurrentSlotID}
+				snap := &store.SnapshotRecord{
+					CarrierTier:       "default",
+					SourceExecutionID: 1,
+					ManifestDigest:    storetest.ManifestDigest,
+					SnapshotID:        id + "-capture",
+					SourceSandboxID:   id,
+					TenantID:          id,
+					Kind:              protocol.SnapshotKindLiveFork,
+					BootstrapToken:    owner.BootstrapToken,
+				}
+				capture := store.SnapshotCapture{
+					SnapshotID:  snap.SnapshotID,
+					TenantID:    id,
+					SourceID:    id,
+					ExecutionID: owner.ExecutionID,
+					Kind:        snap.Kind,
+					LifecycleID: owner.LifecycleID,
+					SlotID:      owner.CurrentSlotID,
+				}
 				if _, err := meta.ClaimSnapshot(ctx, capture); err != nil {
 					t.Fatal(err)
 				}
@@ -45,7 +70,10 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				req := ForkSandboxRequest{Count: 2, Children: []store.ForkChildConfig{{SandboxID: free}, {SandboxID: taken}}}
+				req := ForkSandboxRequest{
+					Count:    2,
+					Children: []store.ForkChildConfig{{SandboxID: free}, {SandboxID: taken}},
+				}
 				if _, err := srv.prepareFork(ctx, id, &req, ""); !errors.Is(err, store.ErrSandboxExists) {
 					t.Fatalf("occupied name was accepted: %v", err)
 				}
@@ -55,7 +83,10 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 				}
 
 				// Simulate the winner committing after preflight and before the child transaction.
-				owner.PendingFork = &store.PendingFork{ForkReceipt: store.ForkReceipt{OperationID: id, ChildIDs: []string{free, taken}}, SnapshotID: snap.SnapshotID}
+				owner.PendingFork = &store.PendingFork{
+					ForkReceipt: store.ForkReceipt{OperationID: id, ChildIDs: []string{free, taken}},
+					SnapshotID:  snap.SnapshotID,
+				}
 				if err := meta.SaveSandbox(ctx, owner); err != nil {
 					t.Fatal(err)
 				}

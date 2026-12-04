@@ -11,12 +11,14 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .client import Client
     from .sandbox import Sandbox
+
 
 class _WebSocket:
     def __init__(self, url: str, sandbox_id: str, access_token: str):
@@ -47,8 +49,12 @@ class _WebSocket:
         raw_socket.sendall(request)
         response, remainder = self._read_http_headers(raw_socket)
         if not response.startswith(b"HTTP/1.1 101"):
-            raise RuntimeError(f"PTY WebSocket handshake failed: {response.splitlines()[0].decode(errors='replace')}")
-        expected = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            raise RuntimeError(
+                f"PTY WebSocket handshake failed: {response.splitlines()[0].decode(errors='replace')}"
+            )
+        expected = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        ).decode()
         if expected.encode() not in response:
             raise RuntimeError("PTY WebSocket handshake returned an invalid accept key")
         self._buffer = remainder
@@ -204,7 +210,7 @@ class PtySession:
 
 
 class Pty:
-    def __init__(self, client: Client, sandbox: "Sandbox"):
+    def __init__(self, client: Client, sandbox: Sandbox):
         self._client = client
         self._sandbox = sandbox
         self._sessions: dict[int, PtySession] = {}
@@ -233,7 +239,9 @@ class Pty:
         parsed = urllib.parse.urlsplit(base)
         scheme = "wss" if parsed.scheme == "https" else "ws"
         url = urllib.parse.urlunsplit((scheme, parsed.netloc, "/v1/pty", query, ""))
-        session = PtySession(_WebSocket(url, self._sandbox.sandbox_id, self._sandbox.access_token), options)
+        session = PtySession(
+            _WebSocket(url, self._sandbox.sandbox_id, self._sandbox.access_token), options
+        )
         if session.pid is not None:
             self._sessions[session.pid] = session
         return session

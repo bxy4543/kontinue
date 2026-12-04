@@ -18,9 +18,18 @@ func TestDownloadedPagesServeLocalRestoresAndPeersOutsideCaptureStorage(t *testi
 	root := t.TempDir()
 	data := []byte("cross-node page")
 	sum := fmt.Sprintf("%x", blake3.Sum256(data))
-	mf := &protocol.SnapshotManifest{SnapshotID: "downloaded", PagesImgTotalSize: int64(len(data)), ChunkSize: int32(len(data)),
-		Chunks: []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: sum}}}
-	reader, err := NewLazyPageReader(t.Context(), LazyReaderOptions{Manifest: mf, LocalCASDir: root, BackingFile: filepath.Join(t.TempDir(), "paging"), RemoteStore: fixedChunkBackend{data: data}})
+	mf := &protocol.SnapshotManifest{
+		SnapshotID:        "downloaded",
+		PagesImgTotalSize: int64(len(data)),
+		ChunkSize:         int32(len(data)),
+		Chunks:            []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: sum}},
+	}
+	reader, err := NewLazyPageReader(t.Context(), LazyReaderOptions{
+		Manifest:    mf,
+		LocalCASDir: root,
+		BackingFile: filepath.Join(t.TempDir(), "paging"),
+		RemoteStore: fixedChunkBackend{data: data},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +100,12 @@ func TestPeerServesOnlyBoundedRegularPages(t *testing.T) {
 	if data, err := m.ReadLocalChunk(sum); data != nil || !errors.Is(err, storage.ErrBlobIntegrity) {
 		t.Fatalf("served oversized page: %d %v", len(data), err)
 	}
-	mf := protocol.SnapshotManifest{SnapshotID: "oversized", ChunkSize: int32(len(data)), PagesImgTotalSize: int64(len(data)),
-		Chunks: []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: sum}}}
+	mf := protocol.SnapshotManifest{
+		SnapshotID:        "oversized",
+		ChunkSize:         int32(len(data)),
+		PagesImgTotalSize: int64(len(data)),
+		Chunks:            []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: sum}},
+	}
 	if err := mf.ValidatePageMap(); err == nil {
 		t.Fatal("accepted a page that exceeds the producer and peer limit")
 	}

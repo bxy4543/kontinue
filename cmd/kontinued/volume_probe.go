@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"sync/atomic"
 	"time"
 )
@@ -27,13 +27,13 @@ func (p *volumeStoreProbe) run(ctx context.Context, check func() error) {
 		if err := check(); err != nil {
 			p.lastSuccess.Store(nil)
 			if !failed {
-				log.Printf("shared volume store unavailable: %v", err)
+				slog.Warn("shared volume store unavailable", "error", err)
 			}
 			failed = true
 		} else {
 			p.lastSuccess.Store(&start)
 			if failed {
-				log.Print("shared volume store recovered")
+				slog.Info("shared volume store recovered")
 			}
 			failed = false
 		}

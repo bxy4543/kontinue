@@ -15,10 +15,15 @@ func TestSandboxDeletionRetriesAcrossAPIReplacement(t *testing.T) {
 	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
 		ctx := context.Background()
 		id := "del-" + rand.Text()
-		cfg := ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), TenantKeys: TenantKeys{
-			sha256.Sum256([]byte("owner")): id + "-a", sha256.Sum256([]byte("other")): id + "-b",
-			sha256.Sum256([]byte("outsider")): id + "-c",
-		}}
+		cfg := ServerConfig{
+			Meta:    meta,
+			Catalog: store.NewMemoryRuntimeCatalog(),
+			TenantKeys: TenantKeys{
+				sha256.Sum256([]byte("owner")):    id + "-a",
+				sha256.Sum256([]byte("other")):    id + "-b",
+				sha256.Sum256([]byte("outsider")): id + "-c",
+			},
+		}
 		api := NewServer(cfg)
 		defer func() { api.Close() }()
 		request := func(method, tenant string, want int) {
@@ -33,7 +38,12 @@ func TestSandboxDeletionRetriesAcrossAPIReplacement(t *testing.T) {
 		}
 		create := func(tenant string, state store.SandboxState) *store.SandboxRecord {
 			t.Helper()
-			sb := &store.SandboxRecord{SandboxID: id, TenantID: id + tenant, State: state, LifecycleID: rand.Text()}
+			sb := &store.SandboxRecord{
+				SandboxID:   id,
+				TenantID:    id + tenant,
+				State:       state,
+				LifecycleID: rand.Text(),
+			}
 			if err := meta.CreateSandbox(ctx, sb); err != nil {
 				t.Fatal(err)
 			}

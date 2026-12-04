@@ -37,14 +37,16 @@ def paging(lose_pager=False):
     try:
         marker = start_marker(sb, 96)
         origin, _ = owner(sb)
-        destination, = cluster.nodes - {cluster.control, origin}
+        (destination,) = cluster.nodes - {cluster.control, origin}
         assert kubectl("get", "node", origin, "-o", "jsonpath={.spec.unschedulable}") != "true"
         kubectl("cordon", origin)
         cordoned = True
         snapshot = api(sb, "/suspend", "POST")["snapshotId"]
         assert re.fullmatch(r"[a-zA-Z0-9_-]+", snapshot)
         cas = "/var/lib/kontinue-arena/cas"
-        mf = json.loads(node_exec(origin, "cat", f"{cas}/snapshots/{snapshot}/kontinue-manifest.json"))
+        mf = json.loads(
+            node_exec(origin, "cat", f"{cas}/snapshots/{snapshot}/kontinue-manifest.json")
+        )
         chunks = [c["blake3Hash"] for c in mf["chunks"] if not c.get("zeroChunk")]
         digest = chunks[len(chunks) // 2]
         assert re.fullmatch(r"[a-f0-9]{64}", digest)
@@ -57,8 +59,21 @@ def paging(lose_pager=False):
         node_exec(destination, "mkfifo", "-m", "0600", path)
         fifo = path
         node_exec(destination, "touch", gate)
-        run("docker", "exec", "-d", destination, "timeout", "300", "sh", "-ec",
-            'exec 3>"$1"; touch "$2"; while test -e "$3"; do sleep .1; done', "sh", fifo, opened, gate)
+        run(
+            "docker",
+            "exec",
+            "-d",
+            destination,
+            "timeout",
+            "300",
+            "sh",
+            "-ec",
+            'exec 3>"$1"; touch "$2"; while test -e "$3"; do sleep .1; done',
+            "sh",
+            fifo,
+            opened,
+            gate,
+        )
         resumed = api(sb, "/resume", "POST")
         assert resumed["currentNodeId"] == destination and resumed["arenaTier"] == "L3_ARENAFS"
         node, rec = owner(sb)
@@ -73,10 +88,25 @@ def paging(lose_pager=False):
             return out.get("stdout", "").strip()
 
         def loading():
-            p = subprocess.run(["docker", "exec", node, "timeout", "0.5", "kontinue-runsc",
-                                "--root=/run/kontinue/runsc", "wait", "--restore", rec["containerId"]],
-                               capture_output=True, timeout=5)
-            assert p.returncode == 124, f"expected unfinished background restore, got {p.returncode}"
+            p = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    node,
+                    "timeout",
+                    "0.5",
+                    "kontinue-runsc",
+                    "--root=/run/kontinue/runsc",
+                    "wait",
+                    "--restore",
+                    rec["containerId"],
+                ],
+                capture_output=True,
+                timeout=5,
+            )
+            assert p.returncode == 124, (
+                f"expected unfinished background restore, got {p.returncode}"
+            )
 
         def adopted():
             route = json.loads(redis("GET", "kt:route:" + sb["sandboxId"]) or "{}")
@@ -102,18 +132,37 @@ def paging(lose_pager=False):
 
             def replaced():
                 assert pod_on(node, "kontinued")[1] != uid
+
             eventually(replaced)
             eventually(adopted)
             node_exec(node, "rm", gate)
-            node_exec(node, "kontinue-runsc", "--root=/run/kontinue/runsc", "wait", "--restore", rec["containerId"])
+            node_exec(
+                node,
+                "kontinue-runsc",
+                "--root=/run/kontinue/runsc",
+                "wait",
+                "--restore",
+                rec["containerId"],
+            )
             prove_adoption(sb, marker, node, rec, 96)
             assert shell(probe) == proof
-            print("one pending page survived controller SIGKILL and Pod replacement; original guest and pager verified", flush=True)
+            print(
+                "one pending page survived controller SIGKILL and Pod replacement; original guest and pager verified",
+                flush=True,
+            )
     finally:
         if gate:
             node_exec(destination, "rm", "-f", gate)
         if fifo:
-            node_exec(destination, "sh", "-ec", 'if test -p "$1"; then rm "$1"; fi; rm -f "$2"', "sh", fifo, opened)
+            node_exec(
+                destination,
+                "sh",
+                "-ec",
+                'if test -p "$1"; then rm "$1"; fi; rm -f "$2"',
+                "sh",
+                fifo,
+                opened,
+            )
         if cordoned:
             kubectl("uncordon", origin)
         api(sb, method="DELETE")
@@ -125,7 +174,7 @@ def paging(lose_pager=False):
 def pager_offline():
     sb = create()
     origin, _ = owner(sb)
-    destination, = cluster.nodes - {cluster.control, origin}
+    (destination,) = cluster.nodes - {cluster.control, origin}
     cordoned = False
     try:
         marker = start_marker(sb)
@@ -150,11 +199,18 @@ def pager_offline():
             row = api(sb)
             assert row["state"] == "RUNNING"
             assert row["arenaTier"] == "L3_ARENAFS" and row["executionId"] == pending["executionId"]
-            assert row["carrierPodName"] == pending["carrierPodName"] and row["currentNodeId"] == destination
+            assert (
+                row["carrierPodName"] == pending["carrierPodName"]
+                and row["currentNodeId"] == destination
+            )
             assert owner(sb)[1]["slot"] == rec["slot"]
+
         eventually(resumed)
         assert read_marker(sb) == marker
-        print(f"offline pager returned HTTP {status}; the original reservation resumed after controller and pager replacement", flush=True)
+        print(
+            f"offline pager returned HTTP {status}; the original reservation resumed after controller and pager replacement",
+            flush=True,
+        )
     finally:
         if cordoned:
             kubectl("uncordon", origin)
@@ -164,7 +220,7 @@ def pager_offline():
 def pager_placement():
     sb = create()
     origin, _ = owner(sb)
-    destination, = cluster.nodes - {origin, cluster.control}
+    (destination,) = cluster.nodes - {origin, cluster.control}
     sb_id = sb["sandboxId"]
     assert re.fullmatch(r"restart-[a-f0-9]+", sb_id)
     try:
@@ -177,7 +233,9 @@ def pager_placement():
             snap = api(sb, "/suspend", "POST")["snapshotId"]
             assert re.fullmatch(r"[a-zA-Z0-9_-]+", snap)
             cas = "/var/lib/kontinue-arena/cas"
-            mf = json.loads(node_exec(origin, "cat", f"{cas}/snapshots/{snap}/kontinue-manifest.json"))
+            mf = json.loads(
+                node_exec(origin, "cat", f"{cas}/snapshots/{snap}/kontinue-manifest.json")
+            )
             hashes = [c["blake3Hash"] for c in mf["chunks"] if not c.get("zeroChunk")]
             digest = hashes[len(hashes) // 2]
             assert re.fullmatch(r"[a-f0-9]{64}", digest)
@@ -189,23 +247,43 @@ def pager_placement():
                 http("/v1/sandboxes/" + sb_id + "/resume", "POST", expect=[503])
                 row = api(sb)
                 assert row["state"] == "RESUMING" and not row.get("currentNodeId")
-                life, assigned = sql(f"SELECT payload_json->>'lifecycleId', payload_json ? 'pendingPlacement' "
-                                     f"FROM kt_sandboxes WHERE sandbox_id='{sb_id}'").split("|")
+                life, assigned = sql(
+                    f"SELECT payload_json->>'lifecycleId', payload_json ? 'pendingPlacement' "
+                    f"FROM kt_sandboxes WHERE sandbox_id='{sb_id}'"
+                ).split("|")
                 assert life and assigned == "f" and not redis("GET", "kt:placement:" + life)
                 assert not redis("GET", "kt:route:" + sb_id)
                 with pagers_on(destination):
+
                     def resumed():
                         restored = api(sb)
-                        assert restored["state"] == "RUNNING" and restored["arenaTier"] == "L3_ARENAFS"
-                        assert restored["currentNodeId"] == destination and restored["executionId"] == row["executionId"]
+                        assert (
+                            restored["state"] == "RUNNING" and restored["arenaTier"] == "L3_ARENAFS"
+                        )
+                        assert (
+                            restored["currentNodeId"] == destination
+                            and restored["executionId"] == row["executionId"]
+                        )
+
                     eventually(resumed)
                     assert read_marker(sb) == marker
                     # Release the guest before removing its only live pager.
                     api(sb, method="DELETE")
             finally:
-                node_exec(origin, "sh", "-ec", 'ln "$1" "$2" || cmp -s "$1" "$2"; rm "$1"', "sh", held, chunk)
-        print("full local restore succeeded without a pager; one missing chunk kept the next generation "
-              "unassigned until the other node could serve its 32 MiB guest", flush=True)
+                node_exec(
+                    origin,
+                    "sh",
+                    "-ec",
+                    'ln "$1" "$2" || cmp -s "$1" "$2"; rm "$1"',
+                    "sh",
+                    held,
+                    chunk,
+                )
+        print(
+            "full local restore succeeded without a pager; one missing chunk kept the next generation "
+            "unassigned until the other node could serve its 32 MiB guest",
+            flush=True,
+        )
     finally:
         eventually(lambda: http("/v1/sandboxes/" + sb_id, "DELETE", expect=[204, 404]))
 
@@ -215,7 +293,7 @@ def pager_cancel():
     sb_id = sb["sandboxId"]
     assert re.fullmatch(r"restart-[a-f0-9]+", sb_id)
     origin, _ = owner(sb)
-    destination, = cluster.nodes - {cluster.control, origin}
+    (destination,) = cluster.nodes - {cluster.control, origin}
     cordoned = False
     try:
         api(sb, "/suspend", "POST")
@@ -227,11 +305,21 @@ def pager_cancel():
             with stopped_process(origin, pid):
                 # The live controller heartbeat still permits a local check. The
                 # stopped process cannot answer its node RPC or start a guest.
-                pending = pool.submit(http, "/v1/sandboxes/" + sb_id + "/resume", "POST", expect=[409])
-                node_exec(origin, "timeout", "2", "sh", "-ec",
-                          """until ss -Hnt 'sport = :9090' | awk '$1=="ESTAB" && $2>0 {found=1} END {exit !found}'; do sleep .02; done""")
-                life, state, assigned = sql(f"SELECT payload_json->>'lifecycleId', state, payload_json ? 'pendingPlacement' "
-                                            f"FROM kt_sandboxes WHERE sandbox_id='{sb_id}'").split("|")
+                pending = pool.submit(
+                    http, "/v1/sandboxes/" + sb_id + "/resume", "POST", expect=[409]
+                )
+                node_exec(
+                    origin,
+                    "timeout",
+                    "2",
+                    "sh",
+                    "-ec",
+                    """until ss -Hnt 'sport = :9090' | awk '$1=="ESTAB" && $2>0 {found=1} END {exit !found}'; do sleep .02; done""",
+                )
+                life, state, assigned = sql(
+                    f"SELECT payload_json->>'lifecycleId', state, payload_json ? 'pendingPlacement' "
+                    f"FROM kt_sandboxes WHERE sandbox_id='{sb_id}'"
+                ).split("|")
                 assert state == "RESUMING" and assigned == "f" and not pending.done()
                 api(sb, method="DELETE")
                 assert not sql(f"SELECT 1 FROM kt_sandboxes WHERE sandbox_id='{sb_id}'")
@@ -240,7 +328,10 @@ def pager_cancel():
             assert not sql(f"SELECT 1 FROM kt_sandboxes WHERE sandbox_id='{sb_id}'")
             assert not redis("GET", "kt:placement:" + life)
             assert not redis("GET", "kt:route:" + sb_id)
-            print("deletion completed during the page check; the original resume returned HTTP 409 and left no reservation", flush=True)
+            print(
+                "deletion completed during the page check; the original resume returned HTTP 409 and left no reservation",
+                flush=True,
+            )
     finally:
         if cordoned:
             kubectl("uncordon", destination)

@@ -33,14 +33,29 @@ func TestSnapshotRestoreUsesCapturedTierWithoutOriginalTemplate(t *testing.T) {
 				t.Fatalf("restore %s selected tier %q, template %q and snapshot %q", name, sb.Tier, sb.TemplateID, sb.ActiveSnapshotID)
 			}
 		}
-		snap := &store.SnapshotRecord{SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "golden-" + id, Kind: protocol.SnapshotKindGoldenTemplate, TemplateID: id, TenantID: "original", BaseImage: "source-image", CarrierTier: "large"}
+		snap := &store.SnapshotRecord{
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        "golden-" + id,
+			Kind:              protocol.SnapshotKindGoldenTemplate,
+			TemplateID:        id,
+			TenantID:          "original",
+			BaseImage:         "source-image",
+			CarrierTier:       "large",
+		}
 		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(t.Context(), snap.SnapshotID) })
 		create("golden", snap.SnapshotID, "", "large")
 		create("override", snap.SnapshotID, "custom", "custom")
-		tpl := &store.TemplateRecord{TemplateID: id, TenantID: "original", BaseImage: "image", Tier: "small", Phase: "Ready"}
+		tpl := &store.TemplateRecord{
+			TemplateID: id,
+			TenantID:   "original",
+			BaseImage:  "image",
+			Tier:       "small",
+			Phase:      "Ready",
+		}
 		if err := meta.CreateTemplate(ctx, tpl); err != nil {
 			t.Fatal(err)
 		}

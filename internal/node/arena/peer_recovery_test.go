@@ -30,12 +30,15 @@ func (p *stalledPeer) GetChunk(ctx context.Context, _ *protocol.GetChunkRequest)
 
 func TestOriginUsesCurrentMembership(t *testing.T) {
 	mf := &protocol.SnapshotManifest{OriginNodeID: "previous", OriginPeerAddr: "old:9090"}
-	m := Manager{cfg: ManagerConfig{NodeID: "restored", LookupPeer: func(_ context.Context, id string) (*protocol.NodeHeartbeat, error) {
-		if id != "previous" {
-			t.Fatal(id)
-		}
-		return &protocol.NodeHeartbeat{NodeID: id, P2PAddr: "current:9090"}, nil
-	}}}
+	m := Manager{cfg: ManagerConfig{
+		NodeID: "restored",
+		LookupPeer: func(_ context.Context, id string) (*protocol.NodeHeartbeat, error) {
+			if id != "previous" {
+				t.Fatal(id)
+			}
+			return &protocol.NodeHeartbeat{NodeID: id, P2PAddr: "current:9090"}, nil
+		},
+	}}
 	if got := m.originPeer(t.Context(), mf); got != "current:9090" {
 		t.Fatal(got)
 	}
@@ -65,9 +68,20 @@ func TestStalledPeerFallsBackToDurableStore(t *testing.T) {
 		if err := remote.PutBlob(t.Context(), storage.ChunkKey(hash), bytes.NewReader(body), 4); err != nil {
 			t.Fatal(err)
 		}
-		mf.Chunks = append(mf.Chunks, protocol.ChunkRef{Index: uint32(i), Offset: int64(i * 4), Length: 4, Blake3Hash: hash})
+		mf.Chunks = append(mf.Chunks, protocol.ChunkRef{
+			Index:      uint32(i),
+			Offset:     int64(i * 4),
+			Length:     4,
+			Blake3Hash: hash,
+		})
 	}
-	reader, err := NewLazyPageReader(t.Context(), LazyReaderOptions{Manifest: mf, LocalCASDir: t.TempDir(), BackingFile: filepath.Join(t.TempDir(), "backing"), OriginPeerAddr: lis.Addr().String(), RemoteStore: remote})
+	reader, err := NewLazyPageReader(t.Context(), LazyReaderOptions{
+		Manifest:       mf,
+		LocalCASDir:    t.TempDir(),
+		BackingFile:    filepath.Join(t.TempDir(), "backing"),
+		OriginPeerAddr: lis.Addr().String(),
+		RemoteStore:    remote,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

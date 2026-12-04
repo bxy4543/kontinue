@@ -29,12 +29,26 @@ func TestRecoveryPersistsFailureOnlyForCurrentAllocation(t *testing.T) {
 	catalog := store.NewMemoryRuntimeCatalog()
 	server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 	defer server.Close()
-	sb := store.SandboxRecord{SandboxID: "box", ExecutionID: 1, CurrentNodeID: "node", CurrentSlotID: "slot", LifecycleID: "life-1", State: store.SandboxStateRunning, ActiveSnapshotID: "snapshot"}
+	sb := store.SandboxRecord{
+		SandboxID:        "box",
+		ExecutionID:      1,
+		CurrentNodeID:    "node",
+		CurrentSlotID:    "slot",
+		LifecycleID:      "life-1",
+		State:            store.SandboxStateRunning,
+		ActiveSnapshotID: "snapshot",
+	}
 	if err := meta.CreateSandbox(ctx, &sb); err != nil {
 		t.Fatal(err)
 	}
 	old := sb
-	route := protocol.RouteRecord{SandboxID: sb.SandboxID, ExecutionID: 1, NodeID: "node", SlotID: "slot", LifecycleID: sb.LifecycleID}
+	route := protocol.RouteRecord{
+		SandboxID:   sb.SandboxID,
+		ExecutionID: 1,
+		NodeID:      "node",
+		SlotID:      "slot",
+		LifecycleID: sb.LifecycleID,
+	}
 	report := store.ExecutionReport{State: store.OwnerFailed, Reason: "ArenaFS serving process exited"}
 	if err := catalog.ReportExecution(ctx, route, report); err != nil {
 		t.Fatal(err)
@@ -113,11 +127,26 @@ func TestActivationDropsLockAndFencesDelayedReply(t *testing.T) {
 			protocol.RegisterNodeControlServer(worker, node)
 			go func() { _ = worker.Serve(lis) }()
 			defer worker.Stop()
-			slot := protocol.CarrierSlot{SlotID: "slot", NodeID: "node", NodeGRPCAddr: lis.Addr().String(), PodIP: "10.0.0.2", PodUID: "pod"}
-			box := &store.SandboxRecord{SandboxID: "box", State: store.SandboxStateCreating, ExecutionID: 1, LifecycleID: "old",
-				CurrentNodeID: slot.NodeID, CurrentSlotID: slot.SlotID, PendingPlacement: &store.ActivationPlacement{
-					Slot: slot, RestoreMode: protocol.RestoreModeCold, HydrationStarted: true,
-				}}
+			slot := protocol.CarrierSlot{
+				SlotID:       "slot",
+				NodeID:       "node",
+				NodeGRPCAddr: lis.Addr().String(),
+				PodIP:        "10.0.0.2",
+				PodUID:       "pod",
+			}
+			box := &store.SandboxRecord{
+				SandboxID:     "box",
+				State:         store.SandboxStateCreating,
+				ExecutionID:   1,
+				LifecycleID:   "old",
+				CurrentNodeID: slot.NodeID,
+				CurrentSlotID: slot.SlotID,
+				PendingPlacement: &store.ActivationPlacement{
+					Slot:             slot,
+					RestoreMode:      protocol.RestoreModeCold,
+					HydrationStarted: true,
+				},
+			}
 			if err := meta.CreateSandbox(ctx, box); err != nil {
 				t.Fatal(err)
 			}
@@ -157,7 +186,13 @@ func TestActivationDropsLockAndFencesDelayedReply(t *testing.T) {
 }
 
 func (n *activationReplayNode) ActivateSlot(_ context.Context, req *protocol.ActivateSlotRequest) (*protocol.ActivateSlotResponse, error) {
-	return &protocol.ActivateSlotResponse{RestoreMode: req.RestoreMode, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, PodIP: req.Slot.PodIP, ContainerID: "kt-active"}, nil
+	return &protocol.ActivateSlotResponse{
+		RestoreMode: req.RestoreMode,
+		SandboxID:   req.SandboxID,
+		ExecutionID: req.ExecutionID,
+		PodIP:       req.Slot.PodIP,
+		ContainerID: "kt-active",
+	}, nil
 }
 
 func (n *activationReplayNode) ReleaseSlot(_ context.Context, req *protocol.ReleaseSlotRequest) (*protocol.ReleaseSlotResponse, error) {
@@ -200,7 +235,10 @@ func TestSuspendReleaseRetainsAssignmentUntilPodDeletionIsConfirmed(t *testing.T
 			t.Errorf("unexpected pod path %s", r.URL.Path)
 		}
 		if r.Method == http.MethodGet {
-			_ = json.NewEncoder(w).Encode(corev1.Pod{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}, ObjectMeta: metav1.ObjectMeta{UID: "replacement-uid"}})
+			_ = json.NewEncoder(w).Encode(corev1.Pod{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
+				ObjectMeta: metav1.ObjectMeta{UID: "replacement-uid"},
+			})
 			return
 		}
 		var opts metav1.DeleteOptions
@@ -212,7 +250,12 @@ func TestSuspendReleaseRetainsAssignmentUntilPodDeletionIsConfirmed(t *testing.T
 			code, reason = http.StatusInternalServerError, metav1.StatusReasonInternalError
 		}
 		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(metav1.Status{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Status: metav1.StatusFailure, Code: int32(code), Reason: reason})
+		_ = json.NewEncoder(w).Encode(metav1.Status{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"},
+			Status:   metav1.StatusFailure,
+			Code:     int32(code),
+			Reason:   reason,
+		})
 	}))
 	defer kube.Close()
 	kubeClient, err := kubernetes.NewForConfig(&rest.Config{Host: kube.URL})
@@ -230,14 +273,28 @@ func TestSuspendReleaseRetainsAssignmentUntilPodDeletionIsConfirmed(t *testing.T
 	go func() { _ = worker.Serve(lis) }()
 	meta := store.NewMemoryMetadataStore()
 	catalog := store.NewMemoryRuntimeCatalog()
-	box := &store.SandboxRecord{SandboxID: "box", State: store.SandboxStateSuspended, ExecutionID: 2, LifecycleID: "life", CurrentNodeID: "node", CurrentSlotID: "slot", CarrierPodNamespace: "carriers", CarrierPodName: "pod", PodIP: "10.0.0.1"}
+	box := &store.SandboxRecord{
+		SandboxID:           "box",
+		State:               store.SandboxStateSuspended,
+		ExecutionID:         2,
+		LifecycleID:         "life",
+		CurrentNodeID:       "node",
+		CurrentSlotID:       "slot",
+		CarrierPodNamespace: "carriers",
+		CarrierPodName:      "pod",
+		PodIP:               "10.0.0.1",
+	}
 	if err := meta.CreateSandbox(ctx, box); err != nil {
 		t.Fatal(err)
 	}
 	if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: "node", GRPCAddr: lis.Addr().String()}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	cfg := ServerConfig{Meta: meta, Catalog: catalog, Replenisher: NewCarrierPoolReplenisher(kubeClient, catalog, ReplenisherConfig{})}
+	cfg := ServerConfig{
+		Meta:        meta,
+		Catalog:     catalog,
+		Replenisher: NewCarrierPoolReplenisher(kubeClient, catalog, ReplenisherConfig{}),
+	}
 	first := NewServer(cfg)
 	err = first.finishSuspendRelease(ctx, box)
 	first.Close()
@@ -276,11 +333,30 @@ func (n *checkpointReplayNode) GetLatestSnapshotResult(_ context.Context, req *p
 	if n.result == "unavailable" {
 		return nil, status.Error(codes.Unavailable, "node journal temporarily unavailable")
 	}
-	mf := protocol.SnapshotManifest{SchemaVersion: 1, SnapshotID: req.SnapshotID, Kind: prep.Kind, TemplateID: prep.TemplateID, BaseImage: prep.BaseImage,
-		ParentSnapshotID: prep.ParentSnapshotID, BootstrapToken: prep.BootstrapToken, Fingerprint: protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "fixture"},
-		IncludeMemory: true, ChunkSize: protocol.DefaultChunkSize, CheckpointImgSize: 1,
-		CheckpointImgHash: strings.Repeat("a", 64), PagesMetaImgHash: strings.Repeat("b", 64)}
-	return &protocol.GetLatestSnapshotResultResponse{Found: n.result == "found", Manifest: mf, ManifestURI: "file://pending"}, nil
+	mf := protocol.SnapshotManifest{
+		SchemaVersion:    1,
+		SnapshotID:       req.SnapshotID,
+		Kind:             prep.Kind,
+		TemplateID:       prep.TemplateID,
+		BaseImage:        prep.BaseImage,
+		ParentSnapshotID: prep.ParentSnapshotID,
+		BootstrapToken:   prep.BootstrapToken,
+		Fingerprint: protocol.CompatibilityFingerprint{
+			Architecture:   "amd64",
+			CPUProfileHash: "cpu",
+			RunscVersion:   "fixture",
+		},
+		IncludeMemory:     true,
+		ChunkSize:         protocol.DefaultChunkSize,
+		CheckpointImgSize: 1,
+		CheckpointImgHash: strings.Repeat("a", 64),
+		PagesMetaImgHash:  strings.Repeat("b", 64),
+	}
+	return &protocol.GetLatestSnapshotResultResponse{
+		Found:       n.result == "found",
+		Manifest:    mf,
+		ManifestURI: "file://pending",
+	}, nil
 }
 
 func (n *checkpointReplayNode) PrepareCheckpoint(context.Context, *protocol.PrepareCheckpointRequest) (*protocol.PrepareCheckpointResponse, error) {
@@ -321,7 +397,17 @@ func TestLostOwnerRecoversPublishedCheckpointBeforeFailing(t *testing.T) {
 			catalog := store.NewMemoryRuntimeCatalog()
 			server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 			defer server.Close()
-			box := &store.SandboxRecord{SandboxID: "box", TenantID: "origin-tenant", ExecutionID: 2, LifecycleID: "life", CurrentSlotID: "slot", CurrentNodeID: "node", PodIP: "10.0.0.1", State: store.SandboxStateSuspending, PendingSnapshotID: "pending"}
+			box := &store.SandboxRecord{
+				SandboxID:         "box",
+				TenantID:          "origin-tenant",
+				ExecutionID:       2,
+				LifecycleID:       "life",
+				CurrentSlotID:     "slot",
+				CurrentNodeID:     "node",
+				PodIP:             "10.0.0.1",
+				State:             store.SandboxStateSuspending,
+				PendingSnapshotID: "pending",
+			}
 			if tc.kind == protocol.SnapshotKindLiveFork {
 				box.State, box.PendingSnapshotID = store.SandboxStateRunning, ""
 				box.PendingFork = &store.PendingFork{SnapshotID: "pending"}
@@ -334,7 +420,13 @@ func TestLostOwnerRecoversPublishedCheckpointBeforeFailing(t *testing.T) {
 			if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: "node", GRPCAddr: listen.Addr().String()}, time.Minute); err != nil {
 				t.Fatal(err)
 			}
-			if err := catalog.ReportExecution(ctx, protocol.RouteRecord{SandboxID: "box", ExecutionID: 2, LifecycleID: "life", SlotID: "slot", NodeID: "node"}, store.ExecutionReport{State: store.OwnerFailed, Reason: "restore view lost"}); err != nil {
+			if err := catalog.ReportExecution(ctx, protocol.RouteRecord{
+				SandboxID:   "box",
+				ExecutionID: 2,
+				LifecycleID: "life",
+				SlotID:      "slot",
+				NodeID:      "node",
+			}, store.ExecutionReport{State: store.OwnerFailed, Reason: "restore view lost"}); err != nil {
 				t.Fatal(err)
 			}
 			if stopped := server.reconcileSandbox(ctx, box); stopped != (tc.result != "found") {
@@ -380,14 +472,28 @@ func TestRouteRepairCannotWakeSuspendedSandbox(t *testing.T) {
 	catalog := store.NewMemoryRuntimeCatalog()
 	server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 	defer server.Close()
-	observed := store.SandboxRecord{SandboxID: "box", State: store.SandboxStateRunning, ExecutionID: 1, LifecycleID: "life", CurrentNodeID: "node", CurrentSlotID: "slot", ActiveSnapshotID: "checkpoint"}
+	observed := store.SandboxRecord{
+		SandboxID:        "box",
+		State:            store.SandboxStateRunning,
+		ExecutionID:      1,
+		LifecycleID:      "life",
+		CurrentNodeID:    "node",
+		CurrentSlotID:    "slot",
+		ActiveSnapshotID: "checkpoint",
+	}
 	suspended := observed
 	suspended.State = store.SandboxStateSuspended
 	suspended.CurrentSlotID = ""
 	if err := meta.CreateSandbox(ctx, &suspended); err != nil {
 		t.Fatal(err)
 	}
-	route := protocol.RouteRecord{SandboxID: observed.SandboxID, ExecutionID: observed.ExecutionID, LifecycleID: observed.LifecycleID, NodeID: observed.CurrentNodeID, SlotID: observed.CurrentSlotID}
+	route := protocol.RouteRecord{
+		SandboxID:   observed.SandboxID,
+		ExecutionID: observed.ExecutionID,
+		LifecycleID: observed.LifecycleID,
+		NodeID:      observed.CurrentNodeID,
+		SlotID:      observed.CurrentSlotID,
+	}
 	if err := catalog.ReportExecution(ctx, route, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
 	}
@@ -405,17 +511,37 @@ func TestRouteRepairRepublishesOnlyTheVerifiedRunningExecution(t *testing.T) {
 	server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 	defer server.Close()
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(protocol.HealthResponse{SandboxID: "box", ExecutionID: 1, LifecycleID: "life", Healthy: true})
+		_ = json.NewEncoder(w).Encode(protocol.HealthResponse{
+			SandboxID:   "box",
+			ExecutionID: 1,
+			LifecycleID: "life",
+			Healthy:     true,
+		})
 	}))
 	defer guest.Close()
-	box := store.SandboxRecord{SandboxID: "box", State: store.SandboxStateRunning, ExecutionID: 1, LifecycleID: "life", CurrentNodeID: "node", CurrentSlotID: "slot", PodIP: strings.TrimPrefix(guest.URL, "http://"), AccessToken: "box-token"}
+	box := store.SandboxRecord{
+		SandboxID:     "box",
+		State:         store.SandboxStateRunning,
+		ExecutionID:   1,
+		LifecycleID:   "life",
+		CurrentNodeID: "node",
+		CurrentSlotID: "slot",
+		PodIP:         strings.TrimPrefix(guest.URL, "http://"),
+		AccessToken:   "box-token",
+	}
 	if err := meta.CreateSandbox(ctx, &box); err != nil {
 		t.Fatal(err)
 	}
 	if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: "node", GRPCAddr: "node:8081"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	route := protocol.RouteRecord{SandboxID: box.SandboxID, ExecutionID: box.ExecutionID, LifecycleID: box.LifecycleID, NodeID: box.CurrentNodeID, SlotID: box.CurrentSlotID}
+	route := protocol.RouteRecord{
+		SandboxID:   box.SandboxID,
+		ExecutionID: box.ExecutionID,
+		LifecycleID: box.LifecycleID,
+		NodeID:      box.CurrentNodeID,
+		SlotID:      box.CurrentSlotID,
+	}
 	if err := catalog.ReportExecution(ctx, route, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
 	}
@@ -440,8 +566,12 @@ func TestDeleteCancelsPendingPlacementWithoutReleaseRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	box := &store.SandboxRecord{
-		SandboxID: "pending", State: store.SandboxStateCreating, ExecutionID: 1, LifecycleID: "life",
-		CurrentNodeID: slot.NodeID, CurrentSlotID: slot.SlotID,
+		SandboxID:        "pending",
+		State:            store.SandboxStateCreating,
+		ExecutionID:      1,
+		LifecycleID:      "life",
+		CurrentNodeID:    slot.NodeID,
+		CurrentSlotID:    slot.SlotID,
 		PendingPlacement: &store.ActivationPlacement{Slot: slot, RestoreMode: protocol.RestoreModeCold},
 	}
 	if err := meta.CreateSandbox(ctx, box); err != nil {
@@ -476,16 +606,32 @@ func TestDeleteReleasesPlacementAfterHydrationStarted(t *testing.T) {
 	defer lis.Close()
 	server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 	defer server.Close()
-	slot := protocol.CarrierSlot{SlotID: "slot", NodeID: "node", NodeGRPCAddr: lis.Addr().String(), PodIP: "10.0.0.2", PodUID: "pod", Tier: protocol.DefaultCarrierTier}
+	slot := protocol.CarrierSlot{
+		SlotID:       "slot",
+		NodeID:       "node",
+		NodeGRPCAddr: lis.Addr().String(),
+		PodIP:        "10.0.0.2",
+		PodUID:       "pod",
+		Tier:         protocol.DefaultCarrierTier,
+	}
 	if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life", false); err != nil {
 		t.Fatal(err)
 	}
-	box := &store.SandboxRecord{SandboxID: "active-pending", State: store.SandboxStateCreating, ExecutionID: 1, LifecycleID: "life", CurrentNodeID: slot.NodeID, CurrentSlotID: slot.SlotID,
-		CarrierPodName: slot.PodName, CarrierPodNamespace: slot.PodNamespace, PodIP: slot.PodIP,
-		PendingPlacement: &store.ActivationPlacement{Slot: slot, RestoreMode: protocol.RestoreModeCold}}
+	box := &store.SandboxRecord{
+		SandboxID:           "active-pending",
+		State:               store.SandboxStateCreating,
+		ExecutionID:         1,
+		LifecycleID:         "life",
+		CurrentNodeID:       slot.NodeID,
+		CurrentSlotID:       slot.SlotID,
+		CarrierPodName:      slot.PodName,
+		CarrierPodNamespace: slot.PodNamespace,
+		PodIP:               slot.PodIP,
+		PendingPlacement:    &store.ActivationPlacement{Slot: slot, RestoreMode: protocol.RestoreModeCold},
+	}
 	if err := baseMeta.CreateSandbox(ctx, box); err != nil {
 		t.Fatal(err)
 	}
@@ -526,8 +672,15 @@ func TestFailedSandboxSweepReturnsUnstartedPlacement(t *testing.T) {
 	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "failed-life", false); err != nil {
 		t.Fatal(err)
 	}
-	box := &store.SandboxRecord{SandboxID: "failed", State: store.SandboxStateFailed, ExecutionID: 1, LifecycleID: "failed-life", CurrentNodeID: slot.NodeID, CurrentSlotID: slot.SlotID,
-		PendingPlacement: &store.ActivationPlacement{Slot: slot, RestoreMode: protocol.RestoreModeCold}}
+	box := &store.SandboxRecord{
+		SandboxID:        "failed",
+		State:            store.SandboxStateFailed,
+		ExecutionID:      1,
+		LifecycleID:      "failed-life",
+		CurrentNodeID:    slot.NodeID,
+		CurrentSlotID:    slot.SlotID,
+		PendingPlacement: &store.ActivationPlacement{Slot: slot, RestoreMode: protocol.RestoreModeCold},
+	}
 	if err := meta.CreateSandbox(ctx, box); err != nil {
 		t.Fatal(err)
 	}
@@ -545,11 +698,33 @@ func TestRunningReplayFencesRouteRepair(t *testing.T) {
 	ctx := context.Background()
 	var frozen atomic.Bool
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(protocol.HealthResponse{SandboxID: "box", ExecutionID: 2, LifecycleID: "life", Healthy: true, Frozen: frozen.Load()})
+		_ = json.NewEncoder(w).Encode(protocol.HealthResponse{
+			SandboxID:   "box",
+			ExecutionID: 2,
+			LifecycleID: "life",
+			Healthy:     true,
+			Frozen:      frozen.Load(),
+		})
 	}))
 	defer guest.Close()
-	sb := store.SandboxRecord{SandboxID: "box", ExecutionID: 2, LifecycleID: "life", CurrentNodeID: "node", CurrentSlotID: "slot", PodIP: strings.TrimPrefix(guest.URL, "http://"), AccessToken: "fixture", State: store.SandboxStateRunning}
-	current := protocol.RouteRecord{SandboxID: sb.SandboxID, ExecutionID: sb.ExecutionID, LifecycleID: sb.LifecycleID, NodeID: sb.CurrentNodeID, SlotID: sb.CurrentSlotID, PodIP: sb.PodIP}
+	sb := store.SandboxRecord{
+		SandboxID:     "box",
+		ExecutionID:   2,
+		LifecycleID:   "life",
+		CurrentNodeID: "node",
+		CurrentSlotID: "slot",
+		PodIP:         strings.TrimPrefix(guest.URL, "http://"),
+		AccessToken:   "fixture",
+		State:         store.SandboxStateRunning,
+	}
+	current := protocol.RouteRecord{
+		SandboxID:   sb.SandboxID,
+		ExecutionID: sb.ExecutionID,
+		LifecycleID: sb.LifecycleID,
+		NodeID:      sb.CurrentNodeID,
+		SlotID:      sb.CurrentSlotID,
+		PodIP:       sb.PodIP,
+	}
 	for _, tc := range []struct {
 		name     string
 		change   func(*protocol.RouteRecord)

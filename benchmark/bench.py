@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
 """Run repeatable workloads against Kontinue's public API and Gateway."""
+
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-from pathlib import Path
 import secrets
 import sys
-from threading import Lock
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Lock
 
 from opensandbox_m1 import TEMPLATE_WARMUP, create_to_ping
 from reporting import cluster_metadata, compare, finalize, new_report, write_bundle
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "sdk/python"))
-from kontinue import APIError, Client, Sandbox
+from kontinue import APIError, Client, Sandbox  # noqa: E402 - use the SDK from this checkout
 
 PROFILES = json.loads((HERE / "profiles.json").read_text())
-SUITES = ("schedule-burst", "cold-start", "steady-churn", "pause-resume", "stateful-fork", "wake-storm")
+SUITES = (
+    "schedule-burst",
+    "cold-start",
+    "steady-churn",
+    "pause-resume",
+    "stateful-fork",
+    "wake-storm",
+)
 IMAGE = "ghcr.io/lingdie/kontinue/python-agent:dev"
 
 
@@ -52,8 +60,12 @@ class Workload:
     def create(self, cold=False, idle_timeout=300):
         sandbox_id = self.reserve()
         args = {"tier": sandbox_id} if cold else {}
-        row = self.client.create_sandbox(sandbox_id=sandbox_id, template_id=self.template,
-                                         idle_timeout_seconds=idle_timeout, **args)
+        row = self.client.create_sandbox(
+            sandbox_id=sandbox_id,
+            template_id=self.template,
+            idle_timeout_seconds=idle_timeout,
+            **args,
+        )
         if row["sandboxId"] != sandbox_id:
             raise ValueError("server returned an unexpected sandbox ID")
         return Sandbox(self.client, row), row
@@ -90,7 +102,7 @@ class Workload:
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             ids = sorted(self.reserved)
-            return [sid for sid, gone in zip(ids, pool.map(absent, ids)) if not gone]
+            return [sid for sid, gone in zip(ids, pool.map(absent, ids), strict=True) if not gone]
 
     def startup(self, cold=False, churn=False):
         start = time.perf_counter()
@@ -102,8 +114,13 @@ class Workload:
         allocation = info["poolAllocation"]
         if cold and allocation != "COLD_FALLBACK":
             raise ValueError("fresh tier did not allocate a cold Carrier")
-        row = {"api_ack_ms": ack, "first_exec_ms": first_exec, "allocation": allocation,
-               "node": info.get("currentNodeId"), "arena": info.get("arenaTier")}
+        row = {
+            "api_ack_ms": ack,
+            "first_exec_ms": first_exec,
+            "allocation": allocation,
+            "node": info.get("currentNodeId"),
+            "arena": info.get("arenaTier"),
+        }
         if churn:
             self.delete(sandbox.sandbox_id)
             row["cycle_ms"] = elapsed(start)
@@ -112,8 +129,9 @@ class Workload:
 
 def marker_process(sandbox):
     # The random value exists only in the environment of this live guest process.
-    proc = sandbox.commands.run('exec env KT_BENCH_MARKER="$(cat /proc/sys/kernel/random/uuid)" sleep 600',
-                                background=True)
+    proc = sandbox.commands.run(
+        'exec env KT_BENCH_MARKER="$(cat /proc/sys/kernel/random/uuid)" sleep 600', background=True
+    )
     probe = f"tr '\\000' '\\n' < /proc/{proc.pid}/environ | sed -n 's/^KT_BENCH_MARKER=//p'"
     for _ in range(25):
         value = sandbox.commands.run(probe).stdout.strip()
@@ -166,7 +184,12 @@ def run_suite(name, work, profile, cases):
             row = case(f"round {round_no}, c={concurrency}")
             total = profile["samples_per_round"]
             for offset in range(0, total, concurrency):
-                batch(row, min(concurrency, total - offset), concurrency, lambda _: create_to_ping(work, profile))
+                batch(
+                    row,
+                    min(concurrency, total - offset),
+                    concurrency,
+                    lambda _: create_to_ping(work, profile),
+                )
                 work.cleanup()
                 if offset + concurrency < total:
                     time.sleep(profile["batch_pause_s"])
@@ -174,7 +197,7 @@ def run_suite(name, work, profile, cases):
 
     if name in ("schedule-burst", "cold-start"):
         cold = name == "cold-start"
-        for c in ([2] if cold else profile["concurrency"]):
+        for c in [2] if cold else profile["concurrency"]:
             row = case(f"c={c}")
             count = profile["cold_samples"] if cold else profile["samples_per_level"]
             for offset in range(0, count, c):
@@ -185,8 +208,13 @@ def run_suite(name, work, profile, cases):
     if name == "steady-churn":
         rate = profile["churn_rps"]
         count = rate * profile["churn_seconds"]
-        batch(case(f"{rate} cycles/s"), count, max(profile["concurrency"]),
-              lambda _: work.startup(churn=True), rate=rate)
+        batch(
+            case(f"{rate} cycles/s"),
+            count,
+            max(profile["concurrency"]),
+            lambda _: work.startup(churn=True),
+            rate=rate,
+        )
         return
 
     rounds = profile["state_rounds"]
@@ -197,7 +225,14 @@ def run_suite(name, work, profile, cases):
             sandbox, initial = work.create()
             probe, marker = marker_process(sandbox)
             sandbox.pause()
-            batch(row, callers, callers, lambda _: {"wake_exec_ms": verify_marker(sandbox, probe, marker)})
+            batch(
+                row,
+                callers,
+                callers,
+                lambda _, box=sandbox, pid=probe, expected=marker: {
+                    "wake_exec_ms": verify_marker(box, pid, expected)
+                },
+            )
             if sandbox.get_info()["executionId"] != initial["executionId"] + 1:
                 raise ValueError("wake fan-out did not advance the execution exactly once")
             work.cleanup()
@@ -217,12 +252,17 @@ def run_suite(name, work, profile, cases):
             sandbox.resume()
             resume = elapsed(start)
             verify_marker(sandbox, probe, marker)
-            return {"suspend_ms": pause, "resume_ms": resume, "resume_to_verified_ms": elapsed(start)}
+            return {
+                "suspend_ms": pause,
+                "resume_ms": resume,
+                "resume_to_verified_ms": elapsed(start),
+            }
 
         ids = [work.reserve() for _ in range(children)]
         start = time.perf_counter()
-        forks = work.client.fork(sandbox.sandbox_id, count=children,
-                                 children=[{"sandboxId": child} for child in ids])
+        forks = work.client.fork(
+            sandbox.sandbox_id, count=children, children=[{"sandboxId": child} for child in ids]
+        )
         fork_ms = elapsed(start)
         if {r.get("sandboxId") for r in forks} != set(ids) or len(forks) != children:
             raise ValueError("fork returned partial or unexpected children")
@@ -245,9 +285,12 @@ def run(args):
     out = args.output or HERE.parent / "tmp" / "benchmark" / prefix
     out.mkdir(parents=True, exist_ok=False)
     report = new_report(prefix, args.profile, profile, suites)
-    client = Client(base_url=os.getenv("KONTINUE_API_URL", "http://127.0.0.1:18081"),
-                    gateway_url=os.getenv("KONTINUE_GATEWAY_URL", "http://127.0.0.1:18080"),
-                    timeout=profile.get("request_timeout_s", 120), retries=0)
+    client = Client(
+        base_url=os.getenv("KONTINUE_API_URL", "http://127.0.0.1:18081"),
+        gateway_url=os.getenv("KONTINUE_GATEWAY_URL", "http://127.0.0.1:18080"),
+        timeout=profile.get("request_timeout_s", 120),
+        retries=0,
+    )
     template_id = args.template_id or "tpl-" + prefix
     work = Workload(client, template_id, prefix)
     own_template = False
@@ -258,9 +301,13 @@ def run(args):
             tpl = client.get_template(template_id)
         else:
             own_template = True
-            tpl = client.create_template(templateId=template_id, name=prefix, baseImage=args.image,
-                                         warmupScript=TEMPLATE_WARMUP if "create-to-ping" in suites else "echo ready",
-                                         pinInL1Tmpfs=True)
+            tpl = client.create_template(
+                templateId=template_id,
+                name=prefix,
+                baseImage=args.image,
+                warmupScript=TEMPLATE_WARMUP if "create-to-ping" in suites else "echo ready",
+                pinInL1Tmpfs=True,
+            )
         if tpl["phase"] != "Ready" or tpl["templateId"] != template_id:
             raise ValueError("expected a ready benchmark template")
         report["template"] = {key: tpl.get(key) for key in ("baseImage", "tier", "pinInL1Tmpfs")}
@@ -314,15 +361,26 @@ def main():
     cmds = parser.add_subparsers(dest="command", required=True)
     run_cmd = cmds.add_parser("run", help="run benchmarks and write a new report directory")
     run_cmd.add_argument("--profile", choices=PROFILES, default="smoke")
-    run_cmd.add_argument("--suite", choices=(*SUITES, "create-to-ping"), action="append", help="repeat to select multiple suites")
-    run_cmd.add_argument("--context", help="kubectl context for optional read-only environment metadata")
+    run_cmd.add_argument(
+        "--suite",
+        choices=(*SUITES, "create-to-ping"),
+        action="append",
+        help="repeat to select multiple suites",
+    )
+    run_cmd.add_argument(
+        "--context", help="kubectl context for optional read-only environment metadata"
+    )
     run_cmd.add_argument("--template-id", help="reuse a ready template")
     run_cmd.add_argument("--image", default=IMAGE, help="base image when baking a template")
-    run_cmd.add_argument("--output", type=Path, help="new bundle directory (default tmp/benchmark/<run-id>)")
+    run_cmd.add_argument(
+        "--output", type=Path, help="new bundle directory (default tmp/benchmark/<run-id>)"
+    )
     diff = cmds.add_parser("compare", help="compare P95 latency for matching workloads")
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
-    diff.add_argument("--fail-percent", type=float, help="fail when a P95 increase exceeds this percentage")
+    diff.add_argument(
+        "--fail-percent", type=float, help="fail when a P95 increase exceeds this percentage"
+    )
     args = parser.parse_args()
     try:
         return run(args) if args.command == "run" else compare(args)

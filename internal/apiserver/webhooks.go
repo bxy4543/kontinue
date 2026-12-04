@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,7 +33,13 @@ type webhookResponse struct {
 }
 
 func publicWebhook(record *store.WebhookRecord, includeSecret bool) webhookResponse {
-	response := webhookResponse{WebhookID: record.WebhookID, URL: record.URL, Events: append([]string(nil), record.Events...), CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}
+	response := webhookResponse{
+		WebhookID: record.WebhookID,
+		URL:       record.URL,
+		Events:    append([]string(nil), record.Events...),
+		CreatedAt: record.CreatedAt,
+		UpdatedAt: record.UpdatedAt,
+	}
 	if includeSecret {
 		response.Secret = record.Secret
 	}
@@ -81,7 +87,13 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 		if req.Secret == "" {
 			req.Secret = "whsec_" + randHex(24)
 		}
-		record := &store.WebhookRecord{TenantID: tenantID(r.Context()), WebhookID: "wh-" + randHex(10), URL: req.URL, Events: events, Secret: req.Secret}
+		record := &store.WebhookRecord{
+			TenantID:  tenantID(r.Context()),
+			WebhookID: "wh-" + randHex(10),
+			URL:       req.URL,
+			Events:    events,
+			Secret:    req.Secret,
+		}
 		if err := s.cfg.Meta.CreateWebhook(r.Context(), record); err != nil {
 			writeLifecycleError(w, r, err)
 			return
@@ -176,7 +188,7 @@ func (s *Server) runWebhookWorker(ctx context.Context) {
 				if d.Failures < 2 {
 					delay = (100 * time.Millisecond) << d.Failures
 				} else {
-					log.Printf("webhook %s exhausted retries for event %s", d.WebhookID, d.EventID)
+					slog.Warn("webhook retries exhausted", "webhook_id", d.WebhookID, "event_id", d.EventID)
 				}
 			}
 			err = s.cfg.Meta.SettleWebhookDelivery(ctx, d, delay)
@@ -185,7 +197,7 @@ func (s *Server) runWebhookWorker(ctx context.Context) {
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			log.Printf("webhook queue worker: %v", err)
+			slog.Warn("webhook queue worker", "error", err)
 		}
 		select {
 		case <-ctx.Done():

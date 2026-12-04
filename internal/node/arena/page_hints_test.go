@@ -74,7 +74,11 @@ func TestIndependentPagerReleaseSharesHintsWithoutRepublishing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mf, _, err := writer.IngestRawCheckpoint(ctx, IngestOptions{SnapshotID: "release-hints", Kind: protocol.SnapshotKindSessionSuspend, RawCheckpointDir: raw})
+	mf, _, err := writer.IngestRawCheckpoint(ctx, IngestOptions{
+		SnapshotID:       "release-hints",
+		Kind:             protocol.SnapshotKindSessionSuspend,
+		RawCheckpointDir: raw,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +86,13 @@ func TestIndependentPagerReleaseSharesHintsWithoutRepublishing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := ManagerConfig{NodeID: "worker", ViewsDir: t.TempDir(), L2CASDir: t.TempDir(), L1TmpfsDir: t.TempDir(), RemoteStore: remote}
+	cfg := ManagerConfig{
+		NodeID:      "worker",
+		ViewsDir:    t.TempDir(),
+		L2CASDir:    t.TempDir(),
+		L1TmpfsDir:  t.TempDir(),
+		RemoteStore: remote,
+	}
 	pager := open(cfg)
 	socketDir, err := os.MkdirTemp("", "kt-hints-")
 	if err != nil {

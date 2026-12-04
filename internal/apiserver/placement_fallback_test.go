@@ -12,7 +12,12 @@ import (
 
 func TestFilesystemFallbackPlacement(t *testing.T) {
 	ctx := context.Background()
-	required := protocol.CompatibilityFingerprint{Architecture: "arm64", CPUProfileHash: "cpu", RunscVersion: "original", Arm64NoPauth: new(true)}
+	required := protocol.CompatibilityFingerprint{
+		Architecture:   "arm64",
+		CPUProfileHash: "cpu",
+		RunscVersion:   "original",
+		Arm64NoPauth:   new(true),
+	}
 	for _, tc := range []struct {
 		name                          string
 		compatible, advertised, layer bool
@@ -31,7 +36,12 @@ func TestFilesystemFallbackPlacement(t *testing.T) {
 			catalog := store.NewMemoryRuntimeCatalog()
 			register := func(id string, fp protocol.CompatibilityFingerprint, supports bool) {
 				t.Helper()
-				if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: id, Fingerprint: fp, RemoteMemoryRestore: true, FilesystemRestore: supports}, time.Minute); err != nil {
+				if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
+					NodeID:              id,
+					Fingerprint:         fp,
+					RemoteMemoryRestore: true,
+					FilesystemRestore:   supports,
+				}, time.Minute); err != nil {
 					t.Fatal(err)
 				}
 				if err := catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{SlotID: "slot-" + id, NodeID: id, Tier: protocol.DefaultCarrierTier}); err != nil {
@@ -43,16 +53,25 @@ func TestFilesystemFallbackPlacement(t *testing.T) {
 				register("memory", required, false)
 			}
 			reads := 0
-			req := PlacementRequest{LifecycleID: "life", SnapshotID: "snap", OriginNodeID: "origin", RequiredFingerprint: required, AllowFilesystemOnlyFallback: true,
+			req := PlacementRequest{
+				LifecycleID:                 "life",
+				SnapshotID:                  "snap",
+				OriginNodeID:                "origin",
+				RequiredFingerprint:         required,
+				AllowFilesystemOnlyFallback: true,
 				getManifest: func(context.Context, string) (*protocol.SnapshotManifest, error) {
 					reads++
-					mf := &protocol.SnapshotManifest{SnapshotID: "snap", Fingerprint: protocol.CompatibilityFingerprint{Architecture: tc.manifestArch}}
+					mf := &protocol.SnapshotManifest{
+						SnapshotID:  "snap",
+						Fingerprint: protocol.CompatibilityFingerprint{Architecture: tc.manifestArch},
+					}
 					if tc.layer {
 						mf.RootfsUpperTarSize = 2048
 						mf.RootfsUpperTarHash = strings.Repeat("a", 64)
 					}
 					return mf, nil
-				}}
+				},
+			}
 			d, err := NewPlacementEngine(catalog, nil).SelectAndClaimSlot(ctx, req)
 			if reads != tc.reads || (tc.mode == "" && (err == nil || d != nil)) || (tc.mode != "" && (err != nil || d.RestoreMode != tc.mode)) {
 				t.Fatalf("placement=%v err=%v manifest reads=%d", d, err, reads)
@@ -67,7 +86,11 @@ func TestFilesystemFallbackPlacement(t *testing.T) {
 }
 
 func TestEmptyPageImageRestoreUsesManifestMode(t *testing.T) {
-	fp := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc version build"}
+	fp := protocol.CompatibilityFingerprint{
+		Architecture:   "amd64",
+		CPUProfileHash: "cpu",
+		RunscVersion:   "runsc version build",
+	}
 	for _, tc := range []struct {
 		name          string
 		memory, optIn bool
@@ -80,7 +103,12 @@ func TestEmptyPageImageRestoreUsesManifestMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			cat := store.NewMemoryRuntimeCatalog()
-			node := protocol.NodeHeartbeat{NodeID: "node", Fingerprint: fp, FilesystemRestore: true, RemoteMemoryRestore: true}
+			node := protocol.NodeHeartbeat{
+				NodeID:              "node",
+				Fingerprint:         fp,
+				FilesystemRestore:   true,
+				RemoteMemoryRestore: true,
+			}
 			if err := cat.UpsertNodeHeartbeat(ctx, node, time.Minute); err != nil {
 				t.Fatal(err)
 			}
@@ -88,13 +116,23 @@ func TestEmptyPageImageRestoreUsesManifestMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			reads := 0
-			req := PlacementRequest{RequiredFingerprint: fp, LifecycleID: "life", SnapshotID: "snap", emptyPageImage: true,
+			req := PlacementRequest{
+				RequiredFingerprint:         fp,
+				LifecycleID:                 "life",
+				SnapshotID:                  "snap",
+				emptyPageImage:              true,
 				AllowFilesystemOnlyFallback: tc.optIn,
 				getManifest: func(context.Context, string) (*protocol.SnapshotManifest, error) {
 					reads++
-					return &protocol.SnapshotManifest{SnapshotID: "snap", IncludeMemory: tc.memory, Fingerprint: fp,
-						RootfsUpperTarSize: 512, RootfsUpperTarHash: strings.Repeat("a", 64)}, nil
-				}}
+					return &protocol.SnapshotManifest{
+						SnapshotID:         "snap",
+						IncludeMemory:      tc.memory,
+						Fingerprint:        fp,
+						RootfsUpperTarSize: 512,
+						RootfsUpperTarHash: strings.Repeat("a", 64),
+					}, nil
+				},
+			}
 			decision, err := NewPlacementEngine(cat, nil).SelectAndClaimSlot(ctx, req)
 			if reads != 1 {
 				t.Fatalf("read the same manifest %d times", reads)

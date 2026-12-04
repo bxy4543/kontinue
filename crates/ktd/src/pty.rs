@@ -15,7 +15,10 @@ use std::os::unix::process::CommandExt;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "linux")]
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Condvar, Mutex, Weak};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Condvar, Mutex, Weak,
+};
 #[cfg(target_os = "linux")]
 use std::thread;
 #[cfg(target_os = "linux")]
@@ -32,7 +35,10 @@ pub fn accept_key(client_key: &str) -> String {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use sha1::{Digest, Sha1};
 
-    let digest = Sha1::new().chain_update(client_key).chain_update(WS_GUID).finalize();
+    let digest = Sha1::new()
+        .chain_update(client_key)
+        .chain_update(WS_GUID)
+        .finalize();
     STANDARD.encode(digest)
 }
 
@@ -63,8 +69,14 @@ impl PtyProcess {
     fn spawn(svc: &Arc<KtdService>, params: &HashMap<String, String>) -> io::Result<Arc<Self>> {
         let env = svc.tenant_spawn_env().map_err(io::Error::other)?;
         let argv = command_argv(params);
-        let cols: u16 = params.get("cols").and_then(|v| v.parse().ok()).unwrap_or(80);
-        let rows: u16 = params.get("rows").and_then(|v| v.parse().ok()).unwrap_or(24);
+        let cols: u16 = params
+            .get("cols")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(80);
+        let rows: u16 = params
+            .get("rows")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
 
         let mut master: libc::c_int = -1;
         let mut slave: libc::c_int = -1;
@@ -80,7 +92,12 @@ impl PtyProcess {
         {
             return Err(io::Error::last_os_error());
         }
-        let winsz = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        let winsz = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
         unsafe {
             libc::ioctl(master, libc::TIOCSWINSZ, &winsz);
             libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
@@ -154,7 +171,10 @@ impl PtyProcess {
             pid: child.id(),
             master_write: Mutex::new(master_write),
             client: Mutex::new(None),
-            backlog: Mutex::new(OutputBacklog { frames: VecDeque::new(), bytes: 0 }),
+            backlog: Mutex::new(OutputBacklog {
+                frames: VecDeque::new(),
+                bytes: 0,
+            }),
             stop: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             exit_code: Mutex::new(None),
@@ -167,7 +187,11 @@ impl PtyProcess {
         thread::spawn(move || output_session.output_loop(master_read));
         let wait_session = Arc::clone(&session);
         thread::spawn(move || {
-            let exit_code = child.wait().ok().and_then(|status| status.code()).unwrap_or(-1);
+            let exit_code = child
+                .wait()
+                .ok()
+                .and_then(|status| status.code())
+                .unwrap_or(-1);
             wait_session.wait_for_output();
             wait_session.finish(exit_code);
         });
@@ -179,7 +203,11 @@ impl PtyProcess {
     }
 
     fn output_loop(self: Arc<Self>, mut master_read: File) {
-        let mut fds = [libc::pollfd { fd: master_read.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+        let mut fds = [libc::pollfd {
+            fd: master_read.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }];
         let mut buf = [0u8; 4096];
         loop {
             if self.stop.load(Ordering::Acquire) {
@@ -200,14 +228,21 @@ impl PtyProcess {
                 Ok(n) => self.broadcast_output(&buf[..n]),
             }
         }
-        if let Ok((mut done, cv)) = self.output_done.0.lock().map(|done| (done, &self.output_done.1)) {
+        if let Ok((mut done, cv)) = self
+            .output_done
+            .0
+            .lock()
+            .map(|done| (done, &self.output_done.1))
+        {
             *done = true;
             cv.notify_all();
         }
     }
 
     fn wait_for_output(&self) {
-        let Ok(mut done) = self.output_done.0.lock() else { return };
+        let Ok(mut done) = self.output_done.0.lock() else {
+            return;
+        };
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while !*done {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -215,7 +250,9 @@ impl PtyProcess {
                 self.stop.store(true, Ordering::Release);
                 break;
             }
-            let Ok((next, _)) = self.output_done.1.wait_timeout(done, remaining) else { return };
+            let Ok((next, _)) = self.output_done.1.wait_timeout(done, remaining) else {
+                return;
+            };
             done = next;
         }
     }
@@ -243,13 +280,18 @@ impl PtyProcess {
 
     fn attach(&self, stream: TcpStream) -> io::Result<Arc<Mutex<TcpStream>>> {
         let writer = Arc::new(Mutex::new(stream));
-        let mut client = self.client.lock().map_err(|_| io::Error::other("PTY client lock poisoned"))?;
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| io::Error::other("PTY client lock poisoned"))?;
         if let Some(previous) = client.replace(Arc::clone(&writer)) {
             if let Ok(previous) = previous.lock() {
                 let _ = previous.shutdown(Shutdown::Both);
             }
         }
-        let mut stream = writer.lock().map_err(|_| io::Error::other("PTY writer lock poisoned"))?;
+        let mut stream = writer
+            .lock()
+            .map_err(|_| io::Error::other("PTY writer lock poisoned"))?;
         let ready = serde_json::json!({"type": "ready", "pid": self.pid}).to_string();
         write_frame(&mut *stream, 0x1, ready.as_bytes())?;
         if let Ok(backlog) = self.backlog.lock() {
@@ -258,7 +300,12 @@ impl PtyProcess {
             }
         }
         if self.finished.load(Ordering::Acquire) {
-            let exit_code = self.exit_code.lock().ok().and_then(|code| *code).unwrap_or(-1);
+            let exit_code = self
+                .exit_code
+                .lock()
+                .ok()
+                .and_then(|code| *code)
+                .unwrap_or(-1);
             let exit = serde_json::json!({"type": "exit", "exitCode": exit_code}).to_string();
             write_frame(&mut *stream, 0x1, exit.as_bytes())?;
             let _ = write_frame(&mut *stream, 0x8, &[]);
@@ -269,7 +316,10 @@ impl PtyProcess {
 
     fn detach(&self, writer: &Arc<Mutex<TcpStream>>) {
         if let Ok(mut client) = self.client.lock() {
-            if client.as_ref().is_some_and(|current| Arc::ptr_eq(current, writer)) {
+            if client
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, writer))
+            {
                 if let Some(current) = client.take() {
                     if let Ok(current) = current.lock() {
                         let _ = current.shutdown(Shutdown::Both);
@@ -285,14 +335,25 @@ impl PtyProcess {
             return Ok(());
         }
         if let Some((cols, rows)) = resize_message(payload) {
-            let master = self.master_write.lock().map_err(|_| io::Error::other("PTY master lock poisoned"))?;
-            let winsz = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+            let master = self
+                .master_write
+                .lock()
+                .map_err(|_| io::Error::other("PTY master lock poisoned"))?;
+            let winsz = libc::winsize {
+                ws_row: rows,
+                ws_col: cols,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
             unsafe {
                 libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &winsz);
             }
             return Ok(());
         }
-        let mut master = self.master_write.lock().map_err(|_| io::Error::other("PTY master lock poisoned"))?;
+        let mut master = self
+            .master_write
+            .lock()
+            .map_err(|_| io::Error::other("PTY master lock poisoned"))?;
         master.write_all(payload)
     }
 
@@ -314,7 +375,8 @@ impl PtyProcess {
         if let Ok(client) = self.client.lock() {
             if let Some(writer) = client.as_ref() {
                 if let Ok(mut stream) = writer.lock() {
-                    let exit = serde_json::json!({"type": "exit", "exitCode": exit_code}).to_string();
+                    let exit =
+                        serde_json::json!({"type": "exit", "exitCode": exit_code}).to_string();
                     let _ = write_frame(&mut *stream, 0x1, exit.as_bytes());
                     let _ = write_frame(&mut *stream, 0x8, &[]);
                     let _ = stream.shutdown(Shutdown::Write);
@@ -338,9 +400,16 @@ pub fn serve(
 ) -> io::Result<()> {
     use std::io::{BufReader, Cursor};
 
-    let key = headers.get("sec-websocket-key").map(String::as_str).unwrap_or("");
+    let key = headers
+        .get("sec-websocket-key")
+        .map(String::as_str)
+        .unwrap_or("");
     if key.is_empty() {
-        return write_http(&mut stream, 400, br#"{"error":"missing Sec-WebSocket-Key"}"#);
+        return write_http(
+            &mut stream,
+            400,
+            br#"{"error":"missing Sec-WebSocket-Key"}"#,
+        );
     }
     let params = crate::http::parse_query(query);
     let session = if let Some(raw_pid) = params.get("pid") {
@@ -418,7 +487,12 @@ fn command_argv(params: &HashMap<String, String>) -> Vec<String> {
         }
         return argv;
     }
-    shell_argv(params.get("command").map(String::as_str).unwrap_or("/bin/sh"))
+    shell_argv(
+        params
+            .get("command")
+            .map(String::as_str)
+            .unwrap_or("/bin/sh"),
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -436,14 +510,23 @@ fn resize_message(payload: &[u8]) -> Option<(u16, u16)> {
 fn kill_message(payload: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(payload)
         .ok()
-        .and_then(|value| value.get("type").and_then(serde_json::Value::as_str).map(|kind| kind == "kill"))
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .map(|kind| kind == "kill")
+        })
         .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
 fn select_protocol(headers: &HashMap<String, String>) -> Option<String> {
     let offered = headers.get("sec-websocket-protocol")?;
-    offered.split(',').map(str::trim).find(|value| *value == "kontinue").map(str::to_string)
+    offered
+        .split(',')
+        .map(str::trim)
+        .find(|value| *value == "kontinue")
+        .map(str::to_string)
 }
 
 #[cfg(target_os = "linux")]
@@ -465,7 +548,10 @@ fn read_frame(reader: &mut impl std::io::BufRead) -> io::Result<Option<(u8, Vec<
         len = u64::from_be_bytes(ext);
     }
     if len > 1_048_576 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "websocket frame too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "websocket frame too large",
+        ));
     }
     let mut mask = [0u8; 4];
     if masked {
@@ -535,13 +621,18 @@ mod tests {
 
     #[test]
     fn rfc6455_accept_key() {
-        assert_eq!(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        assert_eq!(
+            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
     }
 
     #[cfg(target_os = "linux")]
     fn connect_pty(port: u16, target: &str) -> TcpStream {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let request = format!(
             "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: kontinue\r\nX-Kontinue-Token: token\r\n\r\n"
         );

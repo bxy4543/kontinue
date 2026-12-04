@@ -175,7 +175,13 @@ func NewClient(options ClientOptions) *Client {
 	if maxRetries == 0 {
 		maxRetries = 3
 	}
-	return &Client{BaseURL: baseURL, GatewayURL: gatewayURL, TenantToken: cmp.Or(options.TenantToken, os.Getenv("KONTINUE_TENANT_TOKEN")), HTTPClient: httpClient, MaxRetries: maxRetries}
+	return &Client{
+		BaseURL:     baseURL,
+		GatewayURL:  gatewayURL,
+		TenantToken: cmp.Or(options.TenantToken, os.Getenv("KONTINUE_TENANT_TOKEN")),
+		HTTPClient:  httpClient,
+		MaxRetries:  maxRetries,
+	}
 }
 
 func (c *Client) attachSandbox(sandbox *Sandbox) *Sandbox {
@@ -326,7 +332,11 @@ func (c *Client) CreateSignedFileURL(ctx context.Context, sandboxID, path, opera
 		Path             string `json:"path"`
 		Operation        string `json:"operation"`
 		ExpiresInSeconds int64  `json:"expiresInSeconds,omitempty"`
-	}{Path: path, Operation: operation, ExpiresInSeconds: expiresInSeconds}
+	}{
+		Path:             path,
+		Operation:        operation,
+		ExpiresInSeconds: expiresInSeconds,
+	}
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/sandboxes/"+urlQueryEscape(sandboxID)+"/files/urls", request, &out)
 }
 func (c *Client) CreateVolume(ctx context.Context, request VolumeCreateOptions) (*Volume, error) {
@@ -370,7 +380,10 @@ func (c *Client) TagTemplate(ctx context.Context, templateID, tag, snapshotID st
 	request := struct {
 		Tag        string `json:"tag"`
 		SnapshotID string `json:"snapshotId,omitempty"`
-	}{Tag: tag, SnapshotID: snapshotID}
+	}{
+		Tag:        tag,
+		SnapshotID: snapshotID,
+	}
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/templates/"+urlQueryEscape(templateID)+"/tags", request, &out)
 }
 func (c *Client) DeleteTemplate(ctx context.Context, templateID string) error {

@@ -37,7 +37,11 @@ func TestStageFilesystemLayerChecksTheCompleteArtifact(t *testing.T) {
 		{"complete", data, true}, {"truncated", data[:8], false}, {"extended", append(bytes.Clone(data), 0), false}, {"changed", bytes.Repeat([]byte("!"), len(data)), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mf := &protocol.SnapshotManifest{SnapshotID: tc.name, RootfsUpperTarHash: hex.EncodeToString(sum[:]), RootfsUpperTarSize: int64(len(data))}
+			mf := &protocol.SnapshotManifest{
+				SnapshotID:         tc.name,
+				RootfsUpperTarHash: hex.EncodeToString(sum[:]),
+				RootfsUpperTarSize: int64(len(data)),
+			}
 			if _, err := remote.PutManifest(ctx, tc.name, mf); err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +82,11 @@ func TestFilesystemRestoreRepairsDamagedLocalLayer(t *testing.T) {
 	defer m.Close()
 	body := []byte("published layer")
 	sum := blake3.Sum256(body)
-	mf := &protocol.SnapshotManifest{SnapshotID: "verified", RootfsUpperTarHash: hex.EncodeToString(sum[:]), RootfsUpperTarSize: int64(len(body))}
+	mf := &protocol.SnapshotManifest{
+		SnapshotID:         "verified",
+		RootfsUpperTarHash: hex.EncodeToString(sum[:]),
+		RootfsUpperTarSize: int64(len(body)),
+	}
 	key := storage.ArtifactKey(mf.SnapshotID, protocol.RootfsUpperTar)
 	local := filepath.Join(m.cfg.L2CASDir, key)
 	put := func(b []byte) {
@@ -149,12 +157,21 @@ func TestLargeFilesystemCheckpointUnderMemoryLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m, err := NewManager(ManagerConfig{L2CASDir: t.TempDir(), RemoteStore: remote, RustArenaHelper: captureEngine(t, engine)})
+			m, err := NewManager(ManagerConfig{
+				L2CASDir:        t.TempDir(),
+				RemoteStore:     remote,
+				RustArenaHelper: captureEngine(t, engine),
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{RawCheckpointDir: raw, SnapshotID: engine, Kind: protocol.SnapshotKindPersistent, FilesystemOnly: true})
+			mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{
+				RawCheckpointDir: raw,
+				SnapshotID:       engine,
+				Kind:             protocol.SnapshotKindPersistent,
+				FilesystemOnly:   true,
+			})
 			if err != nil || mf.RootfsUpperTarHash != hex.EncodeToString(hash.Sum(nil)) || mf.RootfsUpperTarSize <= size {
 				t.Fatalf("capture digest or size: %v", err)
 			}

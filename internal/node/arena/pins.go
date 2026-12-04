@@ -154,7 +154,15 @@ func (m *Manager) verifyPin(ctx context.Context, dir, key string, mf *protocol.S
 		return verifiedPin{}, fmt.Errorf("pinned page image size or type differs for %s: %w", mf.SnapshotID, storage.ErrBlobIntegrity)
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	pin := verifiedPin{path: key, pages: FileIdentity{Device: uint64(st.Dev), Inode: st.Ino, Size: info.Size(), ModifiedNS: info.ModTime().UnixNano()}}
+	pin := verifiedPin{
+		path: key,
+		pages: FileIdentity{
+			Device:     uint64(st.Dev),
+			Inode:      st.Ino,
+			Size:       info.Size(),
+			ModifiedNS: info.ModTime().UnixNano(),
+		},
+	}
 	m.mu.RLock()
 	cached := m.l1Pinned[mf.SnapshotID]
 	m.mu.RUnlock()

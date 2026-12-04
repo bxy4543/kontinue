@@ -93,7 +93,10 @@ func NewServer(cfg ServerConfig) *Server {
 		nodeConns:      make(map[workerEndpoint]*grpc.ClientConn),
 		staticFileKeys: staticKeys,
 		webhookWake:    make(chan struct{}, 4),
-		webhookClient:  &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		webhookClient: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 	s.registerRoutes()
 	return s

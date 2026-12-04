@@ -33,11 +33,15 @@ pub mod go_bytes {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        STANDARD.decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
+        STANDARD
+            .decode(String::deserialize(d)?)
+            .map_err(serde::de::Error::custom)
     }
 }
 
-fn is_zero(value: &i64) -> bool { *value == 0 }
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
 
 /// Constant-time byte comparison to prevent timing side-channel attacks on sandbox tokens.
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -310,7 +314,10 @@ impl TraceContext {
 
 pub fn generate_span_id(counter: u64) -> String {
     let nanos = now_unix_nanos() as u64;
-    format!("{:016x}", nanos.wrapping_mul(0x517c_c1b7_2722_0a95) ^ counter)
+    format!(
+        "{:016x}",
+        nanos.wrapping_mul(0x517c_c1b7_2722_0a95) ^ counter
+    )
 }
 
 pub fn now_unix_nanos() -> i64 {
@@ -506,12 +513,15 @@ mod tests {
             assert_eq!(serde_json::to_value(value).unwrap(), expected);
         }
         round_trip::<InitPayload>(include_str!("../../../pkg/protocol/testdata/init.json"));
-        round_trip::<SnapshotManifest>(include_str!("../../../pkg/protocol/testdata/manifest.json"));
+        round_trip::<SnapshotManifest>(include_str!(
+            "../../../pkg/protocol/testdata/manifest.json"
+        ));
     }
 
     #[test]
     fn reject_incomplete_init() {
-        let mut value: serde_json::Value = serde_json::from_str(include_str!("../../../pkg/protocol/testdata/init.json")).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../../../pkg/protocol/testdata/init.json")).unwrap();
         value["entropySeed"] = serde_json::json!([0, 1]);
         assert!(serde_json::from_value::<InitPayload>(value.clone()).is_err());
         value.as_object_mut().unwrap().remove("entropySeed");

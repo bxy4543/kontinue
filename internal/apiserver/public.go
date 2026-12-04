@@ -45,7 +45,10 @@ type sandboxResponse struct {
 }
 
 func publicSandbox(r *store.SandboxRecord) sandboxResponse {
-	response := sandboxResponse{EgressPolicy: r.EgressPolicy.Clone(), ArenaTier: r.ArenaTier, RestoreViewCopiedBytes: r.RestoreViewCopiedBytes,
+	response := sandboxResponse{
+		EgressPolicy:                r.EgressPolicy.Clone(),
+		ArenaTier:                   r.ArenaTier,
+		RestoreViewCopiedBytes:      r.RestoreViewCopiedBytes,
 		SandboxID:                   r.SandboxID,
 		TemplateID:                  r.TemplateID,
 		BaseImage:                   r.BaseImage,
@@ -158,8 +161,13 @@ type templateBuildResponse struct {
 
 func publicTemplateBuild(r store.TemplateBuildRecord) templateBuildResponse {
 	return templateBuildResponse{
-		Version: r.Version, SnapshotID: r.SnapshotID, Phase: r.Phase, StatusMessage: r.StatusMessage,
-		Logs: slices.Clone(r.Logs), CreatedAt: r.CreatedAt, CompletedAt: r.CompletedAt,
+		Version:       r.Version,
+		SnapshotID:    r.SnapshotID,
+		Phase:         r.Phase,
+		StatusMessage: r.StatusMessage,
+		Logs:          slices.Clone(r.Logs),
+		CreatedAt:     r.CreatedAt,
+		CompletedAt:   r.CompletedAt,
 	}
 }
 

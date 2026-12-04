@@ -47,9 +47,14 @@ func (c activationCarrier) PodSandboxStatus(_ context.Context, req *runtimeapi.P
 	}
 	return &runtimeapi.PodSandboxStatusResponse{
 		Status: &runtimeapi.PodSandboxStatus{
-			Id: c.slot.PodSandboxID, State: runtimeapi.PodSandboxState_SANDBOX_READY,
-			Metadata: &runtimeapi.PodSandboxMetadata{Uid: c.slot.PodUID, Name: c.slot.PodName, Namespace: c.slot.PodNamespace},
-			Network:  &runtimeapi.PodSandboxNetworkStatus{Ip: c.slot.PodIP},
+			Id:    c.slot.PodSandboxID,
+			State: runtimeapi.PodSandboxState_SANDBOX_READY,
+			Metadata: &runtimeapi.PodSandboxMetadata{
+				Uid:       c.slot.PodUID,
+				Name:      c.slot.PodName,
+				Namespace: c.slot.PodNamespace,
+			},
+			Network: &runtimeapi.PodSandboxNetworkStatus{Ip: c.slot.PodIP},
 		},
 		Info: map[string]string{"info": `{"pid":123}`},
 	}, nil
@@ -63,7 +68,12 @@ func (d *activationDriver) SwapAndStartSandboxContainer(_ context.Context, o Swa
 func TestProtectedActivationRequiresVerifiedWorkerAndDistinctOwner(t *testing.T) {
 	ctx := t.Context()
 	s := NewService(ServiceConfig{ScratchDir: t.TempDir(), Driver: &activationDriver{}, Carriers: activationCarrier{}})
-	req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeCold, SandboxID: "box", ExecutionID: 1, Slot: protocol.CarrierSlot{SlotID: "slot"}}
+	req := &protocol.ActivateSlotRequest{
+		RestoreMode: protocol.RestoreModeCold,
+		SandboxID:   "box",
+		ExecutionID: 1,
+		Slot:        protocol.CarrierSlot{SlotID: "slot"},
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
@@ -108,9 +118,23 @@ func TestReplayActivationAfterLostReplyAndDaemonReplacement(t *testing.T) {
 	defer guest.Close()
 	catalog := store.NewMemoryRuntimeCatalog()
 	d := &activationDriver{endpoint: strings.TrimPrefix(guest.URL, "http://")}
-	cfg := ServiceConfig{NodeID: "node", ScratchDir: scratch, Driver: d, Routes: catalog}
+	cfg := ServiceConfig{
+		NodeID:     "node",
+		ScratchDir: scratch,
+		Driver:     d,
+		Routes:     catalog,
+	}
 	s := NewService(cfg)
-	req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeCold, Slot: protocol.CarrierSlot{SlotID: "slot", NodeID: "node"}, SandboxID: "box", ExecutionID: 2, LifecycleID: "life", AccessToken: "secret", BaseImage: "image", DeferRoutePublication: true}
+	req := &protocol.ActivateSlotRequest{
+		RestoreMode:           protocol.RestoreModeCold,
+		Slot:                  protocol.CarrierSlot{SlotID: "slot", NodeID: "node"},
+		SandboxID:             "box",
+		ExecutionID:           2,
+		LifecycleID:           "life",
+		AccessToken:           "secret",
+		BaseImage:             "image",
+		DeferRoutePublication: true,
+	}
 	first, err := s.ActivateSlot(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +155,12 @@ func TestReplayActivationAfterLostReplyAndDaemonReplacement(t *testing.T) {
 	if _, err := s.ActivateSlot(ctx, &conflict); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("conflicting arguments: %v", err)
 	}
-	if _, err := s.ReleaseSlot(ctx, &protocol.ReleaseSlotRequest{SlotID: "slot", SandboxID: "box", ExecutionID: 2, LifecycleID: "life"}); err != nil {
+	if _, err := s.ReleaseSlot(ctx, &protocol.ReleaseSlotRequest{
+		SlotID:      "slot",
+		SandboxID:   "box",
+		ExecutionID: 2,
+		LifecycleID: "life",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ActivateSlot(ctx, req); status.Code(err) != codes.FailedPrecondition || d.starts.Load() != 1 {
@@ -145,15 +174,54 @@ func TestRecoverInterruptedActivation(t *testing.T) {
 		initialized, expired, liveWorker, missingResult bool
 		wantReady                                       bool
 	}{
-		{name: "original worker after lost HeldInit reply", lifecycle: "life", carrierUID: "uid", initialized: true, liveWorker: true, wantReady: true},
-		{name: "original worker after failed start", lifecycle: "life", carrierUID: "uid", liveWorker: true},
-		{name: "missing activation result", lifecycle: "life", carrierUID: "uid", initialized: true, missingResult: true},
-		{name: "HeldInit completed", lifecycle: "life", carrierUID: "uid", initialized: true, wantReady: true},
-		{name: "same execution number but wrong lifecycle", lifecycle: "other", carrierUID: "uid", initialized: true},
+		{
+			name:        "original worker after lost HeldInit reply",
+			lifecycle:   "life",
+			carrierUID:  "uid",
+			initialized: true,
+			liveWorker:  true,
+			wantReady:   true,
+		},
+		{
+			name:       "original worker after failed start",
+			lifecycle:  "life",
+			carrierUID: "uid",
+			liveWorker: true,
+		},
+		{
+			name:          "missing activation result",
+			lifecycle:     "life",
+			carrierUID:    "uid",
+			initialized:   true,
+			missingResult: true,
+		},
+		{
+			name:        "HeldInit completed",
+			lifecycle:   "life",
+			carrierUID:  "uid",
+			initialized: true,
+			wantReady:   true,
+		},
+		{
+			name:        "same execution number but wrong lifecycle",
+			lifecycle:   "other",
+			carrierUID:  "uid",
+			initialized: true,
+		},
 		{name: "legacy guest without lifecycle proof", carrierUID: "uid", initialized: true},
-		{name: "Carrier replaced", lifecycle: "life", carrierUID: "replaced", initialized: true},
+		{
+			name:        "Carrier replaced",
+			lifecycle:   "life",
+			carrierUID:  "replaced",
+			initialized: true,
+		},
 		{name: "guest not initialized", lifecycle: "life", carrierUID: "uid"},
-		{name: "guest unreachable after recovery deadline", lifecycle: "life", carrierUID: "uid", expired: true},
+		{
+			name:       "guest unreachable after recovery deadline",
+			lifecycle:  "life",
+			carrierUID: "uid",
+			expired:    true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -171,7 +239,11 @@ func TestRecoverInterruptedActivation(t *testing.T) {
 					return
 				}
 				_ = json.NewEncoder(w).Encode(protocol.HealthResponse{
-					Healthy: true, Initialized: tc.initialized, SandboxID: "box", ExecutionID: 2, LifecycleID: tc.lifecycle,
+					Healthy:     true,
+					Initialized: tc.initialized,
+					SandboxID:   "box",
+					ExecutionID: 2,
+					LifecycleID: tc.lifecycle,
 				})
 			}))
 			defer guest.Close()
@@ -180,21 +252,63 @@ func TestRecoverInterruptedActivation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			slot := protocol.CarrierSlot{SlotID: "slot", NodeID: "node", PodNamespace: "ns", PodName: "carrier", PodSandboxID: "cri-id", PodUID: "uid", PodIP: ip, NetNSPath: "/proc/123/ns/net", NetworkReadyOnly: true}
-			req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeMemory, SnapshotID: "snapshot", Slot: slot, SandboxID: "box", ExecutionID: 2, LifecycleID: "life", DeferRoutePublication: true}
+			slot := protocol.CarrierSlot{
+				SlotID:           "slot",
+				NodeID:           "node",
+				PodNamespace:     "ns",
+				PodName:          "carrier",
+				PodSandboxID:     "cri-id",
+				PodUID:           "uid",
+				PodIP:            ip,
+				NetNSPath:        "/proc/123/ns/net",
+				NetworkReadyOnly: true,
+			}
+			req := &protocol.ActivateSlotRequest{
+				RestoreMode:           protocol.RestoreModeMemory,
+				SnapshotID:            "snapshot",
+				Slot:                  slot,
+				SandboxID:             "box",
+				ExecutionID:           2,
+				LifecycleID:           "life",
+				DeferRoutePublication: true,
+			}
 			actualCarrier := slot
 			actualCarrier.PodUID = tc.carrierUID
 			driver := &activationDriver{endpoint: endpoint}
 			catalog := store.NewMemoryRuntimeCatalog()
-			s := NewService(ServiceConfig{NodeID: "node", ScratchDir: t.TempDir(), Driver: driver, Carriers: activationCarrier{slot: actualCarrier}, Routes: catalog})
+			s := NewService(ServiceConfig{
+				NodeID:     "node",
+				ScratchDir: t.TempDir(),
+				Driver:     driver,
+				Carriers:   activationCarrier{slot: actualCarrier},
+				Routes:     catalog,
+			})
 			copiedBytes := int64(1024)
-			staged := &protocol.ActivateSlotResponse{SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, ContainerID: "kt-original", PodIP: endpoint, ArenaTier: "L2", RestoreMode: protocol.RestoreModeMemory, RestoreViewCopiedBytes: &copiedBytes}
+			staged := &protocol.ActivateSlotResponse{
+				SandboxID:              req.SandboxID,
+				ExecutionID:            req.ExecutionID,
+				ContainerID:            "kt-original",
+				PodIP:                  endpoint,
+				ArenaTier:              "L2",
+				RestoreMode:            protocol.RestoreModeMemory,
+				RestoreViewCopiedBytes: &copiedBytes,
+			}
 			raw, err := json.Marshal(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			claim := ownership{Version: 1, Phase: preparing, Slot: slot, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, LifecycleID: req.LifecycleID,
-				ContainerID: staged.ContainerID, KtdEndpoint: endpoint, RequestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), Activation: staged}
+			claim := ownership{
+				Version:     1,
+				Phase:       preparing,
+				Slot:        slot,
+				SandboxID:   req.SandboxID,
+				ExecutionID: req.ExecutionID,
+				LifecycleID: req.LifecycleID,
+				ContainerID: staged.ContainerID,
+				KtdEndpoint: endpoint,
+				RequestHash: fmt.Sprintf("%x", sha256.Sum256(raw)),
+				Activation:  staged,
+			}
 			if tc.missingResult {
 				claim.Activation = nil
 			}
@@ -256,7 +370,12 @@ func TestRecoverInterruptedActivation(t *testing.T) {
 				t.Fatalf("published a route before the API committed activation: %v", err)
 			}
 			if !tc.wantReady {
-				response, err := s.ReleaseSlot(ctx, &protocol.ReleaseSlotRequest{SlotID: slot.SlotID, SandboxID: claim.SandboxID, ExecutionID: claim.ExecutionID, LifecycleID: claim.LifecycleID})
+				response, err := s.ReleaseSlot(ctx, &protocol.ReleaseSlotRequest{
+					SlotID:      slot.SlotID,
+					SandboxID:   claim.SandboxID,
+					ExecutionID: claim.ExecutionID,
+					LifecycleID: claim.LifecycleID,
+				})
 				if tc.carrierUID != slot.PodUID {
 					if !errors.Is(err, errWrongOwner) || len(driver.stopped) != 0 {
 						t.Fatalf("released a conflicting Carrier: response=%+v err=%v stops=%v", response, err, driver.stopped)
@@ -324,8 +443,17 @@ func TestPinnedClaimIsRecoverableBeforeRuntimeStarts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fp := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc version test"}
-	mf, _, err := manager.IngestRawCheckpoint(ctx, arena.IngestOptions{SnapshotID: "pinned", Kind: protocol.SnapshotKindGoldenTemplate, RawCheckpointDir: raw, Fingerprint: fp})
+	fp := protocol.CompatibilityFingerprint{
+		Architecture:   "amd64",
+		CPUProfileHash: "cpu",
+		RunscVersion:   "runsc version test",
+	}
+	mf, _, err := manager.IngestRawCheckpoint(ctx, arena.IngestOptions{
+		SnapshotID:       "pinned",
+		Kind:             protocol.SnapshotKindGoldenTemplate,
+		RawCheckpointDir: raw,
+		Fingerprint:      fp,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,8 +464,23 @@ func TestPinnedClaimIsRecoverableBeforeRuntimeStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewService(ServiceConfig{ScratchDir: t.TempDir(), NodeID: "node", Arena: manager, Fingerprint: fp, Driver: &GVisorSandboxDriver{}})
-	req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeMemory, Slot: protocol.CarrierSlot{SlotID: "slot", NodeID: "node", PodIP: "10.0.0.1"}, SandboxID: "box", ExecutionID: 1, LifecycleID: "life", SnapshotID: mf.SnapshotID, ManifestDigest: digest, BootstrapToken: "boot"}
+	s := NewService(ServiceConfig{
+		ScratchDir:  t.TempDir(),
+		NodeID:      "node",
+		Arena:       manager,
+		Fingerprint: fp,
+		Driver:      &GVisorSandboxDriver{},
+	})
+	req := &protocol.ActivateSlotRequest{
+		RestoreMode:    protocol.RestoreModeMemory,
+		Slot:           protocol.CarrierSlot{SlotID: "slot", NodeID: "node", PodIP: "10.0.0.1"},
+		SandboxID:      "box",
+		ExecutionID:    1,
+		LifecycleID:    "life",
+		SnapshotID:     mf.SnapshotID,
+		ManifestDigest: digest,
+		BootstrapToken: "boot",
+	}
 	// The empty base image stops the real standalone driver before it creates a bundle.
 	if _, err := s.ActivateSlot(ctx, req); err == nil || !strings.Contains(err.Error(), "baseImage is empty") {
 		t.Fatalf("unexpected launch result: %v", err)

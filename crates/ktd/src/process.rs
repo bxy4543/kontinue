@@ -1,10 +1,10 @@
-use crate::{KtdService,ProcessOutput,platform};
-use std::io::{Read,Write};
-use std::process::{Child,Command,Stdio};
-use std::sync::{Arc,Mutex};
-use std::{thread};
-use std::time::{Duration,Instant};
-use kt_protocol::{now_unix_nanos,ExecRequest,ExecResponse,ProcessInfo,ProcessLogsResponse};
+use crate::{platform, KtdService, ProcessOutput};
+use kt_protocol::{now_unix_nanos, ExecRequest, ExecResponse, ProcessInfo, ProcessLogsResponse};
+use std::io::{Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const MAX_PROCESS_OUTPUT_BYTES: usize = 1024 * 1024;
 
@@ -18,8 +18,14 @@ impl KtdService {
 
     fn append_process_output(&self, pid: u32, stdout: bool, bytes: &[u8]) {
         let Ok(mut g) = self.state.lock() else { return };
-        let Some(output) = g.process_outputs.get_mut(&pid) else { return };
-        let target = if stdout { &mut output.stdout } else { &mut output.stderr };
+        let Some(output) = g.process_outputs.get_mut(&pid) else {
+            return;
+        };
+        let target = if stdout {
+            &mut output.stdout
+        } else {
+            &mut output.stderr
+        };
         if target.len() >= MAX_PROCESS_OUTPUT_BYTES {
             output.truncated = true;
             return;
@@ -34,7 +40,10 @@ impl KtdService {
     }
 
     pub fn process_logs(&self, pid: u32) -> Result<ProcessLogsResponse, (u16, String)> {
-        let g = self.state.lock().map_err(|_| (500, "poisoned lock".to_string()))?;
+        let g = self
+            .state
+            .lock()
+            .map_err(|_| (500, "poisoned lock".to_string()))?;
         let info = g
             .procs
             .get(&pid)
@@ -56,13 +65,18 @@ impl KtdService {
 
     pub fn kill_process(&self, pid: u32) -> Result<(), (u16, String)> {
         let child = {
-            let g = self.state.lock().map_err(|_| (500, "poisoned lock".to_string()))?;
+            let g = self
+                .state
+                .lock()
+                .map_err(|_| (500, "poisoned lock".to_string()))?;
             g.process_children
                 .get(&pid)
                 .cloned()
                 .ok_or_else(|| (404, format!("process {} not found", pid)))?
         };
-        let mut child = child.lock().map_err(|_| (500, "poisoned process lock".to_string()))?;
+        let mut child = child
+            .lock()
+            .map_err(|_| (500, "poisoned process lock".to_string()))?;
         terminate_child_group(&mut child);
         Ok(())
     }
@@ -132,8 +146,7 @@ impl KtdService {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
             cmd.pre_exec(move || {
-                platform::finish_spawn_in_child(child_fd)
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+                platform::finish_spawn_in_child(child_fd).map_err(std::io::Error::other)
             });
         }
 
@@ -157,7 +170,8 @@ impl KtdService {
             }
         }
 
-        let mut child = spawn_res.map_err(|e| (500, format!("spawn {:?}: {}", req.command[0], e)))?;
+        let mut child =
+            spawn_res.map_err(|e| (500, format!("spawn {:?}: {}", req.command[0], e)))?;
         let pid = child.id();
 
         let stdin_writer = if !req.stdin.is_empty() {

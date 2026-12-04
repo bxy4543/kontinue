@@ -98,11 +98,7 @@ def extract(w, path):
             row[k + "_" + field] = round(st.median(p[field] for p in points) / 1000, 3)
     # Compare fixed elapsed windows, weighting each wave equally.
     for lo, hi in [(0, 60), (90, 120)]:
-        samples = [
-            p["CPU"] / 1000
-            for p in pts
-            if lo <= (p["Start"] - pts[0]["Start"]) / 1e6 < hi
-        ]
+        samples = [p["CPU"] / 1000 for p in pts if lo <= (p["Start"] - pts[0]["Start"]) / 1e6 < hi]
         row[f"cpu_us_{lo}_{hi}ms"] = round(st.median(samples), 3)
     # Native intervals overlap. Count each diagnostic sample once.
     native = by_request("runsc.restore")
@@ -127,11 +123,7 @@ def extract(w, path):
         ("service", "service"),
         ("sentry", "gvisor_sentry"),
     ]:
-        delays = [
-            b - a
-            for a, b, n in waits
-            if n.startswith(prefix) and start <= a <= b <= end
-        ]
+        delays = [b - a for a, b, n in waits if n.startswith(prefix) and start <= a <= b <= end]
         row[k + "_runqueue_p95_ms"] = round(pct(delays, 95) / 1000, 3)
     return row
 

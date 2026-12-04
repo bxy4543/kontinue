@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"time"
 
@@ -183,7 +183,7 @@ func (s *Service) ExecuteCheckpoint(ctx context.Context, req *protocol.ExecuteCh
 	}
 	defer func() {
 		if err := raw.Close(); err != nil {
-			log.Printf("release raw checkpoint %s: %v", prep.TargetSnapshotID, err)
+			slog.Warn("release raw checkpoint", "snapshot_id", prep.TargetSnapshotID, "error", err)
 		}
 	}()
 	ctx = raw.Context(ctx)
@@ -249,7 +249,7 @@ func (s *Service) ExecuteCheckpoint(ctx context.Context, req *protocol.ExecuteCh
 		thawOnFailure = false
 	}
 
-	// Step 3: 2MiB Blake3 chunking + incremental diff against ParentSnapshotID + Kubelet tar descriptor!
+	// Step 3: 2MiB Blake3 chunking + incremental diff against ParentSnapshotID + Kubelet tar descriptor.
 	_, _, err = s.cfg.Arena.IngestRawCheckpoint(ctx, arena.IngestOptions{
 		SnapshotID:       prep.TargetSnapshotID,
 		Kind:             prep.Kind,
@@ -263,15 +263,20 @@ func (s *Service) ExecuteCheckpoint(ctx context.Context, req *protocol.ExecuteCh
 		Fingerprint:      active.Fingerprint,
 		BeforePublish: func(manifest *protocol.SnapshotManifest, uri string) error {
 			next := active.ownership
-			next.StagedCheckpoint = &checkpointReceipt{RequestHash: checkpointRequestHash(prep), Result: protocol.ExecuteCheckpointResponse{
-				Manifest: *manifest, ManifestURI: uri, ArenaTier: arena.TierL2NVMe,
-			}}
+			next.StagedCheckpoint = &checkpointReceipt{
+				RequestHash: checkpointRequestHash(prep),
+				Result: protocol.ExecuteCheckpointResponse{
+					Manifest:    *manifest,
+					ManifestURI: uri,
+					ArenaTier:   arena.TierL2NVMe,
+				},
+			}
 			if err := s.journal.write(next, false); err != nil {
 				return err
 			}
 			active.StagedCheckpoint = next.StagedCheckpoint
 			if err := raw.DiscardInput(); err != nil {
-				log.Printf("discard staged raw checkpoint %s: %v", prep.TargetSnapshotID, err)
+				slog.Warn("discard staged raw checkpoint", "snapshot_id", prep.TargetSnapshotID, "error", err)
 			}
 			return nil
 		},

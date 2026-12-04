@@ -161,7 +161,13 @@ func (s *Server) releaseExecution(ctx context.Context, sbx *store.SandboxRecord)
 	}
 	releaseCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	released, err := nc.ReleaseSlot(releaseCtx, &protocol.ReleaseSlotRequest{SlotID: sbx.CurrentSlotID, SandboxID: sbx.SandboxID, ExecutionID: sbx.ExecutionID, LifecycleID: sbx.LifecycleID, ReuseSlot: s.cfg.ReuseSlots}, grpc.WaitForReady(true))
+	released, err := nc.ReleaseSlot(releaseCtx, &protocol.ReleaseSlotRequest{
+		SlotID:      sbx.CurrentSlotID,
+		SandboxID:   sbx.SandboxID,
+		ExecutionID: sbx.ExecutionID,
+		LifecycleID: sbx.LifecycleID,
+		ReuseSlot:   s.cfg.ReuseSlots,
+	}, grpc.WaitForReady(true))
 	if err != nil {
 		return err
 	}

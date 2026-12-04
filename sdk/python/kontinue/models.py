@@ -11,7 +11,7 @@ class APIError(RuntimeError):
 
 
 class CommandExitError(RuntimeError):
-    def __init__(self, result: "CommandResult"):
+    def __init__(self, result: CommandResult):
         super().__init__(f"command exited with code {result.exit_code}")
         self.result = result
 
@@ -53,6 +53,7 @@ class ProcessInfo:
     started_at_unix_ms: int
     running: bool
     exit_code: int = 0
+
 
 def _command_result(value: dict[str, Any]) -> CommandResult:
     return CommandResult(

@@ -1,4 +1,5 @@
 """HTTP method regression coverage for SDK calls with and without a body."""
+
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -21,12 +22,16 @@ class HTTPMethodTest(TestCase):
     @patch("urllib.request.urlopen")
     def test_resources_and_binary_file(self, open_request):
         import json
+
         response = open_request.return_value.__enter__.return_value
         response.read.return_value = b'{"sandboxId":"box","accessToken":"fixture"}'
         client = Client()
         sandbox = client.sandboxes.create("tpl", idle_timeout_seconds=30)
-        self.assertEqual(json.loads(open_request.call_args.args[0].data), {"templateId":"tpl", "idleTimeoutSeconds":30})
-        sandbox.files.write("/tmp/data", bytes([0,1,254,255]), mode=0o600)
+        self.assertEqual(
+            json.loads(open_request.call_args.args[0].data),
+            {"templateId": "tpl", "idleTimeoutSeconds": 30},
+        )
+        sandbox.files.write("/tmp/data", bytes([0, 1, 254, 255]), mode=0o600)
         self.assertEqual(json.loads(open_request.call_args.args[0].data)["content"], "AAH+/w==")
         with self.assertRaises(TypeError):
             client.create_sandbox(timeout_ms=30000)

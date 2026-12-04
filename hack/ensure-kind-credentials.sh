@@ -8,7 +8,7 @@ signing=kontinue-file-url-signing
 existing=$(kubectl -n "$namespace" get secret "$signing" --ignore-not-found -o name)
 if [[ -z "$existing" ]]; then
   if ! python3 -c 'import secrets,sys; sys.stdout.write(secrets.token_urlsafe(32))' |
-      kubectl -n "$namespace" create secret generic "$signing" --from-file=key=/dev/stdin; then
+    kubectl -n "$namespace" create secret generic "$signing" --from-file=key=/dev/stdin; then
     # A concurrent installer may have created it first.
     kubectl -n "$namespace" get secret "$signing" -o name >/dev/null
   fi

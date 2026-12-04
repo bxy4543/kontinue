@@ -26,8 +26,9 @@ func (s *Server) broadcastL1Prewarm(ctx context.Context, snapshotID string) {
 	for _, n := range nodes {
 		if nc, cErr := s.nodeClient(ctx, n.NodeID, n.GRPCAddr); cErr == nil {
 			_, _ = nc.PrewarmTemplate(ctx, &protocol.PrewarmTemplateRequest{
-				SnapshotID: snapshotID, ManifestDigest: snapshot.ManifestDigest,
-				PinInTmpfs: true,
+				SnapshotID:     snapshotID,
+				ManifestDigest: snapshot.ManifestDigest,
+				PinInTmpfs:     true,
 			})
 		}
 	}

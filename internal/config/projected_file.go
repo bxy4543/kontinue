@@ -71,18 +71,21 @@ func (f *ProjectedFile[T]) Get() (T, error) {
 type SecretList [][]byte
 
 func NewSecretListFile(path string) *ProjectedFile[SecretList] {
-	return &ProjectedFile[SecretList]{path: path, parse: func(data []byte) (SecretList, error) {
-		var entries []string
-		if err := json.Unmarshal(data, &entries); err != nil || len(entries) == 0 {
-			return nil, errors.New("credentials must be a nonempty JSON array of strings")
-		}
-		keys := make(SecretList, 0, len(entries))
-		for _, key := range entries {
-			if strings.TrimSpace(key) == "" {
-				return nil, errors.New("credential entry is empty")
+	return &ProjectedFile[SecretList]{
+		path: path,
+		parse: func(data []byte) (SecretList, error) {
+			var entries []string
+			if err := json.Unmarshal(data, &entries); err != nil || len(entries) == 0 {
+				return nil, errors.New("credentials must be a nonempty JSON array of strings")
 			}
-			keys = append(keys, []byte(key))
-		}
-		return keys, nil
-	}}
+			keys := make(SecretList, 0, len(entries))
+			for _, key := range entries {
+				if strings.TrimSpace(key) == "" {
+					return nil, errors.New("credential entry is empty")
+				}
+				keys = append(keys, []byte(key))
+			}
+			return keys, nil
+		},
+	}
 }

@@ -83,7 +83,11 @@ func TestNodeActivatingUsesPendingPlacement(t *testing.T) {
 			check(node, state != store.SandboxStateRunning)
 			check(node+"-other", false)
 		}
-		tpl := &store.TemplateRecord{TemplateID: rand.Text(), Phase: "Starting", Build: &store.TemplateBuild{Slot: slot}}
+		tpl := &store.TemplateRecord{
+			TemplateID: rand.Text(),
+			Phase:      "Starting",
+			Build:      &store.TemplateBuild{Slot: slot},
+		}
 		if err := meta.CreateTemplate(ctx, tpl); err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +110,11 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sb := &store.SandboxRecord{SandboxID: "foreground", State: store.SandboxStateCreating, PendingPlacement: &store.ActivationPlacement{Slot: protocol.CarrierSlot{NodeID: "busy"}}}
+	sb := &store.SandboxRecord{
+		SandboxID:        "foreground",
+		State:            store.SandboxStateCreating,
+		PendingPlacement: &store.ActivationPlacement{Slot: protocol.CarrierSlot{NodeID: "busy"}},
+	}
 	if err := meta.CreateSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
@@ -153,11 +161,21 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	kube, err := kubernetes.NewForConfig(&rest.Config{Host: api.URL, ContentConfig: rest.ContentConfig{ContentType: "application/json"}, QPS: 100, Burst: 100})
+	kube, err := kubernetes.NewForConfig(&rest.Config{
+		Host:          api.URL,
+		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
+		QPS:           100,
+		Burst:         100,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := ReplenisherConfig{Namespace: "pool", MinIdlePerNode: 5, ActiveRefillLimit: 2, Leader: meta}
+	cfg := ReplenisherConfig{
+		Namespace:         "pool",
+		MinIdlePerNode:    5,
+		ActiveRefillLimit: 2,
+		Leader:            meta,
+	}
 	pool := NewCarrierPoolReplenisher(kube, catalog, cfg)
 	check := func(wantBusy, wantIdle int) {
 		t.Helper()

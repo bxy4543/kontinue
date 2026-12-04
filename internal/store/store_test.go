@@ -39,7 +39,7 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 		t.Fatalf("expected ErrNoIdleCarrierSlot on empty pool, got %v", err)
 	}
 
-	// 2. ExecutionID Fencing: execution=2 publishes route; stale execution=1 cannot overwrite or delete it!
+	// 2. ExecutionID Fencing: execution=2 publishes route; stale execution=1 cannot overwrite or delete it.
 	current := protocol.RouteRecord{SandboxID: "sbx-1", ExecutionID: 2, PodIP: "10.244.1.11"}
 	if err := cat.ReportExecution(ctx, current, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
@@ -61,31 +61,75 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 	if err != nil || r.PodIP != "10.244.1.11" {
 		t.Fatalf("expected v2 route intact, got (%+v, %v)", r, err)
 	}
-	lifecycle := protocol.RouteRecord{SandboxID: "sbx-lifecycle", ExecutionID: 2, LifecycleID: "current", SlotID: "slot", PodIP: "10.244.1.12"}
+	lifecycle := protocol.RouteRecord{
+		SandboxID:   "sbx-lifecycle",
+		ExecutionID: 2,
+		LifecycleID: "current",
+		SlotID:      "slot",
+		PodIP:       "10.244.1.12",
+	}
 	if err := cat.ReportExecution(ctx, lifecycle, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cat.PublishRoute(ctx, lifecycle); err != nil {
 		t.Fatalf("PublishRoute current lifecycle: %v", err)
 	}
-	if err := cat.DrainRoute(ctx, protocol.RouteRecord{SandboxID: "sbx-lifecycle", ExecutionID: 2, LifecycleID: "old", SlotID: "slot"}, ""); !errors.Is(err, store.ErrStaleExecutionFence) {
+	if err := cat.DrainRoute(ctx, protocol.RouteRecord{
+		SandboxID:   "sbx-lifecycle",
+		ExecutionID: 2,
+		LifecycleID: "old",
+		SlotID:      "slot",
+	}, ""); !errors.Is(err, store.ErrStaleExecutionFence) {
 		t.Fatalf("expected stale lifecycle drain to fail, got %v", err)
 	}
 	if _, err := cat.GetRoute(ctx, "sbx-lifecycle"); err != nil {
 		t.Fatalf("stale lifecycle drain removed current route: %v", err)
 	}
 
-	// 3. Reference-Counted Snapshot GC: superseded snapshot referenced by child diff is kept; unreferenced is collected!
-	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-v1", Superseded: true, CreatedAt: time.Now()}); err != nil {
+	// 3. Reference-Counted Snapshot GC: superseded snapshot referenced by child diff is kept; unreferenced is collected.
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-v1",
+		Superseded:        true,
+		CreatedAt:         time.Now(),
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-v2", ParentSnapshotID: "snap-v1", Superseded: false, CreatedAt: time.Now()}); err != nil {
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-v2",
+		ParentSnapshotID:  "snap-v1",
+		Superseded:        false,
+		CreatedAt:         time.Now(),
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-orphan", Superseded: true, CreatedAt: time.Now()}); err != nil {
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-orphan",
+		Superseded:        true,
+		CreatedAt:         time.Now(),
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-template", Superseded: true, CreatedAt: time.Now()}); err != nil {
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-template",
+		Superseded:        true,
+		CreatedAt:         time.Now(),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: "tpl-live", Phase: "Ready", GoldenSnapshotID: "snap-template"}); err != nil {
@@ -101,11 +145,27 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 func TestSnapshotIDsAreImmutableInMemory(t *testing.T) {
 	ctx := context.Background()
 	meta := store.NewMemoryMetadataStore()
-	first := &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "immutable", Kind: protocol.SnapshotKindSessionSuspend, ManifestURI: "local://first"}
+	first := &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "immutable",
+		Kind:              protocol.SnapshotKindSessionSuspend,
+		ManifestURI:       "local://first",
+	}
 	if err := storetest.PublishSnapshot(ctx, meta, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: first.SnapshotID, Kind: protocol.SnapshotKindLiveFork, ManifestURI: "local://replacement"}); !errors.Is(err, store.ErrSnapshotExists) {
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        first.SnapshotID,
+		Kind:              protocol.SnapshotKindLiveFork,
+		ManifestURI:       "local://replacement",
+	}); !errors.Is(err, store.ErrSnapshotExists) {
 		t.Fatalf("duplicate snapshot ID error=%v, want ErrSnapshotExists", err)
 	}
 	got, err := meta.GetSnapshot(ctx, first.SnapshotID)
@@ -217,7 +277,13 @@ func TestRedisOwnershipFromPreviousWriter(t *testing.T) {
 	defer catalog.Close()
 	raw := rawRedis(t, addr)
 	defer raw.Close()
-	route := protocol.RouteRecord{SandboxID: "writer-" + rand.Text(), ExecutionID: 1, LifecycleID: "life", SlotID: "slot", NodeID: "worker"}
+	route := protocol.RouteRecord{
+		SandboxID:   "writer-" + rand.Text(),
+		ExecutionID: 1,
+		LifecycleID: "life",
+		SlotID:      "slot",
+		NodeID:      "worker",
+	}
 	key := store.OwnerKey(route)
 	defer raw.Del(context.Background(), key, protocol.RouteKey(route.SandboxID), "kt:admissions:"+route.SandboxID)
 	ready := store.ExecutionReport{State: store.OwnerReady}
@@ -266,7 +332,11 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 	defer catalog.Close()
 	client := rawRedis(t, addr)
 	defer client.Close()
-	slot := protocol.CarrierSlot{NodeID: "worker-" + rand.Text(), SlotID: "slot-" + rand.Text(), Tier: "default"}
+	slot := protocol.CarrierSlot{
+		NodeID: "worker-" + rand.Text(),
+		SlotID: "slot-" + rand.Text(),
+		Tier:   "default",
+	}
 	pool := protocol.IdlePoolKey(slot.NodeID, slot.Tier)
 	life := "life-" + rand.Text()
 	key := "kt:placement:" + life
@@ -323,7 +393,13 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 func checkFailedOwnership(t *testing.T, cat store.RuntimeCatalog) {
 	ctx := context.Background()
 	id := "recovery-" + rand.Text()
-	old := protocol.RouteRecord{SandboxID: id, ExecutionID: 1, LifecycleID: "old", SlotID: "a", NodeID: "worker"}
+	old := protocol.RouteRecord{
+		SandboxID:   id,
+		ExecutionID: 1,
+		LifecycleID: "old",
+		SlotID:      "a",
+		NodeID:      "worker",
+	}
 	old.OwnerKey = store.OwnerKey(old)
 	if err := cat.PublishRoute(ctx, old); !errors.Is(err, store.ErrStaleExecutionFence) {
 		t.Fatal(err)
@@ -382,7 +458,12 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		ctx := context.Background()
 		node := "worker-" + rand.Text()
 		life := "life-" + rand.Text()
-		slot := protocol.CarrierSlot{SlotID: "slot-" + rand.Text(), NodeID: node, Tier: "default", PodUID: "original"}
+		slot := protocol.CarrierSlot{
+			SlotID: "slot-" + rand.Text(),
+			NodeID: node,
+			Tier:   "default",
+			PodUID: "original",
+		}
 		if err := cat.RegisterIdleSlot(ctx, slot); err != nil {
 			t.Fatal(err)
 		}
@@ -515,7 +596,13 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 func TestIdleCarrierRemovalIsFencedByPodIdentity(t *testing.T) {
 	check := func(t *testing.T, cat store.RuntimeCatalog) {
 		ctx := context.Background()
-		old := protocol.CarrierSlot{SlotID: "slot-" + rand.Text(), NodeID: "node", Tier: rand.Text(), PodUID: "uid-1", PodSandboxID: "cri-1"}
+		old := protocol.CarrierSlot{
+			SlotID:       "slot-" + rand.Text(),
+			NodeID:       "node",
+			Tier:         rand.Text(),
+			PodUID:       "uid-1",
+			PodSandboxID: "cri-1",
+		}
 		replacement := old
 		replacement.PodUID, replacement.PodSandboxID = "uid-2", "cri-2"
 		for _, slot := range []protocol.CarrierSlot{old, replacement} {

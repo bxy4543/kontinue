@@ -27,8 +27,13 @@ func TestPostgresSnapshotIntentNeedsOnlyOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "intent-" + rand.Text()
-	sb := &SandboxRecord{SandboxID: id, TenantID: "owner", ActiveSnapshotID: id, State: SandboxStateCreating,
-		Volumes: []protocol.VolumeMount{{VolumeID: id, MountPath: "/data"}}}
+	sb := &SandboxRecord{
+		SandboxID:        id,
+		TenantID:         "owner",
+		ActiveSnapshotID: id,
+		State:            SandboxStateCreating,
+		Volumes:          []protocol.VolumeMount{{VolumeID: id, MountPath: "/data"}},
+	}
 	vol := &VolumeRecord{VolumeID: id, TenantID: sb.TenantID}
 	if err := db.CreateVolume(ctx, vol); err != nil {
 		t.Fatal(err)
@@ -38,11 +43,28 @@ func TestPostgresSnapshotIntentNeedsOnlyOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.DeleteTemplate(ctx, id)
-	capture := SnapshotCapture{SnapshotID: id, TenantID: "local", SourceID: "builder-" + id, ExecutionID: 1, Kind: protocol.SnapshotKindGoldenTemplate, LifecycleID: id, SlotID: id}
+	capture := SnapshotCapture{
+		SnapshotID:  id,
+		TenantID:    "local",
+		SourceID:    "builder-" + id,
+		ExecutionID: 1,
+		Kind:        protocol.SnapshotKindGoldenTemplate,
+		LifecycleID: id,
+		SlotID:      id,
+	}
 	if _, err := db.ClaimSnapshot(ctx, capture); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PublishSnapshot(ctx, capture, &SnapshotRecord{SnapshotID: id, TemplateID: id, SourceSandboxID: capture.SourceID, TenantID: capture.TenantID, SourceExecutionID: 1, Kind: capture.Kind, CarrierTier: "default", ManifestDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil); err != nil {
+	if err := db.PublishSnapshot(ctx, capture, &SnapshotRecord{
+		SnapshotID:        id,
+		TemplateID:        id,
+		SourceSandboxID:   capture.SourceID,
+		TenantID:          capture.TenantID,
+		SourceExecutionID: 1,
+		Kind:              capture.Kind,
+		CarrierTier:       "default",
+		ManifestDigest:    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer db.DeleteSnapshot(ctx, id)

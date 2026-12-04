@@ -70,7 +70,11 @@ func TestCASLocalAndHTTPRangeBackend(t *testing.T) {
 		t.Fatalf("HTTP GetBlobRange got (%q, %v)", string(rSub), err)
 	}
 
-	m := &protocol.SnapshotManifest{SchemaVersion: 1, SnapshotID: "snap-m0", Kind: protocol.SnapshotKindGoldenTemplate}
+	m := &protocol.SnapshotManifest{
+		SchemaVersion: 1,
+		SnapshotID:    "snap-m0",
+		Kind:          protocol.SnapshotKindGoldenTemplate,
+	}
 	if _, err := local.PutManifest(ctx, "snap-m0", m); err != nil {
 		t.Fatalf("PutManifest: %v", err)
 	}

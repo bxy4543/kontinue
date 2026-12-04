@@ -11,10 +11,10 @@ from .sandbox import Sandbox
 
 
 class AsyncCommands:
-    def __init__(self, sandbox: "AsyncSandbox"):
+    def __init__(self, sandbox: AsyncSandbox):
         self._sandbox = sandbox
 
-    async def run(self, cmd: str, **options: Any) -> CommandResult | "AsyncCommandHandle":
+    async def run(self, cmd: str, **options: Any) -> CommandResult | AsyncCommandHandle:
         result = await asyncio.to_thread(self._sandbox._sync.commands.run, cmd, **options)
         if isinstance(result, CommandHandle):
             return AsyncCommandHandle(result)
@@ -23,7 +23,7 @@ class AsyncCommands:
     async def list(self) -> list[ProcessInfo]:
         return await asyncio.to_thread(self._sandbox._sync.commands.list)
 
-    async def connect(self, pid: int) -> "AsyncCommandHandle":
+    async def connect(self, pid: int) -> AsyncCommandHandle:
         return AsyncCommandHandle(self._sandbox._sync.commands.connect(pid))
 
     async def kill(self, pid: int) -> None:
@@ -43,7 +43,7 @@ class AsyncCommandHandle:
 
 
 class AsyncFilesystem:
-    def __init__(self, sandbox: "AsyncSandbox"):
+    def __init__(self, sandbox: AsyncSandbox):
         self._sandbox = sandbox
 
     async def read(self, path: str, **options: Any) -> str | bytes:
@@ -80,18 +80,20 @@ class AsyncFilesystem:
 
 
 class AsyncPty:
-    def __init__(self, sandbox: "AsyncSandbox"):
+    def __init__(self, sandbox: AsyncSandbox):
         self._sandbox = sandbox
 
-    async def create(self, options: PtyCreateOptions | None = None, **kwargs: Any) -> "AsyncPtySession":
+    async def create(
+        self, options: PtyCreateOptions | None = None, **kwargs: Any
+    ) -> AsyncPtySession:
         session = await asyncio.to_thread(self._sandbox._sync.pty.create, options, **kwargs)
         return AsyncPtySession(session)
 
-    async def run(self, cmd: str, **options: Any) -> "AsyncPtySession":
+    async def run(self, cmd: str, **options: Any) -> AsyncPtySession:
         session = await asyncio.to_thread(self._sandbox._sync.pty.run, cmd, **options)
         return AsyncPtySession(session)
 
-    async def connect(self, pid: int, options: PtyCreateOptions | None = None) -> "AsyncPtySession":
+    async def connect(self, pid: int, options: PtyCreateOptions | None = None) -> AsyncPtySession:
         session = await asyncio.to_thread(self._sandbox._sync.pty.connect, pid, options)
         return AsyncPtySession(session)
 
@@ -134,11 +136,13 @@ class AsyncSandbox:
         self.pty = AsyncPty(self)
 
     @classmethod
-    async def create(cls, template_id: str | None = None, *, client: Client | None = None, **options: Any) -> "AsyncSandbox":
+    async def create(
+        cls, template_id: str | None = None, *, client: Client | None = None, **options: Any
+    ) -> AsyncSandbox:
         return cls(await asyncio.to_thread(Sandbox.create, template_id, client=client, **options))
 
     @classmethod
-    async def connect(cls, sandbox_id: str, *, client: Client | None = None) -> "AsyncSandbox":
+    async def connect(cls, sandbox_id: str, *, client: Client | None = None) -> AsyncSandbox:
         return cls(await asyncio.to_thread(Sandbox.connect, sandbox_id, client=client))
 
     @property
@@ -165,11 +169,11 @@ class AsyncSandbox:
     async def pause(self) -> None:
         await asyncio.to_thread(self._sync.pause)
 
-    async def resume(self) -> "AsyncSandbox":
+    async def resume(self) -> AsyncSandbox:
         await asyncio.to_thread(self._sync.resume)
         return self
 
-    async def __aenter__(self) -> "AsyncSandbox":
+    async def __aenter__(self) -> AsyncSandbox:
         return self
 
     async def __aexit__(self, _exc_type: Any, _exc_value: Any, _traceback: Any) -> None:

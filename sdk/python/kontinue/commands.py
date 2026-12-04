@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING, Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from .models import (
     CommandExitError,
@@ -16,8 +17,9 @@ if TYPE_CHECKING:
     from .client import Client
     from .sandbox import Sandbox
 
+
 class CommandHandle:
-    def __init__(self, commands: "Commands", pid: int):
+    def __init__(self, commands: Commands, pid: int):
         self._commands = commands
         self.pid = pid
         self._result: CommandResult | None = None
@@ -46,7 +48,7 @@ class CommandHandle:
 
 
 class Commands:
-    def __init__(self, client: Client, sandbox: "Sandbox"):
+    def __init__(self, client: Client, sandbox: Sandbox):
         self._client = client
         self._sandbox = sandbox
 
@@ -76,7 +78,13 @@ class Commands:
             request["stdin"] = stdin
         if timeout is not None:
             request["timeoutMs"] = max(1, math.ceil(timeout * 1000))
-        result = self._client._sandbox_request(self._sandbox.sandbox_id, self._sandbox.access_token, "POST", "/v1/process/exec", request)
+        result = self._client._sandbox_request(
+            self._sandbox.sandbox_id,
+            self._sandbox.access_token,
+            "POST",
+            "/v1/process/exec",
+            request,
+        )
         command_result = _command_result(result)
         if background:
             return CommandHandle(self, command_result.pid)
@@ -84,7 +92,11 @@ class Commands:
             stdout = ""
             stderr = ""
             exit_code = command_result.exit_code
-            for event in self._client._sandbox_stream(self._sandbox.sandbox_id, self._sandbox.access_token, f"/v1/process/logs/stream?pid={command_result.pid}"):
+            for event in self._client._sandbox_stream(
+                self._sandbox.sandbox_id,
+                self._sandbox.access_token,
+                f"/v1/process/logs/stream?pid={command_result.pid}",
+            ):
                 if event.get("type") == "stdout":
                     chunk = str(event.get("data", ""))
                     stdout += chunk
@@ -110,17 +122,34 @@ class Commands:
         return command_result
 
     def list(self) -> list[ProcessInfo]:
-        return [_process_info(item) for item in self._client._sandbox_request(self._sandbox.sandbox_id, self._sandbox.access_token, "GET", "/v1/process/list")]
+        return [
+            _process_info(item)
+            for item in self._client._sandbox_request(
+                self._sandbox.sandbox_id, self._sandbox.access_token, "GET", "/v1/process/list"
+            )
+        ]
 
     def connect(self, pid: int) -> CommandHandle:
         return CommandHandle(self, pid)
 
     def kill(self, pid: int) -> None:
-        self._client._sandbox_request(self._sandbox.sandbox_id, self._sandbox.access_token, "POST", f"/v1/process/kill?pid={pid}")
+        self._client._sandbox_request(
+            self._sandbox.sandbox_id,
+            self._sandbox.access_token,
+            "POST",
+            f"/v1/process/kill?pid={pid}",
+        )
 
     def wait(self, pid: int, *, poll_interval: float = 0.1) -> CommandResult:
         while True:
-            result = _command_result(self._client._sandbox_request(self._sandbox.sandbox_id, self._sandbox.access_token, "GET", f"/v1/process/logs?pid={pid}"))
+            result = _command_result(
+                self._client._sandbox_request(
+                    self._sandbox.sandbox_id,
+                    self._sandbox.access_token,
+                    "GET",
+                    f"/v1/process/logs?pid={pid}",
+                )
+            )
             if not result.running:
                 return result
             time.sleep(poll_interval)

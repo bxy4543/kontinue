@@ -451,7 +451,7 @@ func (h *HTTPObjectStoreBackend) GetBlobRange(ctx context.Context, key string, o
 		return nil, ErrObjectNotFound
 	}
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Range GET %s failed (%d)", key, resp.StatusCode)
+		return nil, fmt.Errorf("range GET %s failed (%d)", key, resp.StatusCode)
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {

@@ -85,7 +85,12 @@ func (s *Server) releaseForDeletion(ctx context.Context, sbx *store.SandboxRecor
 		return err
 	}
 	if sbx.CurrentSlotID != "" {
-		if err := s.cfg.Catalog.DrainRoute(ctx, protocol.RouteRecord{SandboxID: sbx.SandboxID, SlotID: sbx.CurrentSlotID, ExecutionID: sbx.ExecutionID, LifecycleID: sbx.LifecycleID}, sbx.PlacementWriter); err != nil {
+		if err := s.cfg.Catalog.DrainRoute(ctx, protocol.RouteRecord{
+			SandboxID:   sbx.SandboxID,
+			SlotID:      sbx.CurrentSlotID,
+			ExecutionID: sbx.ExecutionID,
+			LifecycleID: sbx.LifecycleID,
+		}, sbx.PlacementWriter); err != nil {
 			return err
 		}
 		if err := s.releaseExecution(ctx, sbx); err != nil {
@@ -107,7 +112,10 @@ func (s *Server) supersedeDeleteSnapshots(ctx context.Context, sbx *store.Sandbo
 		candidates = append(candidates, struct {
 			id   string
 			kind protocol.SnapshotKind
-		}{id: sbx.PendingFork.SnapshotID, kind: protocol.SnapshotKindLiveFork})
+		}{
+			id:   sbx.PendingFork.SnapshotID,
+			kind: protocol.SnapshotKindLiveFork,
+		})
 	}
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
@@ -146,8 +154,12 @@ func (s *Server) releasePendingPlacement(ctx context.Context, sbx *store.Sandbox
 	releaseCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	released, err := node.ReleaseSlot(releaseCtx, &protocol.ReleaseSlotRequest{
-		SlotID: p.Slot.SlotID, SandboxID: sbx.SandboxID, PodUID: p.Slot.PodUID,
-		ExecutionID: sbx.ExecutionID, LifecycleID: sbx.LifecycleID, ReuseSlot: s.cfg.ReuseSlots,
+		SlotID:      p.Slot.SlotID,
+		SandboxID:   sbx.SandboxID,
+		PodUID:      p.Slot.PodUID,
+		ExecutionID: sbx.ExecutionID,
+		LifecycleID: sbx.LifecycleID,
+		ReuseSlot:   s.cfg.ReuseSlots,
 	}, grpc.WaitForReady(true))
 	if err != nil {
 		return err

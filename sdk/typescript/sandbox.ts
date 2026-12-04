@@ -4,8 +4,13 @@ import { Commands } from "./commands.ts"
 import { Filesystem } from "./files.ts"
 import { Pty } from "./pty.ts"
 
-export function normalizeCreateOptions(templateOrOptions?: string | SandboxCreateOptions, options: SandboxCreateOptions = {}): SandboxCreateOptions {
-  return typeof templateOrOptions === "string" ? { ...options, templateId: templateOrOptions } : { ...templateOrOptions, ...options }
+export function normalizeCreateOptions(
+  templateOrOptions?: string | SandboxCreateOptions,
+  options: SandboxCreateOptions = {},
+): SandboxCreateOptions {
+  return typeof templateOrOptions === "string"
+    ? { ...options, templateId: templateOrOptions }
+    : { ...templateOrOptions, ...options }
 }
 
 export class Sandbox {
@@ -23,18 +28,37 @@ export class Sandbox {
     this.pty = new Pty(client, this)
   }
 
-  get sandboxId() { return this.info.sandboxId }
-  get sandboxDomain() { return this.getHost(49983) }
-  get accessToken() { return this.info.accessToken ?? "" }
-  get state() { return this.info.state }
-  get templateId() { return this.info.templateId }
-  get metadata() { return this.info.metadata }
-  get infoSnapshot() { return { ...this.info } }
+  get sandboxId() {
+    return this.info.sandboxId
+  }
+  get sandboxDomain() {
+    return this.getHost(49983)
+  }
+  get accessToken() {
+    return this.info.accessToken ?? ""
+  }
+  get state() {
+    return this.info.state
+  }
+  get templateId() {
+    return this.info.templateId
+  }
+  get metadata() {
+    return this.info.metadata
+  }
+  get infoSnapshot() {
+    return { ...this.info }
+  }
 
-  static async create(templateOrOptions?: string | SandboxCreateOptions, options: SandboxCreateOptions & { clientOptions?: ClientOptions } = {}): Promise<Sandbox> {
+  static async create(
+    templateOrOptions?: string | SandboxCreateOptions,
+    options: SandboxCreateOptions & { clientOptions?: ClientOptions } = {},
+  ): Promise<Sandbox> {
     const client = options.clientOptions ? new Client(options.clientOptions) : new Client()
     const { clientOptions: _clientOptions, ...createOptions } = options
-    const info = await client.createSandbox(normalizeCreateOptions(templateOrOptions, createOptions))
+    const info = await client.createSandbox(
+      normalizeCreateOptions(templateOrOptions, createOptions),
+    )
     return new Sandbox(client, info)
   }
 
@@ -44,11 +68,21 @@ export class Sandbox {
     return new Sandbox(client, info)
   }
 
-  static async list(options: ClientOptions & { state?: string; templateId?: string; cursor?: string; limit?: number } = {}): Promise<{ sandboxes: Sandbox[]; nextCursor: string }> {
+  static async list(
+    options: ClientOptions & {
+      state?: string
+      templateId?: string
+      cursor?: string
+      limit?: number
+    } = {},
+  ): Promise<{ sandboxes: Sandbox[]; nextCursor: string }> {
     const { state, templateId, cursor, limit, ...clientOptions } = options
     const client = new Client(clientOptions)
     const page = await client.listSandboxes({ state, templateId, cursor, limit })
-    return { sandboxes: page.sandboxes.map((info) => new Sandbox(client, info)), nextCursor: page.nextCursor }
+    return {
+      sandboxes: page.sandboxes.map((info) => new Sandbox(client, info)),
+      nextCursor: page.nextCursor,
+    }
   }
 
   async connect(): Promise<this> {
@@ -58,7 +92,10 @@ export class Sandbox {
   }
 
   async getInfo(): Promise<SandboxInfo> {
-    const next = await this.client.request<SandboxInfo>("GET", `/v1/sandboxes/${encodeURIComponent(this.sandboxId)}`)
+    const next = await this.client.request<SandboxInfo>(
+      "GET",
+      `/v1/sandboxes/${encodeURIComponent(this.sandboxId)}`,
+    )
     this.info = { ...this.info, ...next, accessToken: next.accessToken ?? this.accessToken }
     return this.infoSnapshot
   }
@@ -92,5 +129,4 @@ export class Sandbox {
     }
     return `${base}/${port}-${encodeURIComponent(this.sandboxId)}`
   }
-
 }

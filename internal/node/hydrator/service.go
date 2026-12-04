@@ -126,14 +126,16 @@ func NewService(cfg ServiceConfig) *Service {
 		mappingURL = "http://unix/v1/shim/map-slot"
 	}
 	svc := &Service{
-		shimClient: client, shimMappingURL: mappingURL,
-		activations: semaphore.NewWeighted(int64(cfg.ActivationConcurrency)), cfg: cfg,
-		recoveryLimit: semaphore.NewWeighted(4),
-		journal:       ownershipJournal(filepath.Join(cfg.ScratchDir, "ownership")),
-		pendingCkpt:   make(map[string]*protocol.PrepareCheckpointRequest),
-		activeSlots:   make(map[string]*activeSlotState),
-		byContainer:   make(map[string]*activeSlotState),
-		results:       make(map[string]*checkpointReceipt),
+		shimClient:     client,
+		shimMappingURL: mappingURL,
+		activations:    semaphore.NewWeighted(int64(cfg.ActivationConcurrency)),
+		cfg:            cfg,
+		recoveryLimit:  semaphore.NewWeighted(4),
+		journal:        ownershipJournal(filepath.Join(cfg.ScratchDir, "ownership")),
+		pendingCkpt:    make(map[string]*protocol.PrepareCheckpointRequest),
+		activeSlots:    make(map[string]*activeSlotState),
+		byContainer:    make(map[string]*activeSlotState),
+		results:        make(map[string]*checkpointReceipt),
 	}
 	if cfg.PreparedGuests > 0 {
 		svc.prepared = newPreparedGuestPool(svc, cfg.PreparedGuests)

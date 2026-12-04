@@ -19,7 +19,13 @@ func TestDeleteReconciliationEnqueuesOnlyTheOwnerEvent(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
 	api := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog()})
 	defer api.Close()
-	sb := &store.SandboxRecord{SandboxID: "box", TenantID: "owner", State: store.SandboxStateDeleting, LifecycleID: "life", AccessToken: "fixture-private"}
+	sb := &store.SandboxRecord{
+		SandboxID:   "box",
+		TenantID:    "owner",
+		State:       store.SandboxStateDeleting,
+		LifecycleID: "life",
+		AccessToken: "fixture-private",
+	}
 	if err := meta.CreateSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +80,12 @@ func TestPostgresSandboxDeleteRollsBackWhenWebhookEnqueueFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.DeleteWebhook(ctx, hook)
-	sb := &store.SandboxRecord{SandboxID: "delete-" + id, TenantID: id, State: store.SandboxStateDeleting, LifecycleID: "life"}
+	sb := &store.SandboxRecord{
+		SandboxID:   "delete-" + id,
+		TenantID:    id,
+		State:       store.SandboxStateDeleting,
+		LifecycleID: "life",
+	}
 	if err := db.CreateSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}

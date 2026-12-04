@@ -3,7 +3,7 @@ package apiserver
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -40,7 +40,7 @@ func (s *Server) RunEvictionAndGCSweep(ctx context.Context) {
 	defer release()
 
 	if err := s.cfg.Meta.PruneSandboxDeleteReceipts(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("prune expired sandbox deletion receipts: %v", err)
+		slog.Warn("prune expired sandbox deletion receipts", "error", err)
 	}
 	s.reconcileTemplateBuilds(ctx)
 	now := time.Now().UTC()
@@ -65,7 +65,7 @@ func (s *Server) RunEvictionAndGCSweep(ctx context.Context) {
 			if sbx.PendingPersistentSnapshotID != "" {
 				_, err := s.createPersistentSnapshot(ctx, sbx.SandboxID, sbx.PendingPersistentSnapshotID, sbx.LifecycleID)
 				if err != nil && !errors.Is(err, store.ErrStaleExecutionFence) && !errors.Is(err, store.ErrTransitionLocked) {
-					log.Printf("reconcile persistent snapshot %q: %v", sbx.PendingPersistentSnapshotID, err)
+					slog.Warn("reconcile persistent snapshot", "snapshot_id", sbx.PendingPersistentSnapshotID, "error", err)
 				}
 				continue
 			}
@@ -95,7 +95,7 @@ func (s *Server) RunEvictionAndGCSweep(ctx context.Context) {
 
 	s.reconcileForkEvents(ctx)
 	if err := s.collectSnapshots(ctx); err != nil {
-		log.Printf("snapshot GC: %v", err)
+		slog.Warn("snapshot GC", "error", err)
 	}
 }
 
@@ -108,7 +108,7 @@ func (s *Server) reconcileDelete(ctx context.Context, observed *store.SandboxRec
 	current, err := s.cfg.Meta.GetSandbox(ctx, observed.SandboxID)
 	if err == nil && current.State == store.SandboxStateDeleting && current.LifecycleID == observed.LifecycleID && current.ExecutionID == observed.ExecutionID {
 		if err := s.finishDelete(ctx, current, current); err != nil {
-			log.Printf("reconcile delete %s: %v", current.SandboxID, err)
+			slog.Warn("reconcile delete", "sandbox_id", current.SandboxID, "error", err)
 		}
 	}
 }
@@ -126,16 +126,16 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 	if current.PendingPlacement != nil {
 		if current.PendingPlacement.HydrationStarted {
 			if err := s.releasePendingPlacement(ctx, current); err != nil {
-				log.Printf("reconcile failed placement %s: %v", current.SandboxID, err)
+				slog.Warn("reconcile failed placement", "sandbox_id", current.SandboxID, "error", err)
 				return
 			}
 		} else if err := s.cfg.Catalog.FinishReservation(ctx, current.LifecycleID, true); err != nil {
-			log.Printf("return failed reservation %s: %v", current.SandboxID, err)
+			slog.Warn("return failed reservation", "sandbox_id", current.SandboxID, "error", err)
 			return
 		}
 	} else if current.CurrentSlotID != "" {
 		if err := s.releaseExecution(ctx, current); err != nil {
-			log.Printf("release failed execution %s: %v", current.SandboxID, err)
+			slog.Warn("release failed execution", "sandbox_id", current.SandboxID, "error", err)
 			return
 		}
 	}
@@ -147,7 +147,7 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 	current.PodIP = ""
 	current.PoolAllocation = ""
 	if err := s.cfg.Meta.SaveSandbox(ctx, current); err != nil {
-		log.Printf("persist released failed sandbox %s: %v", current.SandboxID, err)
+		slog.Warn("persist released failed sandbox", "sandbox_id", current.SandboxID, "error", err)
 	}
 }
 
@@ -155,7 +155,13 @@ func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRe
 	if observed.CurrentSlotID == "" || (observed.State != store.SandboxStateRunning && observed.State != store.SandboxStateSuspending) {
 		return false
 	}
-	r := protocol.RouteRecord{SandboxID: observed.SandboxID, SlotID: observed.CurrentSlotID, ExecutionID: observed.ExecutionID, LifecycleID: observed.LifecycleID, NodeID: observed.CurrentNodeID}
+	r := protocol.RouteRecord{
+		SandboxID:   observed.SandboxID,
+		SlotID:      observed.CurrentSlotID,
+		ExecutionID: observed.ExecutionID,
+		LifecycleID: observed.LifecycleID,
+		NodeID:      observed.CurrentNodeID,
+	}
 	report, err := s.cfg.Catalog.ExecutionReport(ctx, r)
 	if err != nil {
 		return false
@@ -183,7 +189,7 @@ func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRe
 	}
 	if report.State == store.OwnerReady {
 		if err := s.ensureRunningRoute(ctx, sb); err != nil {
-			log.Printf("repair route for %s: %v", sb.SandboxID, err)
+			slog.Warn("repair route", "sandbox_id", sb.SandboxID, "error", err)
 		}
 		return false
 	}
@@ -199,18 +205,18 @@ func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRe
 	if pendingID != "" {
 		snapshot, err := s.recoverPendingCheckpoint(ctx, sb, pendingID, kind)
 		if err != nil {
-			log.Printf("recover checkpoint %q for sandbox %q: %v", pendingID, sb.SandboxID, err)
+			slog.Warn("recover checkpoint", "snapshot_id", pendingID, "sandbox_id", sb.SandboxID, "error", err)
 			return true
 		}
 		if snapshot != nil {
 			if sb.State == store.SandboxStateSuspending {
 				route, routeErr := s.routeForExecution(ctx, sb)
 				if routeErr != nil {
-					log.Printf("recover route for suspended sandbox %q: %v", sb.SandboxID, routeErr)
+					slog.Warn("recover route for suspended sandbox", "sandbox_id", sb.SandboxID, "error", routeErr)
 					return true
 				}
 				if commitErr := s.commitSuspendedSnapshot(ctx, sb, snapshot, route.NodeID); commitErr != nil {
-					log.Printf("commit recovered suspend for sandbox %q: %v", sb.SandboxID, commitErr)
+					slog.Warn("commit recovered suspend for sandbox", "sandbox_id", sb.SandboxID, "error", commitErr)
 					return true
 				}
 			}
@@ -220,9 +226,9 @@ func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRe
 	sb.PendingPersistentSnapshotID = ""
 	sb.State, sb.FailureReason = store.SandboxStateFailed, report.Reason
 	if err := s.cfg.Meta.SaveSandbox(ctx, sb); err != nil {
-		log.Printf("persist recovery failure for %s: %v", sb.SandboxID, err)
+		slog.Warn("persist recovery failure", "sandbox_id", sb.SandboxID, "error", err)
 	} else {
-		log.Printf("sandbox recovery failed sandbox=%q execution=%d detail=%q", sb.SandboxID, sb.ExecutionID, report.Reason)
+		slog.Warn("sandbox recovery failed", "sandbox_id", sb.SandboxID, "execution_id", sb.ExecutionID, "error", report.Reason)
 	}
 	return true
 }

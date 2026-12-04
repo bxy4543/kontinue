@@ -23,16 +23,33 @@ func TestTemplateMutationsShareTheBuildLock(t *testing.T) {
 	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
 		ctx := context.Background()
 		id := rand.Text()
-		tpl := &store.TemplateRecord{TemplateID: id, TenantID: "team", GoldenSnapshotID: "golden-" + id, Phase: "Ready"}
+		tpl := &store.TemplateRecord{
+			TemplateID:       id,
+			TenantID:         "team",
+			GoldenSnapshotID: "golden-" + id,
+			Phase:            "Ready",
+		}
 		if err := meta.CreateTemplate(ctx, tpl); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteTemplate(ctx, id) })
-		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: tpl.GoldenSnapshotID, TemplateID: id, TenantID: tpl.TenantID, Kind: protocol.SnapshotKindGoldenTemplate}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        tpl.GoldenSnapshotID,
+			TemplateID:        id,
+			TenantID:          tpl.TenantID,
+			Kind:              protocol.SnapshotKindGoldenTemplate,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(ctx, tpl.GoldenSnapshotID) })
-		s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), TenantKeys: TenantKeys{sha256.Sum256([]byte("team-key")): "team", sha256.Sum256([]byte("other-key")): "other"}})
+		s := NewServer(ServerConfig{
+			Meta:       meta,
+			Catalog:    store.NewMemoryRuntimeCatalog(),
+			TenantKeys: TenantKeys{sha256.Sum256([]byte("team-key")): "team", sha256.Sum256([]byte("other-key")): "other"},
+		})
 		defer s.Close()
 		request := func(method, suffix, key string, want int) {
 			t.Helper()

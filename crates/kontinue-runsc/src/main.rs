@@ -94,7 +94,8 @@ pub fn rewrite_args(raw_args: &[String], state_dir: &Path, default_platform: &st
         globals.push("--overlay2=root:self".to_string());
     }
     if !has_flag(&globals, "--network") {
-        let net_mode = std::env::var("KONTINUE_GVISOR_NETWORK").unwrap_or_else(|_| "host".to_string());
+        let net_mode =
+            std::env::var("KONTINUE_GVISOR_NETWORK").unwrap_or_else(|_| "host".to_string());
         globals.push(format!("--network={}", net_mode));
     }
 
@@ -200,11 +201,7 @@ fn split_invocation(args: &[String]) -> (Vec<String>, String, Vec<String>) {
     while i < args.len() {
         let tok = args[i].as_str();
         if KNOWN_SUBCOMMANDS.contains(&tok) {
-            return (
-                args[..i].to_vec(),
-                tok.to_string(),
-                args[i + 1..].to_vec(),
-            );
+            return (args[..i].to_vec(), tok.to_string(), args[i + 1..].to_vec());
         }
         if GLOBAL_VALUE_FLAGS.contains(&tok) && i + 1 < args.len() {
             i += 2;
@@ -217,8 +214,7 @@ fn split_invocation(args: &[String]) -> (Vec<String>, String, Vec<String>) {
 
 fn has_flag(args: &[String], prefix: &str) -> bool {
     let with_eq = format!("{}=", prefix);
-    args.iter()
-        .any(|a| a == prefix || a.starts_with(&with_eq))
+    args.iter().any(|a| a == prefix || a.starts_with(&with_eq))
 }
 
 fn flag_value(args: &[String], flag_name: &str) -> Option<String> {
@@ -255,7 +251,10 @@ fn inspect_bundle(cid: &str, bundle: &Path) -> BundleRecord {
     };
     let mut mutated = false;
     if let Some(ann) = doc.get_mut("annotations").and_then(|v| v.as_object_mut()) {
-        if let Some(p) = ann.get(ANNOTATION_RESTORE_HOST_PATH).and_then(|v| v.as_str()) {
+        if let Some(p) = ann
+            .get(ANNOTATION_RESTORE_HOST_PATH)
+            .and_then(|v| v.as_str())
+        {
             rec.restore_host_path = p.to_string();
         }
         if ann.get(ANNOTATION_RESTORE_DIRECT).and_then(|v| v.as_str()) == Some("true") {
@@ -413,7 +412,10 @@ fn main() {
     let exit_code = match &status {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
-            eprintln!("kontinue-runsc exec {} failed: {}", real_runsc, e);
+            eprintln!(
+                "{}",
+                serde_json::json!({"component":env!("CARGO_BIN_NAME"),"level":"ERROR","msg":"execute runsc","runtime":real_runsc,"error":e.to_string()})
+            );
             1
         }
     };
@@ -503,7 +505,11 @@ mod tests {
                 "kontinue.sh/traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
             }
         });
-        fs::write(bundle.join("config.json"), serde_json::to_vec(&spec).unwrap()).unwrap();
+        fs::write(
+            bundle.join("config.json"),
+            serde_json::to_vec(&spec).unwrap(),
+        )
+        .unwrap();
 
         let create_plan = rewrite_args(
             &[
@@ -517,12 +523,23 @@ mod tests {
             &state,
             "systrap",
         );
-        assert!(create_plan.final_args.contains(&"--platform=systrap".to_string()));
-        assert!(create_plan.final_args.contains(&"--overlay2=root:self".to_string()));
-        assert!(create_plan.final_args.contains(&"--network=host".to_string()));
+        assert!(create_plan
+            .final_args
+            .contains(&"--platform=systrap".to_string()));
+        assert!(create_plan
+            .final_args
+            .contains(&"--overlay2=root:self".to_string()));
+        assert!(create_plan
+            .final_args
+            .contains(&"--network=host".to_string()));
 
         let start_plan = rewrite_args(
-            &["--root".into(), "/run/containerd/runsc".into(), "start".into(), "ctr-99".into()],
+            &[
+                "--root".into(),
+                "/run/containerd/runsc".into(),
+                "start".into(),
+                "ctr-99".into(),
+            ],
             &state,
             "systrap",
         );
@@ -530,16 +547,26 @@ mod tests {
         assert!(start_plan
             .final_args
             .contains(&"--image-path=/var/lib/kontinue-arena/views/v1".to_string()));
-        assert!(start_plan.final_args.contains(&"--background=true".to_string()));
-        assert!(start_plan.final_args.contains(&"--direct-io=off".to_string()));
+        assert!(start_plan
+            .final_args
+            .contains(&"--background=true".to_string()));
+        assert!(start_plan
+            .final_args
+            .contains(&"--direct-io=off".to_string()));
         assert_eq!(start_plan.watch_container_id.as_deref(), Some("ctr-99"));
 
         let ckpt_plan = rewrite_args(
-            &["checkpoint".into(), "--image-path=/tmp/x".into(), "ctr-99".into()],
+            &[
+                "checkpoint".into(),
+                "--image-path=/tmp/x".into(),
+                "ctr-99".into(),
+            ],
             &state,
             "systrap",
         );
-        assert!(ckpt_plan.final_args.contains(&"--compression=none".to_string()));
+        assert!(ckpt_plan
+            .final_args
+            .contains(&"--compression=none".to_string()));
 
         let _ = fs::remove_dir_all(&tmp);
     }

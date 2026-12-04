@@ -26,7 +26,10 @@ pub fn set_system_hostname(name: &str) -> Result<(), String> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(format!("sethostname failed: {}", std::io::Error::last_os_error()))
+        Err(format!(
+            "sethostname failed: {}",
+            std::io::Error::last_os_error()
+        ))
     }
 }
 
@@ -40,7 +43,10 @@ pub fn set_cgroup_freeze(cgroup_dir: &str, freeze: bool) -> Result<(), String> {
         return Ok(());
     }
     let freeze_file = Path::new(cgroup_dir).join("cgroup.freeze");
-    if !freeze_file.try_exists().map_err(|e| format!("stat {:?}: {}", freeze_file, e))? {
+    if !freeze_file
+        .try_exists()
+        .map_err(|e| format!("stat {:?}: {}", freeze_file, e))?
+    {
         return Ok(());
     }
     let val = if freeze { b"1\n" } else { b"0\n" };
@@ -106,7 +112,11 @@ fn is_loopback(ep: &TcpEndpoint) -> bool {
     ep.addr == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
 }
 
-pub fn external_established_from_proc(content: &str, v6: bool, exclude_port: u16) -> Vec<(TcpEndpoint, TcpEndpoint)> {
+pub fn external_established_from_proc(
+    content: &str,
+    v6: bool,
+    exclude_port: u16,
+) -> Vec<(TcpEndpoint, TcpEndpoint)> {
     external_established_rows(content, v6, exclude_port)
         .into_iter()
         .map(|(local, remote, _)| (local, remote))
@@ -114,7 +124,11 @@ pub fn external_established_from_proc(content: &str, v6: bool, exclude_port: u16
 }
 
 /// Established external sockets as `(local, remote, inode)`.
-pub fn external_established_rows(content: &str, v6: bool, exclude_port: u16) -> Vec<(TcpEndpoint, TcpEndpoint, u64)> {
+pub fn external_established_rows(
+    content: &str,
+    v6: bool,
+    exclude_port: u16,
+) -> Vec<(TcpEndpoint, TcpEndpoint, u64)> {
     let mut out = Vec::new();
     for line in content.lines().skip(1) {
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -283,7 +297,10 @@ pub fn begin_spawn_guard() -> Result<SpawnGuard, String> {
         libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
         libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
     }
-    Ok(SpawnGuard { parent_fd: fds[0], child_fd: fds[1] })
+    Ok(SpawnGuard {
+        parent_fd: fds[0],
+        child_fd: fds[1],
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -338,7 +355,13 @@ pub fn finish_spawn_in_child(notify_fd: i32) -> Result<(), String> {
             CAP_MKNOD,
             CAP_SETPCAP,
         ] {
-            let _ = libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_LOWER, cap as libc::c_ulong, 0, 0);
+            let _ = libc::prctl(
+                libc::PR_CAP_AMBIENT,
+                libc::PR_CAP_AMBIENT_LOWER,
+                cap as libc::c_ulong,
+                0,
+                0,
+            );
             if libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) != 0 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() != Some(libc::EINVAL) {
@@ -359,7 +382,10 @@ pub fn finish_spawn_in_child(notify_fd: i32) -> Result<(), String> {
                 None => {
                     let byte = [0u8];
                     if libc::write(notify_fd, byte.as_ptr() as *const libc::c_void, 1) != 1 {
-                        return Err(format!("notify parent: {}", std::io::Error::last_os_error()));
+                        return Err(format!(
+                            "notify parent: {}",
+                            std::io::Error::last_os_error()
+                        ));
                     }
                 }
             }
@@ -367,7 +393,10 @@ pub fn finish_spawn_in_child(notify_fd: i32) -> Result<(), String> {
             libc::close(fd);
         }
         if libc::setgroups(0, std::ptr::null()) != 0 {
-            return Err(format!("clear supplementary groups: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "clear supplementary groups: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         if libc::setgid(WORKLOAD_GID) != 0 {
             return Err(format!("setgid: {}", std::io::Error::last_os_error()));
@@ -404,7 +433,11 @@ pub fn supervise_spawn_guard(parent_fd: i32) {
             id: notif.id,
             val: 0,
             error: if deny { libc::EPERM } else { 0 },
-            flags: if deny { 0 } else { SECCOMP_USER_NOTIF_FLAG_CONTINUE },
+            flags: if deny {
+                0
+            } else {
+                SECCOMP_USER_NOTIF_FLAG_CONTINUE
+            },
         };
         if unsafe { libc::ioctl(listener, NOTIF_SEND as _, &resp) } != 0 && !deny {
             let fallback = SeccompNotifResp {
@@ -500,9 +533,23 @@ fn userns_filter(notify_clone3: bool) -> Vec<libc::sock_filter> {
     let clone_nr = libc::SYS_clone as u32;
     let clone3_nr = libc::SYS_clone3 as u32;
     let newuser = libc::CLONE_NEWUSER as u32;
-    let clone3_ret = if notify_clone3 { SECCOMP_RET_USER_NOTIF } else { SECCOMP_RET_ALLOW };
-    let stmt = |code, k| libc::sock_filter { code, jt: 0, jf: 0, k };
-    let jump = |k, jt, jf| libc::sock_filter { code: BPF_JMP_JEQ_K, jt, jf, k };
+    let clone3_ret = if notify_clone3 {
+        SECCOMP_RET_USER_NOTIF
+    } else {
+        SECCOMP_RET_ALLOW
+    };
+    let stmt = |code, k| libc::sock_filter {
+        code,
+        jt: 0,
+        jf: 0,
+        k,
+    };
+    let jump = |k, jt, jf| libc::sock_filter {
+        code: BPF_JMP_JEQ_K,
+        jt,
+        jf,
+        k,
+    };
     vec![
         stmt(BPF_LD_W_ABS, 0),
         jump(unshare_nr, 4, 0),

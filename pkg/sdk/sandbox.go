@@ -12,7 +12,13 @@ import (
 )
 
 func (p *PTY) Run(ctx context.Context, command string, options CommandRunOptions) (*CommandResult, error) {
-	request := protocol.ExecRequest{Command: []string{"/bin/sh", "-c", command}, WorkingDir: options.CWD, Env: options.Env, Stdin: options.Stdin, Background: options.Background}
+	request := protocol.ExecRequest{
+		Command:    []string{"/bin/sh", "-c", command},
+		WorkingDir: options.CWD,
+		Env:        options.Env,
+		Stdin:      options.Stdin,
+		Background: options.Background,
+	}
 	if options.Timeout > 0 {
 		request.TimeoutMs = options.Timeout.Milliseconds()
 	}

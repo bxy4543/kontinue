@@ -29,7 +29,10 @@ func DetectNodeFingerprint(runscVersion string) (protocol.CompatibilityFingerpri
 	profile := fmt.Sprintf("%s:%d:%s:%s", runtime.GOARCH, os.Getpagesize(), strings.Join(features, ","), platform)
 	sum := sha256.Sum256([]byte(profile))
 	return protocol.CompatibilityFingerprint{
-		Architecture: runtime.GOARCH, CPUProfileHash: hex.EncodeToString(sum[:]),
-		CPUFeatures: features, RunscVersion: runscVersion, Arm64NoPauth: noPauth,
+		Architecture:   runtime.GOARCH,
+		CPUProfileHash: hex.EncodeToString(sum[:]),
+		CPUFeatures:    features,
+		RunscVersion:   runscVersion,
+		Arm64NoPauth:   noPauth,
 	}, nil
 }

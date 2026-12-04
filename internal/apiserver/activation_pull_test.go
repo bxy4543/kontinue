@@ -45,11 +45,22 @@ func (w *waitingActivationWorker) PullActivation(offer *protocol.ActivationOffer
 	if req.LifecycleID != offer.LifecycleID {
 		return fmt.Errorf("worker received another execution")
 	}
-	route := protocol.RouteRecord{NodeID: req.Slot.NodeID, SlotID: req.Slot.SlotID, SandboxID: req.SandboxID, LifecycleID: req.LifecycleID, ExecutionID: req.ExecutionID}
+	route := protocol.RouteRecord{
+		NodeID:      req.Slot.NodeID,
+		SlotID:      req.Slot.SlotID,
+		SandboxID:   req.SandboxID,
+		LifecycleID: req.LifecycleID,
+		ExecutionID: req.ExecutionID,
+	}
 	if err := w.catalog.ReportExecution(ctx, route, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		return err
 	}
-	return stream.SendMsg(&protocol.ActivateSlotResponse{RestoreMode: req.RestoreMode, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, PodIP: req.Slot.PodIP})
+	return stream.SendMsg(&protocol.ActivateSlotResponse{
+		RestoreMode: req.RestoreMode,
+		SandboxID:   req.SandboxID,
+		ExecutionID: req.ExecutionID,
+		PodIP:       req.Slot.PodIP,
+	})
 }
 
 func TestUnassignedCreatesWaitForWorkerWithoutLockOrCarrier(t *testing.T) {
@@ -61,19 +72,42 @@ func TestUnassignedCreatesWaitForWorkerWithoutLockOrCarrier(t *testing.T) {
 		defer api.Close()
 		const count = 16
 		prefix := "pull-" + randHex(6)
-		fp := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "profile", RunscVersion: "test"}
-		snap := &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: prefix, TemplateID: prefix, TenantID: localTenant, Kind: protocol.SnapshotKindGoldenTemplate, TotalMemoryBytes: 4096, Fingerprint: fp}
+		fp := protocol.CompatibilityFingerprint{
+			Architecture:   "amd64",
+			CPUProfileHash: "profile",
+			RunscVersion:   "test",
+		}
+		snap := &store.SnapshotRecord{
+			CarrierTier:       "default",
+			SourceExecutionID: 1,
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        prefix,
+			TemplateID:        prefix,
+			TenantID:          localTenant,
+			Kind:              protocol.SnapshotKindGoldenTemplate,
+			TotalMemoryBytes:  4096,
+			Fingerprint:       fp,
+		}
 		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(context.Background(), prefix) })
-		if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: prefix, TenantID: localTenant, Phase: "Ready", GoldenSnapshotID: prefix}); err != nil {
+		if err := meta.CreateTemplate(ctx, &store.TemplateRecord{
+			TemplateID:       prefix,
+			TenantID:         localTenant,
+			Phase:            "Ready",
+			GoldenSnapshotID: prefix,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteTemplate(context.Background(), prefix) })
 		startWorker := func(id string) *waitingActivationWorker {
 			t.Helper()
-			w := &waitingActivationWorker{offers: make(chan string, count), ready: make(chan struct{}), catalog: catalog}
+			w := &waitingActivationWorker{
+				offers:  make(chan string, count),
+				ready:   make(chan struct{}),
+				catalog: catalog,
+			}
 			lis, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -82,12 +116,24 @@ func TestUnassignedCreatesWaitForWorkerWithoutLockOrCarrier(t *testing.T) {
 			protocol.RegisterNodeControlServer(srv, w)
 			go func() { _ = srv.Serve(lis) }()
 			t.Cleanup(srv.Stop)
-			err = catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: id, GRPCAddr: lis.Addr().String(), ActivationConcurrency: count, Fingerprint: fp, RemoteMemoryRestore: true, L1Snapshots: []string{prefix}}, time.Minute)
+			err = catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
+				NodeID:                id,
+				GRPCAddr:              lis.Addr().String(),
+				ActivationConcurrency: count,
+				Fingerprint:           fp,
+				RemoteMemoryRestore:   true,
+				L1Snapshots:           []string{prefix},
+			}, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for i := range count {
-				slot := protocol.CarrierSlot{NodeID: id, SlotID: fmt.Sprintf("%s-%d", id, i), PodIP: "10.0.0.8", Tier: protocol.DefaultCarrierTier}
+				slot := protocol.CarrierSlot{
+					NodeID: id,
+					SlotID: fmt.Sprintf("%s-%d", id, i),
+					PodIP:  "10.0.0.8",
+					Tier:   protocol.DefaultCarrierTier,
+				}
 				if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 					t.Fatal(err)
 				}
@@ -166,8 +212,13 @@ func TestReplayCreateAfterTemplateRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := &store.SandboxRecord{SandboxID: req.SandboxID, LifecycleID: "original", State: store.SandboxStateSuspended,
-		CreateKey: createKeyDigest(ctx, req.RequestKey), CreateRequestHash: protocol.AccessDigest(string(body))}
+	record := &store.SandboxRecord{
+		SandboxID:         req.SandboxID,
+		LifecycleID:       "original",
+		State:             store.SandboxStateSuspended,
+		CreateKey:         createKeyDigest(ctx, req.RequestKey),
+		CreateRequestHash: protocol.AccessDigest(string(body)),
+	}
 	if err := meta.CreateSandbox(ctx, record); err != nil {
 		t.Fatal(err)
 	}

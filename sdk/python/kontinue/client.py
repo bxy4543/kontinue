@@ -23,8 +23,12 @@ class Client:
         retries: int = 3,
         gateway_url: str | None = None,
     ):
-        self.base_url = (base_url or os.getenv("KONTINUE_API_URL") or "http://127.0.0.1:8081").rstrip("/")
-        self.gateway_url = (gateway_url or os.getenv("KONTINUE_GATEWAY_URL") or "http://127.0.0.1:8080").rstrip("/")
+        self.base_url = (
+            base_url or os.getenv("KONTINUE_API_URL") or "http://127.0.0.1:8081"
+        ).rstrip("/")
+        self.gateway_url = (
+            gateway_url or os.getenv("KONTINUE_GATEWAY_URL") or "http://127.0.0.1:8080"
+        ).rstrip("/")
         self.tenant_token = tenant_token or os.getenv("KONTINUE_TENANT_TOKEN", "")
         from .resources import _SandboxResource, _TemplateResource, _VolumeResource
 
@@ -41,7 +45,9 @@ class Client:
             headers["Authorization"] = f"Bearer {self.tenant_token}"
         return self._request_raw(self.base_url + path, method, body, headers)
 
-    def _sandbox_request(self, sandbox_id: str, access_token: str, method: str, path: str, payload: Any | None = None) -> Any:
+    def _sandbox_request(
+        self, sandbox_id: str, access_token: str, method: str, path: str, payload: Any | None = None
+    ) -> Any:
         body = None if payload is None else json.dumps(payload).encode()
         headers = {
             "Content-Type": "application/json",
@@ -50,7 +56,9 @@ class Client:
         }
         return self._request_raw(self.gateway_url + path, method, body, headers)
 
-    def _sandbox_bytes(self, sandbox_id: str, access_token: str, method: str, path: str, body: bytes | None = None) -> bytes:
+    def _sandbox_bytes(
+        self, sandbox_id: str, access_token: str, method: str, path: str, body: bytes | None = None
+    ) -> bytes:
         headers = {
             "X-Kontinue-Sandbox-ID": sandbox_id,
             "X-Kontinue-Token": access_token,
@@ -73,7 +81,11 @@ class Client:
                 problem = json.loads(data or b"{}")
             except json.JSONDecodeError:
                 problem = {}
-            raise APIError(error.code, problem.get("code", ""), problem.get("error", data.decode(errors="replace"))) from error
+            raise APIError(
+                error.code,
+                problem.get("code", ""),
+                problem.get("error", data.decode(errors="replace")),
+            ) from error
         try:
             for line in response:
                 if line.strip():
@@ -81,7 +93,9 @@ class Client:
         finally:
             response.close()
 
-    def _request_raw(self, url: str, method: str, body: bytes | None, headers: dict[str, str], raw: bool = False) -> Any:
+    def _request_raw(
+        self, url: str, method: str, body: bytes | None, headers: dict[str, str], raw: bool = False
+    ) -> Any:
         for attempt in range(self.retries + 1):
             request = urllib.request.Request(url, body, headers, method=method)
             try:
@@ -101,25 +115,56 @@ class Client:
                 raise APIError(error.code, problem.get("code", ""), detail) from error
 
     def create_sandbox(
-        self, template_id: str | None = None, *, sandbox_id: str | None = None,
-        snapshot_id: str | None = None, base_image: str | None = None,
-        tier: str | None = None, env_vars: dict[str, str] | None = None,
-        idle_timeout_seconds: int | None = None, cpu_millis: int | None = None,
-        memory_bytes: int | None = None, allow_filesystem_only_fallback: bool | None = None,
-        metadata: dict[str, str] | None = None, volumes: list[dict[str, Any]] | None = None,
+        self,
+        template_id: str | None = None,
+        *,
+        sandbox_id: str | None = None,
+        snapshot_id: str | None = None,
+        base_image: str | None = None,
+        tier: str | None = None,
+        env_vars: dict[str, str] | None = None,
+        idle_timeout_seconds: int | None = None,
+        cpu_millis: int | None = None,
+        memory_bytes: int | None = None,
+        allow_filesystem_only_fallback: bool | None = None,
+        metadata: dict[str, str] | None = None,
+        volumes: list[dict[str, Any]] | None = None,
         egress_policy: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         fields = {
-            "templateId": template_id, "sandboxId": sandbox_id, "snapshotId": snapshot_id,
-            "baseImage": base_image, "tier": tier, "envVars": env_vars,
-            "idleTimeoutSeconds": idle_timeout_seconds, "cpuMillis": cpu_millis,
-            "memoryBytes": memory_bytes, "allowFilesystemOnlyFallback": allow_filesystem_only_fallback,
-            "metadata": metadata, "volumes": volumes, "egressPolicy": egress_policy,
+            "templateId": template_id,
+            "sandboxId": sandbox_id,
+            "snapshotId": snapshot_id,
+            "baseImage": base_image,
+            "tier": tier,
+            "envVars": env_vars,
+            "idleTimeoutSeconds": idle_timeout_seconds,
+            "cpuMillis": cpu_millis,
+            "memoryBytes": memory_bytes,
+            "allowFilesystemOnlyFallback": allow_filesystem_only_fallback,
+            "metadata": metadata,
+            "volumes": volumes,
+            "egressPolicy": egress_policy,
         }
-        return self._request("POST", "/v1/sandboxes", {k:v for k,v in fields.items() if v is not None})
+        return self._request(
+            "POST", "/v1/sandboxes", {k: v for k, v in fields.items() if v is not None}
+        )
 
-    def list_sandboxes(self, *, state: str = "", template_id: str = "", cursor: str = "", limit: int = 100) -> dict[str, Any]:
-        query = urllib.parse.urlencode({k: v for k, v in {"state": state, "templateId": template_id, "cursor": cursor, "limit": limit}.items() if v})
+    def list_sandboxes(
+        self, *, state: str = "", template_id: str = "", cursor: str = "", limit: int = 100
+    ) -> dict[str, Any]:
+        query = urllib.parse.urlencode(
+            {
+                k: v
+                for k, v in {
+                    "state": state,
+                    "templateId": template_id,
+                    "cursor": cursor,
+                    "limit": limit,
+                }.items()
+                if v
+            }
+        )
         return self._request("GET", "/v1/sandboxes?" + query)
 
     def connect(self, sandbox_id: str) -> dict[str, Any]:
@@ -139,9 +184,20 @@ class Client:
 
     def set_sandbox_timeout(self, sandbox_id: str, timeout_ms: int) -> dict[str, Any]:
         seconds = max(1, math.ceil(timeout_ms / 1000))
-        return self._request("POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/timeout", {"idleTimeoutSeconds": seconds})
+        return self._request(
+            "POST",
+            f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/timeout",
+            {"idleTimeoutSeconds": seconds},
+        )
 
-    def fork(self, sandbox_id: str, *, count: int = 0, env_vars: dict[str, str] | None = None, children: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    def fork(
+        self,
+        sandbox_id: str,
+        *,
+        count: int = 0,
+        env_vars: dict[str, str] | None = None,
+        children: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {}
         if count > 0:
             payload["count"] = count
@@ -153,9 +209,13 @@ class Client:
                 if "egress_policy" in child:
                     child["egressPolicy"] = child.pop("egress_policy")
             payload["children"] = configs
-        return self._request("POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork", payload)
+        return self._request(
+            "POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork", payload
+        )
 
-    def signed_file_url(self, sandbox_id: str, path: str, operation: str, expires_in_seconds: int = 300) -> dict[str, Any]:
+    def signed_file_url(
+        self, sandbox_id: str, path: str, operation: str, expires_in_seconds: int = 300
+    ) -> dict[str, Any]:
         return self._request(
             "POST",
             f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/files/urls",
@@ -178,7 +238,9 @@ class Client:
         return self._request("GET", f"/v1/templates/{urllib.parse.quote(template_id)}")
 
     def rebuild_template(self, template_id: str, **options: Any) -> dict[str, Any]:
-        return self._request("POST", f"/v1/templates/{urllib.parse.quote(template_id)}/builds", options)
+        return self._request(
+            "POST", f"/v1/templates/{urllib.parse.quote(template_id)}/builds", options
+        )
 
     def template_builds(self, template_id: str) -> list[dict[str, Any]]:
         return self._request("GET", f"/v1/templates/{urllib.parse.quote(template_id)}/builds")
@@ -190,12 +252,16 @@ class Client:
         payload = {"tag": tag}
         if snapshot_id:
             payload["snapshotId"] = snapshot_id
-        return self._request("POST", f"/v1/templates/{urllib.parse.quote(template_id)}/tags", payload)
+        return self._request(
+            "POST", f"/v1/templates/{urllib.parse.quote(template_id)}/tags", payload
+        )
 
     def delete_template(self, template_id: str) -> None:
         self._request("DELETE", f"/v1/templates/{urllib.parse.quote(template_id)}")
 
-    def create_webhook(self, url: str, events: list[str] | None = None, secret: str = "") -> dict[str, Any]:
+    def create_webhook(
+        self, url: str, events: list[str] | None = None, secret: str = ""
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {"url": url}
         if events:
             payload["events"] = events

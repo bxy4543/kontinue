@@ -18,9 +18,19 @@ func TestPreparedBundleRepairAfterInterruptedHandoff(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			slot := protocol.CarrierSlot{NodeID: "worker", SlotID: "slot-c", PodUID: "uid-c"}
 			view := &arena.ViewIdentity{Directory: arena.FileIdentity{Device: 1, Inode: 42}}
-			record := preparedRecord{ContainerID: preparedIDPrefix + "case", Slot: slot, ViewPath: "/views/activation-pin-test", View: view}
+			record := preparedRecord{
+				ContainerID: preparedIDPrefix + "case",
+				Slot:        slot,
+				ViewPath:    "/views/activation-pin-test",
+				View:        view,
+			}
 			driver := &GVisorSandboxDriver{cfg: GVisorDriverConfig{BundlesDir: t.TempDir()}}
-			svc := NewService(ServiceConfig{NodeID: slot.NodeID, ScratchDir: t.TempDir(), Driver: driver, Arena: &arena.Manager{}})
+			svc := NewService(ServiceConfig{
+				NodeID:     slot.NodeID,
+				ScratchDir: t.TempDir(),
+				Driver:     driver,
+				Arena:      &arena.Manager{},
+			})
 			if err := svc.rememberPreparedGuest(record); err != nil {
 				t.Fatal(err)
 			}
@@ -28,7 +38,15 @@ func TestPreparedBundleRepairAfterInterruptedHandoff(t *testing.T) {
 			want.SandboxID = "sandbox"
 			want.ExecutionID = 1
 			want.LifecycleID = "life"
-			owner := ownership{Slot: slot, ContainerID: record.ContainerID, ViewPath: record.ViewPath, View: view, SandboxID: want.SandboxID, LifecycleID: want.LifecycleID, ExecutionID: want.ExecutionID}
+			owner := ownership{
+				Slot:        slot,
+				ContainerID: record.ContainerID,
+				ViewPath:    record.ViewPath,
+				View:        view,
+				SandboxID:   want.SandboxID,
+				LifecycleID: want.LifecycleID,
+				ExecutionID: want.ExecutionID,
+			}
 			dir := filepath.Join(driver.cfg.BundlesDir, record.ContainerID)
 			path := filepath.Join(dir, "owner.json")
 			initial := record.idleIdentity()
@@ -107,9 +125,30 @@ func TestPreparedPoolHandsOffOnceAndHonorsCancelledWait(t *testing.T) {
 }
 
 func TestPreparedGuestMatchesExecutionShapeAndCarrierIdentity(t *testing.T) {
-	slot := protocol.CarrierSlot{NodeID: "w", SlotID: "s", PodUID: "u", PodIP: "192.0.2.1", PodSandboxID: "cri", NetNSPath: "/netns/a"}
-	g := preparedGuest{record: preparedRecord{Slot: slot}, templateID: "t", snapshotID: "golden", manifestDigest: "digest", baseImage: "image", bootstrapToken: "token"}
-	req := protocol.ActivateSlotRequest{Slot: slot, TemplateID: "t", SnapshotID: "golden", ManifestDigest: "digest", BaseImage: "image", BootstrapToken: "token"}
+	slot := protocol.CarrierSlot{
+		NodeID:       "w",
+		SlotID:       "s",
+		PodUID:       "u",
+		PodIP:        "192.0.2.1",
+		PodSandboxID: "cri",
+		NetNSPath:    "/netns/a",
+	}
+	g := preparedGuest{
+		record:         preparedRecord{Slot: slot},
+		templateID:     "t",
+		snapshotID:     "golden",
+		manifestDigest: "digest",
+		baseImage:      "image",
+		bootstrapToken: "token",
+	}
+	req := protocol.ActivateSlotRequest{
+		Slot:           slot,
+		TemplateID:     "t",
+		SnapshotID:     "golden",
+		ManifestDigest: "digest",
+		BaseImage:      "image",
+		BootstrapToken: "token",
+	}
 	if !g.matches(&req, protocol.RestoreModeMemory) {
 		t.Fatal("matching golden refused")
 	}

@@ -14,9 +14,9 @@ test("resource requests use current field names and base64 file bytes", async ()
     },
   })
   const sandbox = await client.sandboxes.create("tpl", { idleTimeoutSeconds: 30 })
-  await sandbox.files.write("/tmp/data", Uint8Array.of(0,1,254,255), { mode: 0o600 })
+  await sandbox.files.write("/tmp/data", Uint8Array.of(0, 1, 254, 255), { mode: 0o600 })
   assert.deepEqual(calls, [
-    ["https://api.example/v1/sandboxes", {templateId: "tpl", idleTimeoutSeconds: 30}],
-    ["https://gateway.example/v1/files", {path:"/tmp/data",content:"AAH+/w==",mode:0o600}],
+    ["https://api.example/v1/sandboxes", { templateId: "tpl", idleTimeoutSeconds: 30 }],
+    ["https://gateway.example/v1/files", { path: "/tmp/data", content: "AAH+/w==", mode: 0o600 }],
   ])
 })

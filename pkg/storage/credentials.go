@@ -22,7 +22,12 @@ func projectedS3Credentials(path string) (aws.CredentialsProvider, error) {
 		if err := json.Unmarshal(data, &doc); err != nil || strings.TrimSpace(doc.AccessKeyID) == "" || strings.TrimSpace(doc.SecretAccessKey) == "" {
 			return aws.Credentials{}, errors.New("invalid CAS signing credentials file")
 		}
-		c := aws.Credentials{AccessKeyID: doc.AccessKeyID, SecretAccessKey: doc.SecretAccessKey, SessionToken: doc.SessionToken, Source: "CAS_S3_CREDENTIALS_FILE"}
+		c := aws.Credentials{
+			AccessKeyID:     doc.AccessKeyID,
+			SecretAccessKey: doc.SecretAccessKey,
+			SessionToken:    doc.SessionToken,
+			Source:          "CAS_S3_CREDENTIALS_FILE",
+		}
 		if doc.Expiration != nil {
 			c.CanExpire, c.Expires = true, *doc.Expiration
 		}

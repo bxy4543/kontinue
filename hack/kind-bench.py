@@ -30,11 +30,10 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import benchmark_overflow as bo
-
 
 DEFAULT_SUITES = ("template", "warm", "exec", "fork", "cold", "overflow", "sustained")
 
@@ -77,7 +76,9 @@ def resolve_suites(spec: str):
     chosen = [s.strip().lower() for s in spec.split(",") if s.strip()]
     unknown = [s for s in chosen if s not in DEFAULT_SUITES]
     if unknown:
-        raise ValueError(f"unknown suite(s): {', '.join(unknown)}; valid: {', '.join(DEFAULT_SUITES)}")
+        raise ValueError(
+            f"unknown suite(s): {', '.join(unknown)}; valid: {', '.join(DEFAULT_SUITES)}"
+        )
     return chosen
 
 
@@ -94,7 +95,9 @@ def cluster_snapshot(topo: dict):
         nodes_info.append(
             {
                 "name": n["metadata"]["name"],
-                "role": "worker" if labels.get("kontinue.sh/memory-ckpt-ready") == "true" else "control-plane",
+                "role": "worker"
+                if labels.get("kontinue.sh/memory-ckpt-ready") == "true"
+                else "control-plane",
                 "cpu": cap.get("cpu"),
                 "memory": cap.get("memory"),
                 "podsCapacity": cap.get("pods"),
@@ -114,7 +117,9 @@ def cluster_snapshot(topo: dict):
     _, dash, _ = bo.http_req("GET", f"{bo.API_BASE}/v1/dashboard")
     idle_pool = bo.query_redis_idle_pool()
     return {
-        "context": subprocess.check_output(["kubectl", "config", "current-context"], text=True).strip(),
+        "context": subprocess.check_output(
+            ["kubectl", "config", "current-context"], text=True
+        ).strip(),
         "poolTopology": topo,
         "nodes": nodes_info,
         "idlePool": idle_pool,
@@ -140,7 +145,10 @@ def safe_delete_sandboxes(sandboxes):
     if not sandboxes:
         return
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(32, max(4, len(sandboxes)))) as pool:
-        futs = [pool.submit(bo.http_req, "DELETE", f"{bo.API_BASE}/v1/sandboxes/{sbx_id}") for sbx_id in sandboxes]
+        futs = [
+            pool.submit(bo.http_req, "DELETE", f"{bo.API_BASE}/v1/sandboxes/{sbx_id}")
+            for sbx_id in sandboxes
+        ]
         for fut in futs:
             try:
                 fut.result()
@@ -178,7 +186,7 @@ def bake_named_template(name: str, tracked: set[str]):
         body={
             "name": name,
             "baseImage": os.environ.get("BASE_IMAGE", "ghcr.io/lingdie/kontinue/python-agent:dev"),
-            "warmupScript": "python3 -c 'open(\"/tmp/tpl_ready\",\"w\").write(\"ok\")'",
+            "warmupScript": 'python3 -c \'open("/tmp/tpl_ready","w").write("ok")\'',
             "pinInL1Tmpfs": True,
         },
     )
@@ -187,11 +195,15 @@ def bake_named_template(name: str, tracked: set[str]):
 
 
 def bench_template_bake(runs: int, tracked_templates: set[str]):
-    print(f"\n[1/7 template] Baking {runs} golden memory templates (Kubelet /checkpoint -> L1 tmpfs)...")
+    print(
+        f"\n[1/7 template] Baking {runs} golden memory templates (Kubelet /checkpoint -> L1 tmpfs)..."
+    )
     latencies = []
     shared_tpl = None
     for i in range(runs):
-        tpl, ms = bake_named_template(f"bench-kind-tpl-{secrets.token_hex(3)}-{i}", tracked_templates)
+        tpl, ms = bake_named_template(
+            f"bench-kind-tpl-{secrets.token_hex(3)}-{i}", tracked_templates
+        )
         latencies.append(ms)
         if shared_tpl is not None:
             safe_delete_template(shared_tpl, tracked_templates)
@@ -208,7 +220,9 @@ def bench_template_bake(runs: int, tracked_templates: set[str]):
 def bench_warm_clone(tpl_id: str, count: int, target_idle: int):
     settled = bo.wait_for_pool_ready(target_idle)
     n = min(count, max(1, settled["total"]))
-    print(f"\n[2/7 warm] Cloning {n} warm sandboxes concurrently (idle={settled['idle']}, <= minIdle floor)...")
+    print(
+        f"\n[2/7 warm] Cloning {n} warm sandboxes concurrently (idle={settled['idle']}, <= minIdle floor)..."
+    )
     sandboxes = []
     create_lats, ready_lats = [], []
     warm, cold = [], []
@@ -264,7 +278,9 @@ def bench_warm_clone(tpl_id: str, count: int, target_idle: int):
 
 def bench_exec(tpl_id: str, sandbox_count: int, echo_calls: int, py_calls: int, target_idle: int):
     bo.wait_for_pool_ready(target_idle)
-    print(f"\n[3/7 exec] Steady-state Gateway /v1/process/exec across {sandbox_count} live sandboxes...")
+    print(
+        f"\n[3/7 exec] Steady-state Gateway /v1/process/exec across {sandbox_count} live sandboxes..."
+    )
     sandboxes = []
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=sandbox_count) as pool:
@@ -286,7 +302,10 @@ def bench_exec(tpl_id: str, sandbox_count: int, echo_calls: int, py_calls: int, 
                     "POST",
                     f"{bo.GATEWAY_BASE}/v1/process/exec",
                     body={"command": command},
-                    headers={"X-Kontinue-Sandbox-ID": sbx["sandboxId"], "X-Kontinue-Token": sbx["accessToken"]},
+                    headers={
+                        "X-Kontinue-Sandbox-ID": sbx["sandboxId"],
+                        "X-Kontinue-Token": sbx["accessToken"],
+                    },
                 )
                 if res.get("exitCode") != 0 or expected_substr not in res.get("stdout", ""):
                     raise RuntimeError(f"unexpected exec result: {res}")
@@ -313,14 +332,18 @@ def bench_exec(tpl_id: str, sandbox_count: int, echo_calls: int, py_calls: int, 
             }, lats
 
         echo_res, echo_lats = run_burst(echo_calls, min(12, echo_calls), ["/bin/echo", "ok"], "ok")
-        print(f"  Echo Exec (n={echo_calls}, c={echo_res['concurrency']}): QPS={echo_res['qps']:.2f} | {bo.fmt_stats(echo_lats)}")
+        print(
+            f"  Echo Exec (n={echo_calls}, c={echo_res['concurrency']}): QPS={echo_res['qps']:.2f} | {bo.fmt_stats(echo_lats)}"
+        )
         py_res, py_lats = run_burst(
             py_calls,
             min(6, py_calls),
             ["python3", "-c", "import json; print(json.dumps({'ok': True}))"],
             '"ok": true',
         )
-        print(f"  Python Exec (n={py_calls}, c={py_res['concurrency']}): QPS={py_res['qps']:.2f} | {bo.fmt_stats(py_lats)}")
+        print(
+            f"  Python Exec (n={py_calls}, c={py_res['concurrency']}): QPS={py_res['qps']:.2f} | {bo.fmt_stats(py_lats)}"
+        )
         return {"sandboxes": sandbox_count, "echo": echo_res, "python": py_res}
     finally:
         safe_delete_sandboxes([s["sandboxId"] for s in sandboxes])
@@ -328,13 +351,17 @@ def bench_exec(tpl_id: str, sandbox_count: int, echo_calls: int, py_calls: int, 
 
 def bench_fork(tpl_id: str, parent_count: int, children_per_parent: int, target_idle: int):
     bo.wait_for_pool_ready(target_idle)
-    print(f"\n[4/7 fork] Live 1-to-{children_per_parent} Stateful Fork ({parent_count} parents -> {parent_count * children_per_parent} children)...")
+    print(
+        f"\n[4/7 fork] Live 1-to-{children_per_parent} Stateful Fork ({parent_count} parents -> {parent_count * children_per_parent} children)..."
+    )
     created_ids = []
     parents = []
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=parent_count) as pool:
             futs = [
-                pool.submit(bo.create_sandbox, tpl_id, i, f"bench-fork-src-{secrets.token_hex(4)}-{i}")
+                pool.submit(
+                    bo.create_sandbox, tpl_id, i, f"bench-fork-src-{secrets.token_hex(4)}-{i}"
+                )
                 for i in range(parent_count)
             ]
             for i, fut in enumerate(futs):
@@ -348,7 +375,10 @@ def bench_fork(tpl_id: str, parent_count: int, children_per_parent: int, target_
                 "POST",
                 f"{bo.GATEWAY_BASE}/v1/process/exec",
                 body={"command": ["/bin/sh", "-c", f"printf '%s' '{seed}' > /tmp/fork-seed.txt"]},
-                headers={"X-Kontinue-Sandbox-ID": sbx["sandboxId"], "X-Kontinue-Token": sbx["accessToken"]},
+                headers={
+                    "X-Kontinue-Sandbox-ID": sbx["sandboxId"],
+                    "X-Kontinue-Token": sbx["accessToken"],
+                },
             )
             if res.get("exitCode") != 0:
                 raise RuntimeError(f"seed write failed on {sbx['sandboxId']}")
@@ -386,7 +416,10 @@ def bench_fork(tpl_id: str, parent_count: int, children_per_parent: int, target_
                 "POST",
                 f"{bo.GATEWAY_BASE}/v1/process/exec",
                 body={"command": ["/bin/cat", "/tmp/fork-seed.txt"]},
-                headers={"X-Kontinue-Sandbox-ID": child["sandboxId"], "X-Kontinue-Token": child["accessToken"]},
+                headers={
+                    "X-Kontinue-Sandbox-ID": child["sandboxId"],
+                    "X-Kontinue-Token": child["accessToken"],
+                },
             )
             expected = f"seed-parent-{idx}"
             if res.get("exitCode") != 0 or res.get("stdout") != expected:
@@ -402,7 +435,9 @@ def bench_fork(tpl_id: str, parent_count: int, children_per_parent: int, target_
                     errors.append(str(exc))
 
         fork_qps = len(all_children) / (fork_wall / 1000.0) if fork_wall else 0.0
-        print(f"  Fork API (parents={parent_count}, children={len(all_children)}): ChildQPS={fork_qps:.2f} | {bo.fmt_stats(fork_lats)}")
+        print(
+            f"  Fork API (parents={parent_count}, children={len(all_children)}): ChildQPS={fork_qps:.2f} | {bo.fmt_stats(fork_lats)}"
+        )
         print(f"  Child State Exec: {bo.fmt_stats(child_exec_lats)}")
         return {
             "parents": parent_count,
@@ -496,7 +531,9 @@ def bench_overflow(total_sandboxes: int, wake_sandboxes: int, callers_per_wake: 
         bo.CALLERS_PER_WAKE = prev_callers
 
 
-def bench_sustained_paced(tpl_id: str, conc: int, target_rate: float, duration_s: float, topo: dict):
+def bench_sustained_paced(
+    tpl_id: str, conc: int, target_rate: float, duration_s: float, topo: dict
+):
     bo.trim_excess_idle_pool(topo["targetIdlePerNode"])
     bo.wait_for_pool_ready(topo["targetIdleTotal"])
     print(
@@ -553,7 +590,9 @@ def bench_sustained_paced(tpl_id: str, conc: int, target_rate: float, duration_s
     completed = len(create_lats)
     qps = completed / wall_s if wall_s > 0 else 0.0
     warm_pct = 100.0 * alloc.get("WARM_POOL", 0) / max(1, completed)
-    print(f"  Completed={completed} wall={wall_s:.2f}s Cycles/s={qps:.2f} WarmHit={warm_pct:.1f}% alloc={dict(alloc)} errors={len(errors)}")
+    print(
+        f"  Completed={completed} wall={wall_s:.2f}s Cycles/s={qps:.2f} WarmHit={warm_pct:.1f}% alloc={dict(alloc)} errors={len(errors)}"
+    )
     print(f"  Create API   : {bo.fmt_stats(create_lats)}")
     print(f"  First Command: {bo.fmt_stats(ready_lats)}")
     return {
@@ -581,7 +620,9 @@ def render_markdown_report(report: dict) -> str:
         "",
         f"- **Generated (UTC)**: `{report['finishedAt']}`",
         f"- **Cluster Context**: `{base['context']}` ({len(workers)} workers: "
-        + ", ".join(f"`{w['name']}` {w['cpu']} vCPU / {w['memory']} / {w['architecture']}" for w in workers)
+        + ", ".join(
+            f"`{w['name']}` {w['cpu']} vCPU / {w['memory']} / {w['architecture']}" for w in workers
+        )
         + ")",
         f"- **Configured Warm Pool**: `minIdle={topo['minIdlePerNode']}/node ({topo['minIdleTotal']} total)`, "
         f"`burstBuffer={topo['idleBurstBuffer']}/node`, `targetIdle={topo['targetIdlePerNode']}/node ({topo['targetIdleTotal']} total)`",
@@ -605,48 +646,146 @@ def render_markdown_report(report: dict) -> str:
     suites = report.get("suites", {})
     if "template" in suites:
         s = suites["template"]
-        add_row("Golden Template Bake", f"{s['runs']} sequential", "-", s["latency_ms"], "Kubelet /checkpoint -> L1 tmpfs")
+        add_row(
+            "Golden Template Bake",
+            f"{s['runs']} sequential",
+            "-",
+            s["latency_ms"],
+            "Kubelet /checkpoint -> L1 tmpfs",
+        )
     if "warm" in suites:
         s = suites["warm"]
-        add_row("Warm Clone (`POST /v1/sandboxes`)", f"n={s['succeeded']}/{s['requested']}", f"{s['qps']:.2f}/s", s["create_ms"], f"Warm hit {s['warmHitPercent']}%")
-        add_row("Warm Clone -> First Exec", f"n={s['succeeded']}/{s['requested']}", "-", s["first_command_ms"], "Create + `/bin/echo ready`")
+        add_row(
+            "Warm Clone (`POST /v1/sandboxes`)",
+            f"n={s['succeeded']}/{s['requested']}",
+            f"{s['qps']:.2f}/s",
+            s["create_ms"],
+            f"Warm hit {s['warmHitPercent']}%",
+        )
+        add_row(
+            "Warm Clone -> First Exec",
+            f"n={s['succeeded']}/{s['requested']}",
+            "-",
+            s["first_command_ms"],
+            "Create + `/bin/echo ready`",
+        )
     if "exec" in suites:
         s = suites["exec"]
-        add_row("Gateway Exec (`/bin/echo`)", f"n={s['echo']['ok']}, c={s['echo']['concurrency']}", f"{s['echo']['qps']:.2f}/s", s["echo"]["latency_ms"], f"Errors {s['echo']['errors']}")
-        add_row("Gateway Exec (`python3`)", f"n={s['python']['ok']}, c={s['python']['concurrency']}", f"{s['python']['qps']:.2f}/s", s["python"]["latency_ms"], f"Errors {s['python']['errors']}")
+        add_row(
+            "Gateway Exec (`/bin/echo`)",
+            f"n={s['echo']['ok']}, c={s['echo']['concurrency']}",
+            f"{s['echo']['qps']:.2f}/s",
+            s["echo"]["latency_ms"],
+            f"Errors {s['echo']['errors']}",
+        )
+        add_row(
+            "Gateway Exec (`python3`)",
+            f"n={s['python']['ok']}, c={s['python']['concurrency']}",
+            f"{s['python']['qps']:.2f}/s",
+            s["python"]["latency_ms"],
+            f"Errors {s['python']['errors']}",
+        )
     if "fork" in suites:
         s = suites["fork"]
-        add_row("Live Stateful Fork (1->2)", f"{s['parents']} parents -> {s['totalChildren']} children", f"{s['child_qps']:.2f} child/s", s["fork_api_ms"], f"Verified {s['verifiedChildren']}/{s['totalChildren']}")
-        add_row("Forked Child First Exec", f"n={s['verifiedChildren']}", "-", s["child_first_exec_ms"], "State inherited `/tmp/fork-seed.txt`")
+        add_row(
+            "Live Stateful Fork (1->2)",
+            f"{s['parents']} parents -> {s['totalChildren']} children",
+            f"{s['child_qps']:.2f} child/s",
+            s["fork_api_ms"],
+            f"Verified {s['verifiedChildren']}/{s['totalChildren']}",
+        )
+        add_row(
+            "Forked Child First Exec",
+            f"n={s['verifiedChildren']}",
+            "-",
+            s["child_first_exec_ms"],
+            "State inherited `/tmp/fork-seed.txt`",
+        )
     if "cold" in suites:
         s = suites["cold"]
-        add_row("Cold Fallback Create API", f"n={s['succeeded']}, c={s['concurrency']}", f"{s['qps']:.2f}/s", s["create_ms"], f"Cold {s['coldFallbackPercent']}%")
-        add_row("Cold Fallback -> First Exec", f"n={s['succeeded']}, c={s['concurrency']}", "-", s["first_command_ms"], "Pod + CNI + gVisor + hydrate")
+        add_row(
+            "Cold Fallback Create API",
+            f"n={s['succeeded']}, c={s['concurrency']}",
+            f"{s['qps']:.2f}/s",
+            s["create_ms"],
+            f"Cold {s['coldFallbackPercent']}%",
+        )
+        add_row(
+            "Cold Fallback -> First Exec",
+            f"n={s['succeeded']}, c={s['concurrency']}",
+            "-",
+            s["first_command_ms"],
+            "Pod + CNI + gVisor + hydrate",
+        )
     if "overflow" in suites:
         s = suites["overflow"]
         w1 = s["wave1"]
-        add_row("Overflow Wave1 Warm", f"n={w1['warm'].get('count', 0)}", f"{w1['qps']:.2f}/s total", w1["warm"], "Pool-matched warm share")
-        add_row("Overflow Wave1 Cold", f"n={w1['cold'].get('count', 0)}", "-", w1["cold"], "Burst overflow fallback")
+        add_row(
+            "Overflow Wave1 Warm",
+            f"n={w1['warm'].get('count', 0)}",
+            f"{w1['qps']:.2f}/s total",
+            w1["warm"],
+            "Pool-matched warm share",
+        )
+        add_row(
+            "Overflow Wave1 Cold",
+            f"n={w1['cold'].get('count', 0)}",
+            "-",
+            w1["cold"],
+            "Burst overflow fallback",
+        )
         w2 = s["wave2_exec"]
-        add_row("Overflow Wave2 Python Exec", f"n={w2['ok']}", f"{w2['qps']:.2f}/s", w2["latency"], f"Errors {w2['errors']}")
+        add_row(
+            "Overflow Wave2 Python Exec",
+            f"n={w2['ok']}",
+            f"{w2['qps']:.2f}/s",
+            w2["latency"],
+            f"Errors {w2['errors']}",
+        )
         w3 = s["wave3_suspend"]
-        add_row("Overflow Wave3 Suspend", f"n={w3['latency'].get('count', 0)}", f"{w3['qps']:.2f}/s", w3["latency"], "Kubelet /checkpoint + 2MiB diff")
+        add_row(
+            "Overflow Wave3 Suspend",
+            f"n={w3['latency'].get('count', 0)}",
+            f"{w3['qps']:.2f}/s",
+            w3["latency"],
+            "Kubelet /checkpoint + 2MiB diff",
+        )
         w4 = s["wave4_wake"]
-        add_row("Overflow Wave4 Warm Wake Storm", f"n={w4['ok']}", f"{w4['qps']:.2f}/s", w4["latency"], f"Singleflight wake split={w4['split']}, err={w4['errors']}")
+        add_row(
+            "Overflow Wave4 Warm Wake Storm",
+            f"n={w4['ok']}",
+            f"{w4['qps']:.2f}/s",
+            w4["latency"],
+            f"Singleflight wake split={w4['split']}, err={w4['errors']}",
+        )
     if "sustained" in suites:
         s = suites["sustained"]
-        add_row("Paced Warm Lifecycle Create API", f"{s['completed']} cycles @ {s['targetRate']}/s", f"{s['cycles_per_sec']:.2f} cycles/s", s["create_ms"], f"Warm hit {s['warmHitPercent']}%")
-        add_row("Paced Full Cycle (Create+Exec+Del)", f"{s['completed']} cycles", f"{s['cycles_per_sec']:.2f} cycles/s", s["full_cycle_ms"], f"Errors {s['errors']}")
+        add_row(
+            "Paced Warm Lifecycle Create API",
+            f"{s['completed']} cycles @ {s['targetRate']}/s",
+            f"{s['cycles_per_sec']:.2f} cycles/s",
+            s["create_ms"],
+            f"Warm hit {s['warmHitPercent']}%",
+        )
+        add_row(
+            "Paced Full Cycle (Create+Exec+Del)",
+            f"{s['completed']} cycles",
+            f"{s['cycles_per_sec']:.2f} cycles/s",
+            s["full_cycle_ms"],
+            f"Errors {s['errors']}",
+        )
 
     trace_rollup = report.get("traceRollup", {})
     if trace_rollup and "error" not in trace_rollup:
-        lines.extend([
-            "",
-            "## Control/Data Plane Span Breakdown (`/debug/traces`)",
-            "",
-            "| Span | Count | P50 (ms) | P95 (ms) | P99 (ms) | Avg (ms) |",
-            "|---|---:|---:|---:|---:|---:|",
-        ])
+        lines.extend(
+            [
+                "",
+                "## Control/Data Plane Span Breakdown (`/debug/traces`)",
+                "",
+                "| Span | Count | P50 (ms) | P95 (ms) | P99 (ms) | Avg (ms) |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+        )
         for name in sorted(trace_rollup):
             st = trace_rollup[name]
             if st.get("count", 0) > 0:
@@ -654,15 +793,17 @@ def render_markdown_report(report: dict) -> str:
                     f"| `{name}` | {st['count']} | {st['p50']:.2f} | {st['p95']:.2f} | {st['p99']:.2f} | {st['avg']:.2f} |"
                 )
 
-    lines.extend([
-        "",
-        "## Post-Test Cluster State",
-        "",
-        f"- **Idle Warm Pool Recovered**: `{report.get('postIdlePool', {})}`",
-        f"- **Carrier Pods**: `{report.get('postCarrierPods', {})}`",
-        f"- **Duration**: `{report.get('duration_s', 0):.2f}s`",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            "## Post-Test Cluster State",
+            "",
+            f"- **Idle Warm Pool Recovered**: `{report.get('postIdlePool', {})}`",
+            f"- **Carrier Pods**: `{report.get('postCarrierPods', {})}`",
+            f"- **Duration**: `{report.get('duration_s', 0):.2f}s`",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -693,14 +834,18 @@ def main():
 
     trimmed = bo.trim_excess_idle_pool(topo["targetIdlePerNode"])
     if trimmed:
-        print(f"[Preflight] Trimmed {trimmed} excess idle Carrier pods to target={topo['targetIdlePerNode']}/node")
+        print(
+            f"[Preflight] Trimmed {trimmed} excess idle Carrier pods to target={topo['targetIdlePerNode']}/node"
+        )
     settled0 = bo.wait_for_pool_ready(topo["targetIdleTotal"], timeout_s=30.0)
     base["idlePool"] = settled0["idle"]
     base["idleTotal"] = settled0["total"]
-    print(f"[Baseline] context={base['context']} idlePool={base['idlePool']} total={base['idleTotal']} pods={base['carrierPods']}")
+    print(
+        f"[Baseline] context={base['context']} idlePool={base['idlePool']} total={base['idleTotal']} pods={base['carrierPods']}"
+    )
 
     report = {
-        "startedAt": datetime.now(timezone.utc).isoformat(),
+        "startedAt": datetime.now(UTC).isoformat(),
         "quick": args.quick,
         "requestedSuites": suites,
         "api": bo.API_BASE,
@@ -715,7 +860,9 @@ def main():
     def get_shared_tpl():
         nonlocal shared_tpl
         if shared_tpl is None:
-            tpl, _ = bake_named_template(f"bench-kind-shared-{secrets.token_hex(4)}", tracked_templates)
+            tpl, _ = bake_named_template(
+                f"bench-kind-shared-{secrets.token_hex(4)}", tracked_templates
+            )
             shared_tpl = tpl["templateId"]
         return shared_tpl
 
@@ -736,12 +883,16 @@ def main():
             sbx_n = min(4 if args.quick else 10, max(2, min_idle_total // 2))
             echo_n = 30 if args.quick else int(os.environ.get("BENCH_EXEC_ECHO_CALLS", "60"))
             py_n = 12 if args.quick else int(os.environ.get("BENCH_EXEC_PY_CALLS", "24"))
-            report["suites"]["exec"] = bench_exec(get_shared_tpl(), sbx_n, echo_n, py_n, target_idle_total)
+            report["suites"]["exec"] = bench_exec(
+                get_shared_tpl(), sbx_n, echo_n, py_n, target_idle_total
+            )
 
         if "fork" in suites:
             parents = 2 if args.quick else min(5, max(1, min_idle_total // 6))
             children = 2
-            report["suites"]["fork"] = bench_fork(get_shared_tpl(), parents, children, target_idle_total)
+            report["suites"]["fork"] = bench_fork(
+                get_shared_tpl(), parents, children, target_idle_total
+            )
 
         if "cold" in suites:
             cold_n = 4 if args.quick else int(os.environ.get("BENCH_COLD_SANDBOXES", "8"))
@@ -761,7 +912,9 @@ def main():
             rate = float(os.environ.get("BENCH_SUSTAINED_RATE", f"{default_rate:.2f}"))
             conc = max(4, min(8, int(round(rate))))
             dur = 6.0 if args.quick else float(os.environ.get("BENCH_SUSTAINED_SEC", "12"))
-            report["suites"]["sustained"] = bench_sustained_paced(get_shared_tpl(), conc, rate, dur, topo)
+            report["suites"]["sustained"] = bench_sustained_paced(
+                get_shared_tpl(), conc, rate, dur, topo
+            )
 
     finally:
         for tpl_id in list(tracked_templates):
@@ -774,11 +927,11 @@ def main():
     report["postCarrierPods"] = post_snap["carrierPods"]
     report["traceRollup"] = bo.fetch_trace_rollup()
     report["duration_s"] = round(time.perf_counter() - t_suite_start, 2)
-    report["finishedAt"] = datetime.now(timezone.utc).isoformat()
+    report["finishedAt"] = datetime.now(UTC).isoformat()
 
     report_dir = os.path.abspath(args.report_dir)
     os.makedirs(report_dir, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     json_path = os.path.join(report_dir, f"kind-bench-{ts}.json")
     md_path = os.path.join(report_dir, f"kind-bench-{ts}.md")
     latest_json = os.path.join(report_dir, "kind-bench-latest.json")

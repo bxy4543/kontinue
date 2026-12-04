@@ -26,7 +26,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 API_BASE = os.environ.get("KONTINUE_API_URL", "http://127.0.0.1:18081")
 GATEWAY_BASE = os.environ.get("KONTINUE_GATEWAY_URL", "http://127.0.0.1:18080")
@@ -36,7 +36,9 @@ WAKE_SANDBOXES = int(os.environ.get("BENCH_WAKE_SANDBOXES", "30"))
 CALLERS_PER_WAKE = int(os.environ.get("BENCH_CALLERS_PER_WAKE", "4"))
 SUSTAINED_CONC = int(os.environ.get("BENCH_CONCURRENCY", "12"))
 SUSTAINED_SEC = float(os.environ.get("BENCH_DURATION_SEC", "15"))
-REPORT_DIR = os.environ.get("BENCH_REPORT_DIR", os.path.join(os.path.dirname(__file__), "..", "tmp"))
+REPORT_DIR = os.environ.get(
+    "BENCH_REPORT_DIR", os.path.join(os.path.dirname(__file__), "..", "tmp")
+)
 
 
 def ensure_tokens():
@@ -45,7 +47,16 @@ def ensure_tokens():
         return
     try:
         raw = subprocess.check_output(
-            ["kubectl", "-n", "kontinue-system", "get", "secret", "kontinue-api-credentials", "-o", "json"],
+            [
+                "kubectl",
+                "-n",
+                "kontinue-system",
+                "get",
+                "secret",
+                "kontinue-api-credentials",
+                "-o",
+                "json",
+            ],
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=10,
@@ -56,7 +67,9 @@ def ensure_tokens():
             if tenants.get("local"):
                 os.environ["KONTINUE_TENANT_TOKEN"] = tenants["local"]
         if not os.environ.get("KONTINUE_TRACE_TOKEN") and "trace-token" in data:
-            os.environ["KONTINUE_TRACE_TOKEN"] = base64.b64decode(data["trace-token"]).decode("utf-8").strip()
+            os.environ["KONTINUE_TRACE_TOKEN"] = (
+                base64.b64decode(data["trace-token"]).decode("utf-8").strip()
+            )
     except Exception:
         pass
 
@@ -113,7 +126,10 @@ def stats_dict(latencies):
 
 
 def worker_nodes():
-    raw = subprocess.check_output(["kubectl", "get", "nodes", "-l", "kontinue.sh/memory-ckpt-ready=true", "-o", "json"], text=True)
+    raw = subprocess.check_output(
+        ["kubectl", "get", "nodes", "-l", "kontinue.sh/memory-ckpt-ready=true", "-o", "json"],
+        text=True,
+    )
     return [n["metadata"]["name"] for n in json.loads(raw)["items"]]
 
 
@@ -193,14 +209,22 @@ def wait_for_pool_ready(target_idle: int, timeout_s: float = 45.0):
             if not p.get("metadata", {}).get("deletionTimestamp")
             and (
                 p.get("status", {}).get("phase") != "Running"
-                or any(not cs.get("ready") for cs in p.get("status", {}).get("containerStatuses", []))
+                or any(
+                    not cs.get("ready") for cs in p.get("status", {}).get("containerStatuses", [])
+                )
             )
         )
         idle = query_redis_idle_pool()
         total = sum(v for v in idle.values() if v >= 0)
         if terminating == 0 and total >= target_idle:
             return {"idle": idle, "total": total, "terminating": terminating, "settled": True}
-        if terminating == 0 and pending_pods == 0 and (time.perf_counter() - t_start) >= 6.0 and last_idle == total and total > 0:
+        if (
+            terminating == 0
+            and pending_pods == 0
+            and (time.perf_counter() - t_start) >= 6.0
+            and last_idle == total
+            and total > 0
+        ):
             stable_ticks += 1
             if stable_ticks >= 3:
                 return {"idle": idle, "total": total, "terminating": terminating, "settled": True}
@@ -216,7 +240,15 @@ def trim_excess_idle_pool(target_per_node: int, tier: str = "default"):
     """Delete excess idle Carrier pods above target_per_node and prune Failed carrier pods."""
     try:
         subprocess.run(
-            ["kubectl", "-n", "kontinue-sandboxes", "delete", "pods", "--field-selector=status.phase=Failed", "--ignore-not-found"],
+            [
+                "kubectl",
+                "-n",
+                "kontinue-sandboxes",
+                "delete",
+                "pods",
+                "--field-selector=status.phase=Failed",
+                "--ignore-not-found",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=20,
@@ -246,7 +278,15 @@ def trim_excess_idle_pool(target_per_node: int, tier: str = "default"):
             if len(slots) > target_per_node:
                 excess_pods = [s.removeprefix("slot-") for s in slots[target_per_node:]]
                 subprocess.check_call(
-                    ["kubectl", "-n", "kontinue-sandboxes", "delete", "pod", "--wait=false", *excess_pods],
+                    [
+                        "kubectl",
+                        "-n",
+                        "kontinue-sandboxes",
+                        "delete",
+                        "pod",
+                        "--wait=false",
+                        *excess_pods,
+                    ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=20,
@@ -298,10 +338,19 @@ def sample_carrier_rss():
     # Fallback: docker stats on pause-like processes is hard; report pod count
     try:
         pods = subprocess.check_output(
-            ["kubectl", "-n", "kontinue-sandboxes", "get", "pods", "-l", "kontinue.sh/role=carrier-pod", "--no-headers"],
+            [
+                "kubectl",
+                "-n",
+                "kontinue-sandboxes",
+                "get",
+                "pods",
+                "-l",
+                "kontinue.sh/role=carrier-pod",
+                "--no-headers",
+            ],
             text=True,
         )
-        rows.append({"carrierPods": len([l for l in pods.splitlines() if l.strip()])})
+        rows.append({"carrierPods": sum(bool(line.strip()) for line in pods.splitlines())})
     except Exception:
         pass
     return rows
@@ -354,7 +403,8 @@ def startup_trace_timings(samples):
         return {"error": str(exc)}
     create_traces = {
         span.get("attributes", {}).get("sandbox.id"): span["traceId"]
-        for span in spans if span["name"] == "apiserver.create_sandbox"
+        for span in spans
+        if span["name"] == "apiserver.create_sandbox"
     }
     by_trace = collections.defaultdict(list)
     for span in spans:
@@ -375,7 +425,9 @@ def startup_trace_timings(samples):
             continue
         matched += 1
         rows = by_trace[trace]
-        retries = {span["spanId"] for span in rows if span["name"] == "apiserver.reacquire_activation_lock"}
+        retries = {
+            span["spanId"] for span in rows if span["name"] == "apiserver.reacquire_activation_lock"
+        }
         timings = collections.defaultdict(float)
         for span in rows:
             phase = phases.get(span["name"])
@@ -384,7 +436,9 @@ def startup_trace_timings(samples):
             if phase and span.get("parentSpanId") not in retries:
                 timings[phase] += span["durationMs"]
             attrs = span.get("attributes", {})
-            if phase == "carrier_create" and attrs.get("carrier.pod_name") == sample.get("carrierPodName"):
+            if phase == "carrier_create" and attrs.get("carrier.pod_name") == sample.get(
+                "carrierPodName"
+            ):
                 sample["carrier_created_at"] = span["endTime"]
             if phase == "carrier_ready":
                 sample["carrier_observed_at"] = span["endTime"]
@@ -393,7 +447,10 @@ def startup_trace_timings(samples):
         if sample["pool"] == "COLD_FALLBACK":
             for phase, ms in timings.items():
                 cold_phases[phase].append(ms)
-    return {"matched": matched, "cold_phases_ms": {phase: stats_dict(ms) for phase, ms in cold_phases.items()}}
+    return {
+        "matched": matched,
+        "cold_phases_ms": {phase: stats_dict(ms) for phase, ms in cold_phases.items()},
+    }
 
 
 def bake_template():
@@ -403,7 +460,7 @@ def bake_template():
         body={
             "name": f"bench-{BENCH_MODE}",
             "baseImage": os.environ.get("BASE_IMAGE", "ghcr.io/lingdie/kontinue/python-agent:dev"),
-            "warmupScript": "python3 -c 'open(\"/tmp/tpl_ready\",\"w\").write(\"ok\")'",
+            "warmupScript": 'python3 -c \'open("/tmp/tpl_ready","w").write("ok")\'',
             "pinInL1Tmpfs": True,
         },
     )
@@ -411,7 +468,12 @@ def bake_template():
 
 
 def create_sandbox(tpl_id, idx, sandbox_id=None, tier=None):
-    body = {"templateId": tpl_id, "sandboxId": sandbox_id or "", "envVars": {"BENCH_IDX": str(idx)}, "idleTimeoutSeconds": 600}
+    body = {
+        "templateId": tpl_id,
+        "sandboxId": sandbox_id or "",
+        "envVars": {"BENCH_IDX": str(idx)},
+        "idleTimeoutSeconds": 600,
+    }
     if tier:
         body["tier"] = tier
     _, sbx, ms = http_req(
@@ -423,9 +485,12 @@ def create_sandbox(tpl_id, idx, sandbox_id=None, tier=None):
 
 
 def first_command(sbx):
-    _, res, _ = http_req("POST", f"{GATEWAY_BASE}/v1/process/exec",
-                         body={"command": ["/bin/echo", "ready"]},
-                         headers={"X-Kontinue-Sandbox-ID": sbx["sandboxId"], "X-Kontinue-Token": sbx["accessToken"]})
+    _, res, _ = http_req(
+        "POST",
+        f"{GATEWAY_BASE}/v1/process/exec",
+        body={"command": ["/bin/echo", "ready"]},
+        headers={"X-Kontinue-Sandbox-ID": sbx["sandboxId"], "X-Kontinue-Token": sbx["accessToken"]},
+    )
     if res["exitCode"] != 0 or res["stdout"].strip() != "ready":
         raise RuntimeError("first command did not complete")
 
@@ -450,10 +515,14 @@ def run_startup(report):
         first_command(sbx)
         elapsed_ms = (time.perf_counter() - start) * 1000
         return {
-            "sandboxId": sandbox_id, "pool": sbx["poolAllocation"], "tier": sbx.get("arenaTier"),
-            "carrierPodName": sbx.get("carrierPodName"), "node": sbx.get("currentNodeId"),
+            "sandboxId": sandbox_id,
+            "pool": sbx["poolAllocation"],
+            "tier": sbx.get("arenaTier"),
+            "carrierPodName": sbx.get("carrierPodName"),
+            "node": sbx.get("currentNodeId"),
             "restoreViewCopiedBytes": sbx.get("restoreViewCopiedBytes"),
-            "create_ms": round(created_ms, 2), "first_command_ms": round(elapsed_ms, 2),
+            "create_ms": round(created_ms, 2),
+            "first_command_ms": round(elapsed_ms, 2),
         }
 
     samples, errors = [], []
@@ -465,18 +534,29 @@ def run_startup(report):
                     samples.append(task.result())
                 except Exception as exc:
                     errors.append({"sandboxId": futures[task], "error": str(exc)})
-        report.update(requested=len(ids), concurrency=SUSTAINED_CONC, samples=samples, errors=errors)
+        report.update(
+            requested=len(ids), concurrency=SUSTAINED_CONC, samples=samples, errors=errors
+        )
         report["failure_rate_percent"] = 100 * len(errors) / len(ids)
         if os.environ.get("KONTINUE_TRACE_TOKEN"):
             report["startup_traces"] = startup_trace_timings(samples)
-        report["all_first_command_ms"] = stats_dict([sample["first_command_ms"] for sample in samples])
+        report["all_first_command_ms"] = stats_dict(
+            [sample["first_command_ms"] for sample in samples]
+        )
         report["first_command_ms"] = {
             kind: stats_dict([r["first_command_ms"] for r in samples if r["pool"] == kind])
             for kind in ("WARM_POOL", "COLD_FALLBACK")
         }
         warm_hits = sum(r["pool"] == "WARM_POOL" for r in samples)
         report["warm_hit_percent"] = 100 * warm_hits / len(ids)
-        print(json.dumps({k: report[k] for k in ("requested", "concurrency", "warm_hit_percent", "first_command_ms")}))
+        print(
+            json.dumps(
+                {
+                    k: report[k]
+                    for k in ("requested", "concurrency", "warm_hit_percent", "first_command_ms")
+                }
+            )
+        )
         if errors:
             raise RuntimeError(f"{len(errors)} startup requests failed")
     finally:
@@ -510,11 +590,17 @@ def run_overflow(report, total_override=None, wake_override=None):
     total_sandboxes = (
         total_override
         if total_override is not None
-        else (TOTAL_SANDBOXES if "BENCH_SANDBOXES" in os.environ else max(TOTAL_SANDBOXES, 2 * topo["targetIdleTotal"]))
+        else (
+            TOTAL_SANDBOXES
+            if "BENCH_SANDBOXES" in os.environ
+            else max(TOTAL_SANDBOXES, 2 * topo["targetIdleTotal"])
+        )
     )
     idle_before = query_redis_idle_pool()
     total_warm = sum(v for v in idle_before.values() if v >= 0)
-    print(f"[Baseline] Idle pool={idle_before} total={total_warm} (target={topo['targetIdleTotal']}, overflow_n={total_sandboxes})")
+    print(
+        f"[Baseline] Idle pool={idle_before} total={total_warm} (target={topo['targetIdleTotal']}, overflow_n={total_sandboxes})"
+    )
     report["idle_before"] = idle_before
     report["carrier_rss_before"] = sample_carrier_rss()
 
@@ -529,7 +615,7 @@ def run_overflow(report, total_override=None, wake_override=None):
         t0 = time.perf_counter()
         sbx, ms = create_sandbox(tpl_id, idx)
         first_command(sbx)
-        return idx, sbx, ms, (time.perf_counter()-t0)*1000
+        return idx, sbx, ms, (time.perf_counter() - t0) * 1000
 
     sandboxes = []
     cleaned = False
@@ -571,9 +657,9 @@ def run_overflow(report, total_override=None, wake_override=None):
         def exec_one(item):
             idx, sbx = item
             cmd = (
-                "python3 -c 'import hashlib,json,os; idx=int(os.environ[\"BENCH_IDX\"]); "
-                "dig=hashlib.sha256(f\"kontinue-{idx}\".encode()).hexdigest()[:12]; "
-                "d={\"idx\":idx,\"digest\":dig}; open(\"/root/proof.json\",\"w\").write(json.dumps(d)); print(json.dumps(d))'"
+                'python3 -c \'import hashlib,json,os; idx=int(os.environ["BENCH_IDX"]); '
+                'dig=hashlib.sha256(f"kontinue-{idx}".encode()).hexdigest()[:12]; '
+                'd={"idx":idx,"digest":dig}; open("/root/proof.json","w").write(json.dumps(d)); print(json.dumps(d))\''
             )
             last_err = None
             for attempt in range(4):
@@ -582,7 +668,10 @@ def run_overflow(report, total_override=None, wake_override=None):
                         "POST",
                         f"{GATEWAY_BASE}/v1/process/exec",
                         body={"command": ["/bin/sh", "-c", cmd]},
-                        headers={"X-Kontinue-Sandbox-ID": sbx["sandboxId"], "X-Kontinue-Token": sbx["accessToken"]},
+                        headers={
+                            "X-Kontinue-Sandbox-ID": sbx["sandboxId"],
+                            "X-Kontinue-Token": sbx["accessToken"],
+                        },
                     )
                     parsed = json.loads(res["stdout"].strip())
                     assert parsed["idx"] == idx
@@ -597,7 +686,9 @@ def run_overflow(report, total_override=None, wake_override=None):
             raw_exec = list(pool.map(exec_one, sandboxes))
         exec_lats = [x for x in raw_exec if x is not None]
         w2 = (time.perf_counter() - t2) * 1000
-        print(f"  Exec wall={w2:.1f}ms ok={len(exec_lats)}/{len(sandboxes)} QPS={len(exec_lats)/(w2/1000):.2f} | {fmt_stats(exec_lats)}")
+        print(
+            f"  Exec wall={w2:.1f}ms ok={len(exec_lats)}/{len(sandboxes)} QPS={len(exec_lats) / (w2 / 1000):.2f} | {fmt_stats(exec_lats)}"
+        )
         if exec_errors:
             print(f"  Exec errors ({len(exec_errors)}): {exec_errors[:3]}...")
         report["wave2_exec"] = {
@@ -622,8 +713,12 @@ def run_overflow(report, total_override=None, wake_override=None):
         with concurrent.futures.ThreadPoolExecutor(max_workers=total_sandboxes) as pool:
             susp = list(pool.map(suspend_one, sandboxes))
         w3 = (time.perf_counter() - t3) * 1000
-        print(f"  Suspend wall={w3:.1f}ms QPS={len(susp)/(w3/1000):.2f} | {fmt_stats(susp)}")
-        report["wave3_suspend"] = {"wall_ms": round(w3, 2), "qps": round(len(susp) / (w3 / 1000), 2), "latency": stats_dict(susp)}
+        print(f"  Suspend wall={w3:.1f}ms QPS={len(susp) / (w3 / 1000):.2f} | {fmt_stats(susp)}")
+        report["wave3_suspend"] = {
+            "wall_ms": round(w3, 2),
+            "qps": round(len(susp) / (w3 / 1000), 2),
+            "latency": stats_dict(susp),
+        }
         pool_series.append({"t": "post-suspend", "idle": query_redis_idle_pool()})
 
         # Wake (wait for 5s replenisher tick so warm singleflight wake isn't starved by Wave 1/3)
@@ -640,7 +735,9 @@ def run_overflow(report, total_override=None, wake_override=None):
         t_wait = time.perf_counter()
         wake_settled = wait_for_pool_ready(min(topo["targetIdleTotal"], wake_n), timeout_s=25.0)
         wake_pool_wait_ms = (time.perf_counter() - t_wait) * 1000.0
-        pool_series.append({"t": "pre-wake", "wait_ms": round(wake_pool_wait_ms, 1), "idle": wake_settled["idle"]})
+        pool_series.append(
+            {"t": "pre-wake", "wait_ms": round(wake_pool_wait_ms, 1), "idle": wake_settled["idle"]}
+        )
         target = sandboxes[:wake_n]
         tasks = [(idx, sbx, c) for idx, sbx in target for c in range(CALLERS_PER_WAKE)]
         t4 = time.perf_counter()
@@ -654,7 +751,10 @@ def run_overflow(report, total_override=None, wake_override=None):
                     "POST",
                     f"{GATEWAY_BASE}/v1/process/exec",
                     body={"command": ["/bin/sh", "-c", "cat /root/proof.json"]},
-                    headers={"X-Kontinue-Sandbox-ID": sbx["sandboxId"], "X-Kontinue-Token": sbx["accessToken"]},
+                    headers={
+                        "X-Kontinue-Sandbox-ID": sbx["sandboxId"],
+                        "X-Kontinue-Token": sbx["accessToken"],
+                    },
                 )
                 proof = json.loads(res["stdout"].strip())
                 assert proof["idx"] == idx
@@ -674,7 +774,9 @@ def run_overflow(report, total_override=None, wake_override=None):
                 wake_alloc[info.get("poolAllocation", "UNKNOWN")] += 1
             except Exception:
                 wake_alloc["ERR"] += 1
-        print(f"  Wake (n={wake_n}x{CALLERS_PER_WAKE}, pool_wait={wake_pool_wait_ms:.0f}ms) wall={w4:.1f}ms ok={len(wake_lats)}/{len(tasks)} QPS={len(wake_lats)/(w4/1000) if w4 else 0:.2f} split={dict(wake_alloc)}")
+        print(
+            f"  Wake (n={wake_n}x{CALLERS_PER_WAKE}, pool_wait={wake_pool_wait_ms:.0f}ms) wall={w4:.1f}ms ok={len(wake_lats)}/{len(tasks)} QPS={len(wake_lats) / (w4 / 1000) if w4 else 0:.2f} split={dict(wake_alloc)}"
+        )
         print(f"  Wake {fmt_stats(wake_lats)}")
         report["wave4_wake"] = {
             "wakeSandboxes": wake_n,
@@ -707,7 +809,9 @@ def run_warm_only(report):
     total = sum(v for v in idle.values() if v >= 0)
     cap = TOTAL_SANDBOXES if "BENCH_SANDBOXES" in os.environ else topo["minIdleTotal"]
     n = min(cap, max(1, total))
-    print(f"[warm-only] idle={idle} creating n={n} (pool minIdle={topo['minIdleTotal']}, targetIdle={topo['targetIdleTotal']})")
+    print(
+        f"[warm-only] idle={idle} creating n={n} (pool minIdle={topo['minIdleTotal']}, targetIdle={topo['targetIdleTotal']})"
+    )
     report["idle_before"] = idle
     report["carrier_rss_before"] = sample_carrier_rss()
     tpl_id, _ = bake_template()
@@ -809,7 +913,7 @@ def main():
     print("=" * 86)
     report = {
         "mode": BENCH_MODE,
-        "startedAt": datetime.now(timezone.utc).isoformat(),
+        "startedAt": datetime.now(UTC).isoformat(),
         "api": API_BASE,
         "gateway": GATEWAY_BASE,
     }
@@ -829,9 +933,9 @@ def main():
         os.makedirs(REPORT_DIR, exist_ok=True)
         path = os.path.join(
             REPORT_DIR,
-            f"bench-{BENCH_MODE}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json",
+            f"bench-{BENCH_MODE}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json",
         )
-        report["finishedAt"] = datetime.now(timezone.utc).isoformat()
+        report["finishedAt"] = datetime.now(UTC).isoformat()
         with open(path, "w") as f:
             json.dump(report, f, indent=2)
         print(f"Report: {path}")

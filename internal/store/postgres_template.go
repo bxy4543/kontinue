@@ -18,7 +18,12 @@ type templateDetails struct {
 }
 
 func marshalTemplateDetails(tpl *TemplateRecord) []byte {
-	raw, _ := json.Marshal(templateDetails{Version: tpl.Version, Tags: tpl.Tags, History: tpl.History, BuildLogs: tpl.BuildLogs})
+	raw, _ := json.Marshal(templateDetails{
+		Version:   tpl.Version,
+		Tags:      tpl.Tags,
+		History:   tpl.History,
+		BuildLogs: tpl.BuildLogs,
+	})
 	return raw
 }
 

@@ -39,7 +39,12 @@ func TestTenantRotationAcrossProjectedSecretUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(ServerConfig{Meta: store.NewMemoryMetadataStore(), Catalog: store.NewMemoryRuntimeCatalog(), TenantKeyFile: file, Recorder: telemetry.NewFlightRecorder("api", 4)})
+	s := NewServer(ServerConfig{
+		Meta:          store.NewMemoryMetadataStore(),
+		Catalog:       store.NewMemoryRuntimeCatalog(),
+		TenantKeyFile: file,
+		Recorder:      telemetry.NewFlightRecorder("api", 4),
+	})
 	defer s.Close()
 	protected := s.tenantHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tenantID(r.Context()))) }))
 	check := func(handler http.Handler, path, token string, status int, body string) {

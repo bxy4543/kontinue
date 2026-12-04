@@ -54,8 +54,12 @@ func TestPageCachePressureDuringStagedCapture(t *testing.T) {
 	var staged *protocol.SnapshotManifest
 	var uri string
 	interrupted := errors.New("capture staged before publication")
-	_, _, err = manager.IngestRawCheckpoint(ctx, IngestOptions{SnapshotID: "stage", RawCheckpointDir: raw, Kind: protocol.SnapshotKindPersistent,
-		BeforePublish: func(m *protocol.SnapshotManifest, u string) error { staged, uri = m, u; return interrupted }})
+	_, _, err = manager.IngestRawCheckpoint(ctx, IngestOptions{
+		SnapshotID:       "stage",
+		RawCheckpointDir: raw,
+		Kind:             protocol.SnapshotKindPersistent,
+		BeforePublish:    func(m *protocol.SnapshotManifest, u string) error { staged, uri = m, u; return interrupted },
+	})
 	if !errors.Is(err, interrupted) || staged == nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -63,8 +67,17 @@ func TestPageCachePressureDuringStagedCapture(t *testing.T) {
 		t.Helper()
 		data := bytes.Repeat([]byte{mark}, 2<<20)
 		hash := fmt.Sprintf("%x", blake3.Sum256(data))
-		mf := &protocol.SnapshotManifest{PagesImgTotalSize: int64(len(data)), ChunkSize: int32(len(data)), Chunks: []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: hash}}}
-		r, err := NewLazyPageReader(t.Context(), LazyReaderOptions{Manifest: mf, LocalCASDir: root, BackingFile: backing, RemoteStore: fixedChunkBackend{data: data}})
+		mf := &protocol.SnapshotManifest{
+			PagesImgTotalSize: int64(len(data)),
+			ChunkSize:         int32(len(data)),
+			Chunks:            []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: hash}},
+		}
+		r, err := NewLazyPageReader(t.Context(), LazyReaderOptions{
+			Manifest:    mf,
+			LocalCASDir: root,
+			BackingFile: backing,
+			RemoteStore: fixedChunkBackend{data: data},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -238,8 +251,12 @@ func TestRestoreStartsWithNoFreeInodes(t *testing.T) {
 			defer m.Close()
 			data := []byte("captured guest memory")
 			sum := fmt.Sprintf("%x", blake3.Sum256(data))
-			mf := &protocol.SnapshotManifest{SnapshotID: "local", ChunkSize: int32(len(data)), PagesImgTotalSize: int64(len(data)),
-				Chunks: []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: sum}}}
+			mf := &protocol.SnapshotManifest{
+				SnapshotID:        "local",
+				ChunkSize:         int32(len(data)),
+				PagesImgTotalSize: int64(len(data)),
+				Chunks:            []protocol.ChunkRef{{Length: int32(len(data)), Blake3Hash: sum}},
+			}
 			if err := writeAtomicFile(filepath.Join(root, storage.ChunkKey(sum)), data); err != nil {
 				t.Fatal(err)
 			}

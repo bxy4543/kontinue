@@ -23,8 +23,10 @@ remove_fixture() {
   local path="$1" code
   code="$(api_curl -sS --max-time 30 --retry 3 --retry-connrefused -o /dev/null -w '%{http_code}' -X DELETE "${API_URL}/v1/${path}")" || return 1
   case "$code" in
-    204|404) return 0 ;;
-    *) echo "Cleanup failed for ${path} (HTTP ${code})" >&2; return 1 ;;
+    204 | 404) return 0 ;;
+    *)
+      echo "Cleanup failed for ${path} (HTTP ${code})" >&2; return 1
+      ;;
   esac
 }
 cleanup() {
@@ -42,7 +44,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> [Step 0] Waiting for Carrier Pod pool to warm up in kontinue-sandboxes..."
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
   READY_COUNT="$(kubectl -n kontinue-sandboxes get pods --no-headers 2>/dev/null | grep -c Running || true)"
   if [[ "${READY_COUNT}" -ge 4 ]]; then
     echo "  -> ${READY_COUNT} pre-warmed Carrier Pods are Running!"

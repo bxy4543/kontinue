@@ -143,9 +143,16 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 			}
 		}
 	}
-	st := &activeSlotState{ownership: ownership{RequestHash: requestHash, Fingerprint: s.cfg.Fingerprint,
-		Version: 1, Phase: preparing, Slot: req.Slot, SandboxID: req.SandboxID,
-		ExecutionID: req.ExecutionID, LifecycleID: req.LifecycleID, ContainerID: "kt-" + rand.Text(),
+	st := &activeSlotState{ownership: ownership{
+		RequestHash: requestHash,
+		Fingerprint: s.cfg.Fingerprint,
+		Version:     1,
+		Phase:       preparing,
+		Slot:        req.Slot,
+		SandboxID:   req.SandboxID,
+		ExecutionID: req.ExecutionID,
+		LifecycleID: req.LifecycleID,
+		ContainerID: "kt-" + rand.Text(),
 	}}
 	if req.SnapshotID != "" && restoreMode == protocol.RestoreModeMemory {
 		st.ViewID = "view-" + rand.Text()
@@ -166,7 +173,12 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 		}
 		return nil, status.Error(codes.FailedPrecondition, "Carrier Pod was retired")
 	}
-	receipt, err := s.journal.previousRelease(&protocol.ReleaseSlotRequest{SlotID: req.Slot.SlotID, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, LifecycleID: req.LifecycleID})
+	receipt, err := s.journal.previousRelease(&protocol.ReleaseSlotRequest{
+		SlotID:      req.Slot.SlotID,
+		SandboxID:   req.SandboxID,
+		ExecutionID: req.ExecutionID,
+		LifecycleID: req.LifecycleID,
+	})
 	if err != nil || receipt.Released {
 		s.mu.Unlock()
 		if err != nil {
@@ -227,8 +239,13 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 	}
 	st.BootstrapToken = bootstrapToken
 	stageReply := func() *protocol.ActivateSlotResponse {
-		reply := &protocol.ActivateSlotResponse{RestoreViewCopiedBytes: &copiedBytes,
-			SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, ArenaTier: arenaTier, RestoreMode: restoreMode}
+		reply := &protocol.ActivateSlotResponse{
+			RestoreViewCopiedBytes: &copiedBytes,
+			SandboxID:              req.SandboxID,
+			ExecutionID:            req.ExecutionID,
+			ArenaTier:              arenaTier,
+			RestoreMode:            restoreMode,
+		}
 		if isStandalone {
 			st.KtdEndpoint = carrierGuestEndpoint(req.Slot.PodIP)
 			reply.ContainerID, reply.PodIP = st.ContainerID, st.KtdEndpoint
@@ -386,12 +403,12 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 			return nil, err
 		}
 	}
-	// Notify kontinue-cri-shim so Kubelet PLEG sees expected io.kubernetes.container.hash!
+	// Notify kontinue-cri-shim so Kubelet PLEG sees expected io.kubernetes.container.hash.
 	if err := s.mapSlot(ctx, st); err != nil {
 		return nil, err
 	}
 
-	// Perform E2B-style Expect: 100-continue HeldInit to scrub identity, rotate token, inject tenant secrets, and thaw!
+	// Use Expect: 100-continue HeldInit to scrub identity, rotate token, inject tenant secrets, and thaw.
 	entropy := make([]byte, 32)
 	_, _ = rand.Read(entropy)
 	if err := s.waitAndHeldInit(ctx, ktdEndpoint, bootstrapToken, protocol.InitPayload{
@@ -509,7 +526,15 @@ func (s *Service) mapSlot(ctx context.Context, st *activeSlotState) error {
 		return nil
 	}
 	slot := st.Slot
-	raw, _ := json.Marshal(crishim.SlotMapping{PodSandboxID: slot.PodSandboxID, PodNamespace: slot.PodNamespace, PodName: slot.PodName, PlaceholderID: slot.PlaceholderID, ActiveContainerID: st.ContainerID, ExpectedContainerHash: slot.ExpectedContainerHash, LogPath: slot.LogPath})
+	raw, _ := json.Marshal(crishim.SlotMapping{
+		PodSandboxID:          slot.PodSandboxID,
+		PodNamespace:          slot.PodNamespace,
+		PodName:               slot.PodName,
+		PlaceholderID:         slot.PlaceholderID,
+		ActiveContainerID:     st.ContainerID,
+		ExpectedContainerHash: slot.ExpectedContainerHash,
+		LogPath:               slot.LogPath,
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.shimMappingURL, bytes.NewReader(raw))
 	if err != nil {
 		return err
