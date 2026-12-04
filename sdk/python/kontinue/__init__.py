@@ -15,7 +15,12 @@ from .models import CommandExitError as CommandExitError
 from .models import CommandResult as CommandResult
 from .models import FileEntry as FileEntry
 from .models import FileInfo as FileInfo
+from .models import ForkChildOptions as ForkChildOptions
+from .models import ListOptions as ListOptions
 from .models import ProcessInfo as ProcessInfo
+from .models import SandboxOptions as SandboxOptions
+from .models import TemplateOptions as TemplateOptions
+from .models import VolumeMount as VolumeMount
 from .pty import Pty as Pty
 from .pty import PtyCreateOptions as PtyCreateOptions
 from .pty import PtySession as PtySession

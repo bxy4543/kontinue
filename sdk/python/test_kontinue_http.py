@@ -53,3 +53,25 @@ class HTTPMethodTest(TestCase):
             client.templates.create(baseImage="guest")
         with self.assertRaises(TypeError):
             client.sandboxes.list(templateId="tpl")
+
+    @patch("urllib.request.urlopen")
+    def test_fork_uses_the_same_guest_fields_as_create(self, open_request):
+        import json
+
+        open_request.return_value.__enter__.return_value.read.return_value = b"{}"
+        client = Client()
+        options = {
+            "sandbox_id": "child",
+            "idle_timeout_seconds": 0,
+            "volumes": [{"volume_id": "data", "mount_path": "/data", "read_only": True}],
+        }
+        client.create_sandbox(**options)
+        create = json.loads(open_request.call_args.args[0].data)
+        client.fork("parent", children=[options])
+        self.assertEqual(json.loads(open_request.call_args.args[0].data)["children"], [create])
+        self.assertEqual(create["idleTimeoutSeconds"], 0)
+        self.assertEqual(
+            create["volumes"], [{"volumeId": "data", "mountPath": "/data", "readOnly": True}]
+        )
+        with self.assertRaises(TypeError):
+            client.fork("parent", children=[{"sandboxId": "child"}])

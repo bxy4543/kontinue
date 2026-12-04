@@ -1,22 +1,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
-class SandboxOptions(TypedDict, total=False):
+class VolumeMount(TypedDict):
+    volume_id: str
+    mount_path: str
+    read_only: NotRequired[bool]
+
+
+class ForkChildOptions(TypedDict, total=False):
     sandbox_id: str | None
-    snapshot_id: str | None
-    base_image: str | None
-    tier: str | None
     env_vars: dict[str, str] | None
     idle_timeout_seconds: int | None
     cpu_millis: int | None
     memory_bytes: int | None
-    allow_filesystem_only_fallback: bool | None
     metadata: dict[str, str] | None
-    volumes: list[dict[str, Any]] | None
+    volumes: list[VolumeMount] | None
     egress_policy: dict[str, Any] | None
+
+
+class SandboxOptions(ForkChildOptions, total=False):
+    snapshot_id: str | None
+    base_image: str | None
+    tier: str | None
+    allow_filesystem_only_fallback: bool | None
 
 
 class ListOptions(TypedDict, total=False):

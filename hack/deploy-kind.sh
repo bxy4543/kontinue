@@ -14,7 +14,7 @@ else
   GO_ARCH="amd64"
 fi
 
-mkdir -p /tmp/kontinue-kind-shared-cas "${ROOT_DIR}/bin/linux-${GO_ARCH}"
+mkdir -p "${ROOT_DIR}/bin/linux-${GO_ARCH}"
 
 needs_cluster=0
 if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
@@ -134,6 +134,7 @@ kubectl -n kontinue-system rollout status deploy/kontinue-redis --timeout=90s
 kubectl -n kontinue-system rollout status deploy/kontinue-postgres --timeout=90s
 
 kubectl apply -f "${ROOT_DIR}/deploy/05-minio.yaml"
+kubectl -n kontinue-system rollout status deploy/kontinue-minio --timeout=180s
 kubectl apply -f "${ROOT_DIR}/deploy/03-daemonset-kontinued.yaml"
 kubectl apply -f "${ROOT_DIR}/deploy/04-apiserver-gateway.yaml"
 

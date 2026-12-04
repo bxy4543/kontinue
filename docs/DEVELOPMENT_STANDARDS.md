@@ -28,8 +28,8 @@ Control-plane work and ecosystem integration stay in Go. Memory-sensitive, low-G
 
 | Component | Language | Path | Why |
 | :--- | :--- | :--- | :--- |
-| `ktd` (in-sandbox PID 1) | **Rust** | `crates/ktd` | One process per sandbox. The binary stays under **2MB** RSS and has **no background GC thread**, which keeps `pages.img` smaller and avoids a GC pause at restore. Syscalls such as `waitpid`, cgroup, and `urandom` stay in safe wrappers. |
-| `kontinue-runsc` (OCI wrapper) | **Rust** | `crates/kontinue-runsc` | `containerd-shim` starts it on every lifecycle call. Cold start is under **0.5ms**, avoiding the 5–10ms Go runtime startup. |
+| `ktd` (in-sandbox PID 1) | **Rust** | `crates/ktd` | One guest service per sandbox handles commands, files and terminals. Keep Linux system calls in platform modules. |
+| `kontinue-runsc` (OCI wrapper) | **Rust** | `crates/kontinue-runsc` | Wraps runsc lifecycle calls and records restore latency and child resource usage. |
 | `kontinue-arena-helper` (chunk engine) | **Rust** | `crates/kontinue-arena` | Scans multi-GB `pages.img` files in 2MiB aligned chunks, skips zero pages, and diffs them with SIMD BLAKE3. A Go slice of that size would inflate the heap. |
 | `kontinue-cri-shim` | **Go** | `cmd/kontinue-cri-shim` | Uses the upstream `k8s.io/cri-api` gRPC stubs with no protocol drift from Kubelet or containerd. |
 | `kontinued` (node daemon) | **Go** | `cmd/kontinued` | CRI slot orchestration, FUSE view lifetime, cross-node gRPC P2P, and Redis heartbeats. |
@@ -39,7 +39,7 @@ Control-plane work and ecosystem integration stay in Go. Memory-sensitive, low-G
 ### Zero-CGo
 
 - Every Go binary builds with `CGO_ENABLED=0`.
-- Rust and Go talk only through versioned JSON (`SnapshotManifest`), HTTP, gRPC, Unix sockets, or CLI child processes that carry `TRACEPARENT`. No shared pointers.
+- Rust and Go talk only through shared JSON (`SnapshotManifest`), HTTP, gRPC, Unix sockets, or CLI child processes that carry `TRACEPARENT`. No shared pointers.
 
 ---
 
@@ -47,7 +47,7 @@ Control-plane work and ecosystem integration stay in Go. Memory-sensitive, low-G
 
 ### 2.1 Rust (`crates/`)
 
-1. **No panics on the request path.** Do not call `.unwrap()` or `.expect()` on external input, file I/O, network, or JSON. Return `Result<T, KtError>`.
+1. Propagate input, file, network and JSON errors with `Result`. Map failures to public status codes at the service boundary.
 2. **Audit every `unsafe`.** Limit it to POSIX calls such as `libc::sync`, `libc::sethostname`, and `libc::waitpid`. Each site needs a `// SAFETY:` comment that states the memory and concurrency preconditions.
 3. **Fixed-size streaming.** Hash `pages.img` in 2MiB chunks (`BufReader` / `pread`). Do not read a multi-GB image into one buffer.
 4. **Constant-time credentials.** Compare `X-Bootstrap-Token` and `X-Kontinue-Token` in constant time. Do not put tokens or injected `EnvVars` into logs or trace attributes.
@@ -77,8 +77,8 @@ Control-plane work and ecosystem integration stay in Go. Memory-sensitive, low-G
 
 ## 4. Scope limits
 
-- **GPU snapshots stay deferred.** `cuda-checkpoint` may appear only as an optional field such as `CompatibilityFingerprint.gpuDriverVersion`. Core code through M4 does not link NVIDIA drivers or the CUDA runtime.
+- The runtime does not currently support GPU snapshots.
 - **Milestone gate.** A milestone is done only when all of these pass:
-  1. `cargo test --workspace`
-  2. `go test -race ./...`
+  1. `make verify`
+  2. `make test-integration`
   3. `GOOS=linux` cross-compiles for `GOARCH=arm64` and `GOARCH=amd64`

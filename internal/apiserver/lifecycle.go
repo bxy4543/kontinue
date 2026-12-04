@@ -49,8 +49,7 @@ func (s *Server) lockExecution(ctx context.Context, id string) (func(), error) {
 	return release, err
 }
 
-// SuspendSandbox checkpoints a running sandbox via Kubelet's native /checkpoint API,
-// diffs 2MiB chunks against its parent template, releases 100% of container RAM, and marks it SUSPENDED.
+// SuspendSandbox publishes a checkpoint before releasing the running execution.
 func (s *Server) SuspendSandbox(ctx context.Context, sandboxID string) (*store.SnapshotRecord, error) {
 	return s.suspendSandbox(ctx, sandboxID, nil)
 }

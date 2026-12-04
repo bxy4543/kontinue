@@ -1,6 +1,5 @@
-//! Shared wire contracts, constant-time token comparison, W3C `traceparent` parser,
-//! and in-memory `FlightRecorder` shared across Kontinue Rust data-plane binaries
-//! (`ktd`, `kontinue-runsc`, `kontinue-arena-helper`) with 100% Go JSON wire compatibility.
+//! Wire types, credentials and tracing shared by the Rust services.
+//! Go and Rust contract tests use the fixtures in pkg/protocol/testdata.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;

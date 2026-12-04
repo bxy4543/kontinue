@@ -8,6 +8,8 @@ Create a client with `sdk.NewClient(sdk.ClientOptions{})`. Access resources thro
 
 ## Python
 
+Add `sdk/python` to `PYTHONPATH` when running from a checkout. Python methods use snake_case, including `client.templates.create(base_image=image, pin_in_l1_tmpfs=True)`.
+
 ```python
 from kontinue import Sandbox
 
@@ -20,8 +22,10 @@ Use `AsyncSandbox` for asyncio. A `Client` exposes `client.sandboxes`, `client.v
 
 ## TypeScript
 
+Run this example from `sdk/typescript` with Node.js 26. The private workspace package exports its TypeScript source.
+
 ```ts
-import { Sandbox } from "kontinue"
+import { Sandbox } from "@kontinue/sdk"
 
 const sandbox = await Sandbox.create("template-id", { idleTimeoutSeconds: 300 })
 try {

@@ -7,9 +7,37 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Unpack
 
-from .models import APIError
+from .models import APIError, ForkChildOptions, VolumeMount
+
+
+def _mount(*, volume_id: str, mount_path: str, read_only: bool = False) -> dict[str, object]:
+    return {"volumeId": volume_id, "mountPath": mount_path, "readOnly": read_only}
+
+
+def _guest_fields(
+    *,
+    sandbox_id: str | None = None,
+    env_vars: dict[str, str] | None = None,
+    idle_timeout_seconds: int | None = None,
+    cpu_millis: int | None = None,
+    memory_bytes: int | None = None,
+    metadata: dict[str, str] | None = None,
+    volumes: list[VolumeMount] | None = None,
+    egress_policy: dict[str, Any] | None = None,
+) -> dict[str, object]:
+    fields = {
+        "sandboxId": sandbox_id,
+        "envVars": env_vars,
+        "idleTimeoutSeconds": idle_timeout_seconds,
+        "cpuMillis": cpu_millis,
+        "memoryBytes": memory_bytes,
+        "metadata": metadata,
+        "volumes": [_mount(**mount) for mount in volumes] if volumes is not None else None,
+        "egressPolicy": egress_policy,
+    }
+    return {key: value for key, value in fields.items() if value is not None}
 
 
 class Client:
@@ -118,33 +146,19 @@ class Client:
         self,
         template_id: str | None = None,
         *,
-        sandbox_id: str | None = None,
         snapshot_id: str | None = None,
         base_image: str | None = None,
         tier: str | None = None,
-        env_vars: dict[str, str] | None = None,
-        idle_timeout_seconds: int | None = None,
-        cpu_millis: int | None = None,
-        memory_bytes: int | None = None,
         allow_filesystem_only_fallback: bool | None = None,
-        metadata: dict[str, str] | None = None,
-        volumes: list[dict[str, Any]] | None = None,
-        egress_policy: dict[str, Any] | None = None,
+        **options: Unpack[ForkChildOptions],
     ) -> dict[str, Any]:
         fields = {
             "templateId": template_id,
-            "sandboxId": sandbox_id,
             "snapshotId": snapshot_id,
             "baseImage": base_image,
             "tier": tier,
-            "envVars": env_vars,
-            "idleTimeoutSeconds": idle_timeout_seconds,
-            "cpuMillis": cpu_millis,
-            "memoryBytes": memory_bytes,
             "allowFilesystemOnlyFallback": allow_filesystem_only_fallback,
-            "metadata": metadata,
-            "volumes": volumes,
-            "egressPolicy": egress_policy,
+            **_guest_fields(**options),
         }
         return self._request(
             "POST", "/v1/sandboxes", {k: v for k, v in fields.items() if v is not None}
@@ -196,7 +210,7 @@ class Client:
         *,
         count: int = 0,
         env_vars: dict[str, str] | None = None,
-        children: list[dict[str, Any]] | None = None,
+        children: list[ForkChildOptions] | None = None,
     ) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {}
         if count > 0:
@@ -204,11 +218,7 @@ class Client:
         if env_vars:
             payload["envVars"] = env_vars
         if children:
-            configs = [dict(child) for child in children]
-            for child in configs:
-                if "egress_policy" in child:
-                    child["egressPolicy"] = child.pop("egress_policy")
-            payload["children"] = configs
+            payload["children"] = [_guest_fields(**child) for child in children]
         return self._request(
             "POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork", payload
         )

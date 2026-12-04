@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -12,22 +11,7 @@ import (
 )
 
 func TestVolumeAttachmentLifecycle(t *testing.T) {
-	t.Run("memory", func(t *testing.T) { checkVolumeAttachments(t, store.NewMemoryMetadataStore()) })
-	t.Run("postgres", func(t *testing.T) {
-		dsn := os.Getenv("KONTINUE_TEST_POSTGRES")
-		if dsn == "" {
-			t.Skip("set KONTINUE_TEST_POSTGRES to a disposable PostgreSQL database")
-		}
-		db, err := store.NewPostgresMetadataStore(context.Background(), dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(db.Close)
-		if err := db.Initialize(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		checkVolumeAttachments(t, db)
-	})
+	withMetadataStores(t, checkVolumeAttachments)
 }
 
 func checkVolumeAttachments(t *testing.T, db store.MetadataStore) {

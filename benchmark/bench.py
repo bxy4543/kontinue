@@ -261,7 +261,7 @@ def run_suite(name, work, profile, cases):
         ids = [work.reserve() for _ in range(children)]
         start = time.perf_counter()
         forks = work.client.fork(
-            sandbox.sandbox_id, count=children, children=[{"sandboxId": child} for child in ids]
+            sandbox.sandbox_id, count=children, children=[{"sandbox_id": child} for child in ids]
         )
         fork_ms = elapsed(start)
         if {r.get("sandboxId") for r in forks} != set(ids) or len(forks) != children:

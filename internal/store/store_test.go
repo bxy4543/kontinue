@@ -706,8 +706,31 @@ func rawRedis(t *testing.T, endpoint string) *redis.Client {
 	return redis.NewClient(opts)
 }
 
+func withMetadataStores(t *testing.T, check func(*testing.T, store.MetadataStore)) {
+	t.Helper()
+	t.Run("memory", func(t *testing.T) { check(t, store.NewMemoryMetadataStore()) })
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("KONTINUE_TEST_POSTGRES")
+		if dsn == "" {
+			t.Skip("set KONTINUE_TEST_POSTGRES to a disposable PostgreSQL database")
+		}
+		db, err := store.NewPostgresMetadataStore(t.Context(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+		if err := db.Initialize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check(t, db)
+	})
+}
+
 func TestRejectMissingTenant(t *testing.T) {
-	m := store.NewMemoryMetadataStore()
+	withMetadataStores(t, checkMissingTenant)
+}
+
+func checkMissingTenant(t *testing.T, m store.MetadataStore) {
 	ctx := t.Context()
 	for _, err := range []error{
 		m.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: "box"}),
