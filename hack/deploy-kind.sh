@@ -15,7 +15,6 @@ else
 fi
 
 mkdir -p /tmp/kontinue-kind-shared-cas "${ROOT_DIR}/bin/linux-${GO_ARCH}"
-chmod +x "${ROOT_DIR}/hack/setup-kind-cilium.sh"
 
 needs_cluster=0
 if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
@@ -23,11 +22,8 @@ if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
 elif [[ "${KIND_RECREATE:-0}" == "1" ]]; then
   needs_cluster=1
 elif kubectl --context "kind-${CLUSTER_NAME}" -n kube-system get ds kindnet >/dev/null 2>&1; then
-  echo "==> Existing cluster still uses kindnet; recreating for Cilium (set KIND_RECREATE=0 to skip)..."
-  needs_cluster=1
-elif ! kubectl --context "kind-${CLUSTER_NAME}" -n kube-system get ds cilium >/dev/null 2>&1; then
-  echo "==> Cilium not installed on existing cluster; recreating..."
-  needs_cluster=1
+  echo "Cluster uses kindnet. Choose another CLUSTER_NAME or set KIND_RECREATE=1 to replace it." >&2
+  exit 1
 fi
 
 echo "==> [1/7] Ensuring Kind cluster '${CLUSTER_NAME}' with Cilium CNI..."

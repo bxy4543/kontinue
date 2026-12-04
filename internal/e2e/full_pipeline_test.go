@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -131,6 +132,12 @@ func (d *realRustKtdDriver) SwapAndStartSandboxContainer(ctx context.Context, op
 		"--workload-cgroup", cgroupDir,
 	)
 	cmd.Dir = workDir
+	// Linux ktd drops privileges before running the guest command.
+	if runtime.GOOS == "linux" {
+		if err := os.Chown(workDir, 1000, 1000); err != nil {
+			return "", "", err
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return "", "", err
 	}
@@ -288,6 +295,9 @@ func (m *interruptedSuspend) SaveSandboxWithEvent(ctx context.Context, sbx *stor
 }
 
 func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResume_And_Traces(t *testing.T) {
+	if runtime.GOOS == "linux" && os.Getenv("KONTINUE_ISOLATED_GUEST_TEST") != "1" {
+		t.Skip("Linux ktd changes /root ownership. Run make test-go in an isolated container via the test wrapper")
+	}
 	ctx := context.Background()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

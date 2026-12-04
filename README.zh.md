@@ -66,7 +66,7 @@ Kontinue 在每个节点维护一个 **Carrier Pod 热池**。池里的通用 Po
 
 [内存模板示例](examples/demo_memory_template.py)会启动一个 HTTP 服务。服务启动时在内存中构建索引、生成随机标记，并把计数器设为零。脚本将运行中的服务保存为模板，再从同一份模板创建两个沙箱。
 
-在仓库根目录执行以下命令。需要 Docker、Kind、kubectl、Helm 或 Cilium CLI、Make、Go、Rust 和 Python 3。Docker 宿主机需要提供 `/dev/fuse`。请使用可以删除的开发集群。[部署脚本](hack/deploy-kind.sh)会切换 kubectl 上下文，安装 Cilium 时可能重建已有的 `kontinue-dev` 集群。
+在仓库根目录执行以下命令。需要 Docker、Kind、kubectl、Helm 或 Cilium CLI、Make、Go、Rust 和 Python 3。Docker 宿主机需要提供 `/dev/fuse`。请使用可以删除的开发集群。[部署脚本](hack/deploy-kind.sh)会切换 kubectl 上下文，仅在显式设置 `KIND_RECREATE=1` 时重建已有集群。
 
 ```bash
 make kind-up
@@ -122,4 +122,4 @@ B      GET  /state  ab205db07958a538     0  42
 
 - [运维指南](docs/OPERATIONS.zh.md)介绍节点维护、出站网络策略、凭据轮换和快照存储。
 - [节点恢复](docs/NODE_RECOVERY.zh.md)和[灾难恢复](docs/DISASTER_RECOVERY.md)记录了故障场景与恢复演练。
-- [开发指南](docs/DEVELOPMENT_STANDARDS.zh.md)介绍构建和测试流程。可从 `make build` 和 `make test` 开始。
+- [开发指南](docs/DEVELOPMENT_STANDARDS.zh.md)介绍构建和测试流程。按指南安装检查工具后运行 `make verify`。

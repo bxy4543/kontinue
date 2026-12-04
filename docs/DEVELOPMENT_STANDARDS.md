@@ -2,6 +2,24 @@
 
 This document defines the language split, safety rules, cross-component contracts, tracing requirements, and test gates for Kontinue.
 
+## Local verification
+
+Development builds use one protocol and storage format. Startup rejects a mismatched database schema digest. Preserve existing data, provision a fresh development database and update services, SDKs and credential files together.
+
+Install Go at the version in go.mod, stable Rust, a C compiler, Python 3.11 or newer, Node.js 26, npm, Helm and Make. Run these commands from the repository root.
+
+```sh
+python3 -m venv tmp/checks
+. tmp/checks/bin/activate
+export PATH="$(go env GOPATH)/bin:$PATH"
+./hack/install-checks.sh
+make fmt
+make verify
+make build build-linux-go
+```
+
+`make verify` runs lint, manifest checks and `make test`. The cross-language suite builds the Rust binaries first. On Linux it runs ktd inside Docker because the guest daemon changes ownership of /root and switches UID. For each `make test-integration` run, set `KONTINUE_TEST_POSTGRES` and `KONTINUE_TEST_REDIS` to full connection URLs for a fresh disposable database and Redis instance. Packages share a webhook queue and run serially. Use a separate kubeconfig and disposable cluster for `make kind-up` and `make test-e2e`.
+
 ---
 
 ## 1. Rust and Go split

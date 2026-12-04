@@ -4,6 +4,24 @@
 
 本文档定义了 Kontinue 的语言职责划分、内存与编码安全规则、跨组件契约、链路追踪要求以及里程碑测试门禁。
 
+## 本地验证
+
+开发阶段只维护当前协议和存储格式。数据库结构摘要不匹配时启动会失败。请保留已有数据，使用全新的开发数据库，并同步更新所有服务、SDK 和凭据文件。
+
+准备 Go（版本见 go.mod）、Rust stable、C 编译器、Python 3.11 以上、Node.js 26、npm、Helm 和 Make。在仓库根目录运行以下命令。
+
+```sh
+python3 -m venv tmp/checks
+. tmp/checks/bin/activate
+export PATH="$(go env GOPATH)/bin:$PATH"
+./hack/install-checks.sh
+make fmt
+make verify
+make build build-linux-go
+```
+
+`make verify` 执行静态检查、部署清单检查和 `make test`。跨语言测试会先构建 Rust 二进制。Linux 下的 ktd 会修改 /root 的所有者并切换 UID，因此此测试需要 Docker 隔离文件系统。每次运行 `make test-integration` 前，将 `KONTINUE_TEST_POSTGRES` 和 `KONTINUE_TEST_REDIS` 分别指向全新的临时 PostgreSQL 数据库和 Redis 实例，使用完整连接 URL。各包共享 Webhook 队列，因此串行执行。使用独立 kubeconfig，在可丢弃的集群上运行 `make kind-up` 和 `make test-e2e`。
+
 ---
 
 ## 1. Rust 与 Go 的职责划分

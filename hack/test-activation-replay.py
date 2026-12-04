@@ -741,21 +741,12 @@ def template():
     cas_ip = kube("get", "svc", "kontinue-minio", "-o", "jsonpath={.spec.clusterIP}")
     cas_base = f"http://{cas_ip}:9000/kontinue/"
 
-    def put(key, data):
-        run(
-            "docker",
-            "exec",
-            "-i",
-            control,
-            "curl",
-            "-fsS",
-            "-X",
-            "PUT",
-            "--data-binary",
-            "@-",
-            cas_base + key,
-            stdin=data,
-        )
+    # Publish through the normal claim path so the collector verifies a real manifest.
+    status, raw = http(
+        "POST", "/v1/templates", {"templateId": candidate, "baseImage": args.base_image}
+    )
+    assert status == 201, status
+    candidate_id = json.loads(raw)["goldenSnapshotId"]
 
     def build_info():
         raw = sql(
@@ -788,19 +779,8 @@ def template():
         assert not redis_get("kt:route:" + builder)
         h = chunk["blake3Hash"]
         chunk_key = f"cas/chunks/{h[:4]}/{h}.bin"
-        put(
-            f"snapshots/{candidate}/kontinue-manifest.json",
-            json.dumps(
-                {
-                    "snapshotId": candidate,
-                    "pagesImgTotalSize": chunk["length"],
-                    "chunks": [dict(chunk, offset=0, index=0)],
-                }
-            ),
-        )
-        sql(f"""INSERT INTO kt_snapshots
-            (snapshot_id,kind,base_image,manifest_uri,origin_node_id,total_memory_bytes,superseded,fingerprint_json,created_at)
-            VALUES ('{candidate}','SESSION_SUSPEND','fixture','fixture','fixture',{chunk["length"]},true,'{{}}',now());""")
+        assert http("DELETE", "/v1/templates/" + candidate)[0] == 204
+        assert http("DELETE", "/v1/snapshots/" + candidate_id)[0] == 204
 
         def gc_blocked():
             assert f"snapshot {snap} awaits publication" in kube(
@@ -808,7 +788,7 @@ def template():
             )
 
         until(gc_blocked)
-        assert sql(f"SELECT count(*) FROM kt_snapshots WHERE snapshot_id='{candidate}';") == "1"
+        assert sql(f"SELECT count(*) FROM kt_snapshots WHERE snapshot_id='{candidate_id}';") == "1"
         assert sql(f"SELECT count(*) FROM kt_snapshots WHERE snapshot_id='{snap}';") == "0"
         run("docker", "exec", control, "curl", "-fsSI", cas_base + chunk_key)
 
@@ -817,7 +797,7 @@ def template():
             f"SELECT phase,golden_snapshot_id,build IS NULL FROM kt_templates WHERE template_id='{template_id}';"
         )
         assert state == "Ready|" + snap + "|t", state
-        assert sql(f"SELECT count(*) FROM kt_snapshots WHERE snapshot_id='{candidate}';") == "0"
+        assert sql(f"SELECT count(*) FROM kt_snapshots WHERE snapshot_id='{candidate_id}';") == "0"
         worker = b["slot"]["nodeId"]
         owners = run(
             "docker",
@@ -840,7 +820,7 @@ def template():
     assert status == 201, status
     assert guest(json.loads(raw), "print(open('/tmp/golden-marker').read().strip())") == "recovered"
     print(
-        f"template {template_id}: CAS-published checkpoint recovered before PostgreSQL publication as {snap}; GC retained shared "
+        f"template {template_id}: CAS-published checkpoint recovered before PostgreSQL publication as {snap}; GC retained pending "
         f"chunk {h[:12]}, builder released, clone returned warmup marker",
         flush=True,
     )

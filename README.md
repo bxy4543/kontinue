@@ -66,7 +66,7 @@ After the worker confirms activation, the API Server records `RUNNING` in Postgr
 
 The [memory template example](examples/demo_memory_template.py) starts a small HTTP service. At startup it builds an index, generates a random marker and sets a counter to zero. The example captures the running service and creates two sandboxes from it.
 
-Run from the repository root with Docker, Kind, kubectl, Helm or the Cilium CLI, Make, Go, Rust and Python 3. The Docker host must provide `/dev/fuse`. Use a disposable cluster. The [setup script](hack/deploy-kind.sh) switches your kubectl context and can recreate an existing `kontinue-dev` cluster when installing Cilium.
+Run from the repository root with Docker, Kind, kubectl, Helm or the Cilium CLI, Make, Go, Rust and Python 3. The Docker host must provide `/dev/fuse`. Use a disposable cluster. The [setup script](hack/deploy-kind.sh) switches your kubectl context and recreates an existing cluster only with `KIND_RECREATE=1`.
 
 ```bash
 make kind-up
@@ -122,4 +122,4 @@ For cross-worker resume, match the CPU architecture, CPU profile and `runsc` ver
 
 - [Operations](docs/OPERATIONS.md) covers worker maintenance, network policy, credentials and snapshot storage.
 - [Node recovery](docs/NODE_RECOVERY.md) and [disaster recovery](docs/DISASTER_RECOVERY.md) describe failure cases and recovery drills.
-- [Development guide](docs/DEVELOPMENT_STANDARDS.md) covers builds and tests. Start with `make build` and `make test`.
+- [Development guide](docs/DEVELOPMENT_STANDARDS.md) covers builds and tests. Install the check tools there and run `make verify`.

@@ -6,6 +6,10 @@ WORKDIR /workspace
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
+FROM source AS tests
+COPY pkg/protocol/testdata ./pkg/protocol/testdata
+RUN cargo test --locked --workspace
+
 FROM source AS guest-builder
 RUN cargo build --locked --release -p ktd
 
