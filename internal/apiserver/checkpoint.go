@@ -83,9 +83,6 @@ func (s *Server) withSnapshotClaim(ctx context.Context, prep *protocol.PrepareCh
 		return nil, err
 	}
 	defer releaseSnapshots()
-	if owner == "" {
-		owner = localTenant
-	}
 	capture := store.SnapshotCapture{
 		SnapshotID:  prep.TargetSnapshotID,
 		SourceID:    prep.SandboxID,

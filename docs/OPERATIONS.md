@@ -50,7 +50,7 @@ This configuration uses the standalone gVisor driver with host networking inside
 
 ## Tenant authentication and rotation
 
-Configure the API with `--tenant-keys-file` or `KONTINUE_TENANT_KEYS_FILE` pointing at a mounted Secret directory's `tenants.json`. The file maps each tenant name to one bearer token or a list of accepted tokens. To rotate without interrupting callers, publish both tokens, check that each API replica accepts the new token, switch clients and then remove the old token. Each replica follows atomic file replacement. Publish the whole document in one update and allow time for kubelet projection. Missing or invalid files keep tenant requests closed and fail readiness until corrected. For an intentionally unauthenticated local API, set `--allow-unauthenticated-tenants`.
+Configure the API with `--tenant-keys-file` or `KONTINUE_TENANT_KEYS_FILE` pointing at a mounted Secret directory's `tenants.json`. The file maps each tenant name to a nonempty JSON array of accepted tokens. To rotate without interrupting callers, publish both tokens, check that each API replica accepts the new token, switch clients and then remove the old token. Each replica follows atomic file replacement. Publish the whole document in one update and allow time for kubelet projection. Missing or invalid files keep tenant requests closed and fail readiness until corrected. For an intentionally unauthenticated local API, set `--allow-unauthenticated-tenants`.
 
 ## Operator trace access
 
@@ -60,7 +60,7 @@ To rotate, publish both tokens, test a read on every service instance, switch tr
 
 ## Signed file URL key rotation
 
-Give every API replica the same signing keys. Set `KONTINUE_FILE_URL_KEYS_FILE` to a JSON array of secret strings in a mounted Secret directory. The first entry signs new URLs and all entries verify downloads and uploads. A missing or invalid file makes signed transfers, link creation and readiness return HTTP 503. For a single static key, the API also accepts `KONTINUE_FILE_URL_SECRET`.
+Give every API replica the same signing keys. Set `KONTINUE_FILE_URL_KEYS_FILE` to a JSON array of secret strings in a mounted Secret directory. The first entry signs new URLs and all entries verify downloads and uploads. A missing or invalid file makes signed transfers, link creation and readiness return HTTP 503.
 
 To migrate existing links, put the current secret first. Publish `["old", "new"]` with the real key values, verify projection on every replica, then publish `["new", "old"]`. Wait one hour after the last replica switches signers for all old links to expire, then remove the old key. Removing a compromised key immediately revokes its links as each replica receives the update.
 

@@ -13,6 +13,9 @@ func cloneWebhook(in WebhookRecord) WebhookRecord {
 }
 
 func (m *MemoryMetadataStore) CreateWebhook(_ context.Context, webhook *WebhookRecord) error {
+	if webhook.TenantID == "" {
+		return ErrMissingTenant
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.webhooks[webhook.WebhookID]; exists {

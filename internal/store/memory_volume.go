@@ -18,7 +18,7 @@ func (m *MemoryMetadataStore) CreateVolume(_ context.Context, volume *VolumeReco
 		return err
 	}
 	m.volumes[volume.VolumeID] = cloneVolume(*volume)
-	m.enqueueWebhookLocked(ownerID(volume.TenantID), event)
+	m.enqueueWebhookLocked(volume.TenantID, event)
 	return nil
 }
 
@@ -69,7 +69,7 @@ func (m *MemoryMetadataStore) DeleteVolume(_ context.Context, v *VolumeRecord) e
 		return err
 	}
 	delete(m.volumes, v.VolumeID)
-	m.enqueueWebhookLocked(ownerID(current.TenantID), event)
+	m.enqueueWebhookLocked(current.TenantID, event)
 	return nil
 }
 

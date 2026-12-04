@@ -50,7 +50,7 @@ func (s *PostgresMetadataStore) CancelConflictingFork(ctx context.Context, sourc
 		if source.State == SandboxStateRunning && fork.SnapshotID != source.ActiveSnapshotID {
 			_, err = tx.Exec(ctx, `UPDATE kt_snapshots SET superseded=TRUE WHERE snapshot_id=$1 AND kind=$2
 				AND source_sandbox_id=$3 AND bootstrap_token=$4 AND tenant_id=$5`,
-				fork.SnapshotID, string(protocol.SnapshotKindLiveFork), sourceID, source.BootstrapToken, ownerID(source.TenantID))
+				fork.SnapshotID, string(protocol.SnapshotKindLiveFork), sourceID, source.BootstrapToken, source.TenantID)
 			if err != nil {
 				return err
 			}
@@ -70,7 +70,7 @@ func (m *MemoryMetadataStore) CancelConflictingFork(_ context.Context, sourceID,
 	}
 	snap := m.snapshots[fork.SnapshotID]
 	if source.State == SandboxStateRunning && fork.SnapshotID != source.ActiveSnapshotID && snap.Kind == protocol.SnapshotKindLiveFork &&
-		snap.SourceSandboxID == sourceID && snap.BootstrapToken == source.BootstrapToken && snap.TenantID == ownerID(source.TenantID) {
+		snap.SourceSandboxID == sourceID && snap.BootstrapToken == source.BootstrapToken && snap.TenantID == source.TenantID {
 		snap.Superseded = true
 		m.snapshots[fork.SnapshotID] = snap
 	}

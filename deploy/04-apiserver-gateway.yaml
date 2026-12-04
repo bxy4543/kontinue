@@ -36,11 +36,8 @@ spec:
                 secretKeyRef:
                   name: kontinue-api-credentials
                   key: trace-token
-            - name: KONTINUE_FILE_URL_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: kontinue-file-url-signing
-                  key: key
+            - name: KONTINUE_FILE_URL_KEYS_FILE
+              value: /etc/kontinue/signing/keys.json
             - name: POSTGRES_DSN
               value: "postgres://kontinue:kontinue@kontinue-postgres.kontinue-system.svc.cluster.local:5432/kontinue?sslmode=disable"
             - name: REDIS_URL
@@ -56,12 +53,18 @@ spec:
             timeoutSeconds: 2
             periodSeconds: 3
           volumeMounts:
+            - name: signing
+              mountPath: /etc/kontinue/signing
+              readOnly: true
             - name: tenant-keys
               mountPath: /etc/kontinue/auth
               readOnly: true
             - name: shared-cas
               mountPath: /var/lib/kontinue-arena/remote-cas
       volumes:
+        - name: signing
+          secret:
+            secretName: kontinue-file-url-signing
         - name: tenant-keys
           secret:
             secretName: kontinue-api-credentials

@@ -34,7 +34,7 @@ Create these objects in `kontinue-system` using the site's secret and certificat
 | Secret `kontinue-api-tls` | `tls.crt` with its serving chain and matching `tls.key`. Include DNS SAN `kontinue-apiserver` for gateway calls and any names used by API clients. |
 | Secret `kontinue-gateway-tls` | `tls.crt` with its serving chain and matching `tls.key`. Include the names used by gateway clients or an upstream proxy. |
 | Secret `kontinue-api-rpc` | `tls.crt` and `tls.key` with client usage and URI SAN `spiffe://kontinue.internal/apiserver`. |
-| Secret `kontinue-tenants` | `tenants.json` maps tenant names to bearer tokens or lists of accepted tokens. |
+| Secret `kontinue-tenants` | `tenants.json` maps tenant names to nonempty arrays of accepted bearer tokens. |
 | Secret `kontinue-signing` | `keys.json` contains a JSON array of signing secrets. The first signs new file URLs and all entries verify them. |
 | Secret `kontinue-traces` | `tokens.json` contains a JSON array of operator trace tokens. |
 | Secret `kontinue-object-store` | `credentials.json` contains `AccessKeyId`, `SecretAccessKey` and optionally `SessionToken` and `Expiration`. An empty `s3.credentialsSecret` uses the AWS SDK credential chain. Configure and test that identity on both the API and worker if using this option. |

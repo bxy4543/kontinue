@@ -132,7 +132,7 @@ func TestLifecycleErrorsKeepDetailsInServerLogs(t *testing.T) {
 
 func TestLifecycleFailedSandboxHidesStoredDiagnostic(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
-	box := &store.SandboxRecord{
+	box := &store.SandboxRecord{TenantID: "local",
 		SandboxID:     "box",
 		State:         store.SandboxStateFailed,
 		FailureReason: "worker rejected bootstrap credential private-value",

@@ -55,7 +55,7 @@ func openNamespace(path string, hostMount bool) (*os.File, error) {
 	if len(parts) == 4 && parts[0] == "proc" && parts[2] == "ns" && parts[3] == "net" {
 		pid, err := strconv.ParseUint(parts[1], 10, 31)
 		if err != nil || pid == 0 {
-			return nil, errors.New("Carrier procfs path requires a numeric sandbox PID")
+			return nil, errors.New("carrier procfs path requires a numeric sandbox PID")
 		}
 		return openProcessNetwork(root, path)
 	}
@@ -74,7 +74,7 @@ func openProcessNetwork(root int, path string) (*os.File, error) {
 	defer unix.Close(dir)
 	var fs unix.Statfs_t
 	if err := unix.Fstatfs(dir, &fs); err != nil || fs.Type != unix.PROC_SUPER_MAGIC {
-		return nil, errors.New("Carrier PID namespace path must resolve inside procfs")
+		return nil, errors.New("carrier PID namespace path must resolve inside procfs")
 	}
 	fd, err := unix.Openat(dir, "net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -90,7 +90,7 @@ func PinnedPath(ns *os.File) string {
 func installPinned(ctx context.Context, ns *os.File, ip netip.Addr, rules string, hostMount bool) error {
 	typ, err := unix.IoctlRetInt(int(ns.Fd()), unix.NS_GET_NSTYPE)
 	if err != nil || typ != unix.CLONE_NEWNET {
-		return errors.New("Carrier assignment must name a Linux network namespace")
+		return errors.New("carrier assignment must name a Linux network namespace")
 	}
 	target, err := ns.Stat()
 	if err != nil {
@@ -147,7 +147,7 @@ func installPinned(ctx context.Context, ns *os.File, ip netip.Addr, rules string
 			}
 		}
 	}
-	return errors.New("Carrier network namespace does not own its assigned address")
+	return errors.New("carrier network namespace does not own its assigned address")
 }
 
 // CheckRuntime verifies the worker tools and kernel in a disposable network

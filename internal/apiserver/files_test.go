@@ -23,6 +23,19 @@ import (
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
 
+func testSigningKeys(t *testing.T, key string) *config.ProjectedFile[config.SecretList] {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "keys.json")
+	data, err := json.Marshal([]string{key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return config.NewSecretListFile(path)
+}
+
 func TestSignedFileURLBindsSandboxOperationPathAndExpiry(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
 	if err := meta.CreateSandbox(context.Background(), &store.SandboxRecord{
@@ -33,9 +46,12 @@ func TestSignedFileURLBindsSandboxOperationPathAndExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLSecret: "test-secret"})
+	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLKeyFile: testSigningKeys(t, "test-secret")})
 	ctx := context.WithValue(context.Background(), principalKey{}, principal{tenant: localTenant})
-	issued, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "download", ExpiresInSeconds: 60})
+	if _, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "download"}); err == nil {
+		t.Fatal("accepted download alias")
+	}
+	issued, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "read", ExpiresInSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,10 +134,10 @@ func TestSignedFileUploadAcrossReplicasHoldsAdmissionAndRejectsReusedID(t *testi
 		t.Fatal(err)
 	}
 	cfg := ServerConfig{
-		Meta:          meta,
-		Catalog:       catalog,
-		TenantKeys:    TenantKeys{sha256.Sum256([]byte("tenant-key")): "first"},
-		FileURLSecret: "across-replicas",
+		Meta:           meta,
+		Catalog:        catalog,
+		TenantKeys:     TenantKeys{sha256.Sum256([]byte("tenant-key")): "first"},
+		FileURLKeyFile: testSigningKeys(t, "across-replicas"),
 	}
 	issuer, transfer := NewServer(cfg), NewServer(cfg)
 	defer issuer.Close()
@@ -178,13 +194,13 @@ func TestSignedFileUploadAcrossReplicasHoldsAdmissionAndRejectsReusedID(t *testi
 
 func TestRejectUnversionedFileURL(t *testing.T) {
 	s := NewServer(ServerConfig{
-		Meta:          store.NewMemoryMetadataStore(),
-		Catalog:       store.NewMemoryRuntimeCatalog(),
-		FileURLSecret: "legacy",
+		Meta:           store.NewMemoryMetadataStore(),
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: testSigningKeys(t, "legacy"),
 	})
 	defer s.Close()
 	expiry := time.Now().Unix() + 60
-	box := &store.SandboxRecord{
+	box := &store.SandboxRecord{TenantID: "local",
 		SandboxID:   "fixture",
 		AccessToken: "token",
 		CreatedAt:   time.Now().Add(-2 * time.Hour),
@@ -225,13 +241,12 @@ func TestFileURLKeyRotationAcrossExistingLinks(t *testing.T) {
 	if err := meta.CreateSandbox(t.Context(), box); err != nil {
 		t.Fatal(err)
 	}
-	legacy := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLSecret: "original"})
-	defer legacy.Close()
+	firstReplica := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLKeyFile: testSigningKeys(t, "original")})
+	defer firstReplica.Close()
 	s := NewServer(ServerConfig{
 		Meta:           meta,
 		Catalog:        store.NewMemoryRuntimeCatalog(),
 		FileURLKeyFile: file,
-		FileURLSecret:  "unused",
 	})
 	defer s.Close()
 	issue := func(server *Server) *http.Request {
@@ -249,18 +264,18 @@ func TestFileURLKeyRotationAcrossExistingLinks(t *testing.T) {
 			t.Fatalf("verification error %v, expected %v", err, want)
 		}
 	}
-	old := issue(legacy)
+	old := issue(firstReplica)
 	check(old, nil)
 	publish(`["original","replacement"]`)
 	overlap := issue(s)
-	if _, _, err := legacy.verifyFileURL(overlap, box); err != nil {
+	if _, _, err := firstReplica.verifyFileURL(overlap, box); err != nil {
 		t.Fatal("first key did not sign")
 	}
 	publish(`["replacement","original"]`)
 	next := issue(s)
 	check(old, nil)
 	check(next, nil)
-	if _, _, err := legacy.verifyFileURL(next, box); !errors.Is(err, errCredential) {
+	if _, _, err := firstReplica.verifyFileURL(next, box); !errors.Is(err, errCredential) {
 		t.Fatal("new link accepted by old key")
 	}
 	publish(`["replacement"]`)

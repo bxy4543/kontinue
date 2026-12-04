@@ -24,7 +24,7 @@ func (f *Filesystem) Write(ctx context.Context, path string, content []byte) err
 }
 
 func (f *Filesystem) DownloadURL(ctx context.Context, path string, expiresInSeconds int64) (string, error) {
-	result, err := f.client.CreateSignedFileURL(ctx, f.sandbox.SandboxID, path, "download", expiresInSeconds)
+	result, err := f.client.CreateSignedFileURL(ctx, f.sandbox.SandboxID, path, "read", expiresInSeconds)
 	if err != nil {
 		return "", err
 	}
@@ -32,7 +32,7 @@ func (f *Filesystem) DownloadURL(ctx context.Context, path string, expiresInSeco
 }
 
 func (f *Filesystem) UploadURL(ctx context.Context, path string, expiresInSeconds int64) (string, error) {
-	result, err := f.client.CreateSignedFileURL(ctx, f.sandbox.SandboxID, path, "upload", expiresInSeconds)
+	result, err := f.client.CreateSignedFileURL(ctx, f.sandbox.SandboxID, path, "write", expiresInSeconds)
 	if err != nil {
 		return "", err
 	}

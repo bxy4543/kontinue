@@ -10,6 +10,7 @@ import (
 )
 
 var (
+	ErrMissingTenant       = errors.New("tenant ID is required")
 	ErrSandboxExists       = errors.New("sandbox ID is already in use")
 	ErrVolumeExists        = errors.New("volume ID is already in use")
 	ErrSnapshotExists      = errors.New("snapshot ID is already in use")
@@ -175,7 +176,7 @@ type SandboxRecord struct {
 	RestoreViewCopiedBytes      *int64                 `json:"restoreViewCopiedBytes,omitempty"`
 	CreateKey                   string                 `json:"createKey,omitempty"`
 	CreateRequestHash           string                 `json:"createRequestHash,omitempty"`
-	TenantID                    string                 `json:"tenantId,omitempty"`
+	TenantID                    string                 `json:"tenantId"`
 	PendingFork                 *PendingFork           `json:"pendingFork,omitempty"`
 	ForkOperationID             string                 `json:"forkOperationId,omitempty"`
 	PendingPlacement            *ActivationPlacement   `json:"pendingPlacement,omitempty"`

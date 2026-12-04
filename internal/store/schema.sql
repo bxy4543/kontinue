@@ -7,7 +7,7 @@ CREATE TABLE kt_volume_store (
 
 CREATE TABLE kt_templates (
     template_id        TEXT PRIMARY KEY,
-    tenant_id          TEXT NOT NULL,
+    tenant_id          TEXT NOT NULL CHECK (tenant_id <> ''),
     build              JSONB,
     details            JSONB NOT NULL,
     name               TEXT NOT NULL,
@@ -55,7 +55,7 @@ CREATE TABLE kt_snapshots (
 
 CREATE TABLE kt_sandboxes (
     sandbox_id            TEXT PRIMARY KEY,
-    payload_json          JSONB NOT NULL CHECK (payload_json ? 'tenantId' AND length(payload_json->>'tenantId') > 0),
+    payload_json          JSONB NOT NULL CHECK (COALESCE(jsonb_typeof(payload_json->'tenantId') = 'string' AND length(payload_json->>'tenantId') > 0, false)),
     state                 TEXT NOT NULL,
     active_snapshot_id    TEXT NOT NULL DEFAULT '',
     updated_at            TIMESTAMPTZ NOT NULL
@@ -70,7 +70,7 @@ CREATE INDEX idx_kt_template_build_snapshot ON kt_templates ((build->>'snapshotI
 
 CREATE TABLE kt_sandbox_delete_receipts (
     sandbox_id TEXT NOT NULL,
-    tenant_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
     expires_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (sandbox_id, tenant_id)
 );
@@ -78,7 +78,7 @@ CREATE INDEX idx_kt_sandbox_delete_expiry ON kt_sandbox_delete_receipts(expires_
 
 CREATE TABLE kt_fork_events (
     operation_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
     child_ids TEXT[] NOT NULL
 );
 
@@ -92,14 +92,14 @@ CREATE TABLE kt_fork_receipts (
 CREATE TABLE kt_volumes (
     volume_id  TEXT PRIMARY KEY,
     storage_id TEXT NOT NULL UNIQUE CHECK (storage_id <> ''),
-    tenant_id  TEXT NOT NULL,
+    tenant_id  TEXT NOT NULL CHECK (tenant_id <> ''),
     payload_json JSONB NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE kt_webhooks (
     webhook_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
     url TEXT NOT NULL,
     events_json JSONB NOT NULL,
     secret TEXT NOT NULL,

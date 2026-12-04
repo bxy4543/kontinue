@@ -79,7 +79,7 @@ export KONTINUE_TENANT_TOKEN="$(
   python3 -c 'import base64, json, sys
 data = json.load(sys.stdin)["data"]
 token = json.loads(base64.b64decode(data["tenants.json"]))["local"]
-print(token[0] if isinstance(token, list) else token)'
+print(token[0])'
 )"
 python3 examples/demo_memory_template.py
 ```

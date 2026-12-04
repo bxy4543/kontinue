@@ -49,12 +49,12 @@ class Filesystem:
 
     def download_url(self, path: str, *, expires_in_seconds: int = 300) -> str:
         return self._client.signed_file_url(
-            self._sandbox.sandbox_id, path, "download", expires_in_seconds
+            self._sandbox.sandbox_id, path, "read", expires_in_seconds
         )["url"]
 
     def upload_url(self, path: str, *, expires_in_seconds: int = 300) -> str:
         return self._client.signed_file_url(
-            self._sandbox.sandbox_id, path, "upload", expires_in_seconds
+            self._sandbox.sandbox_id, path, "write", expires_in_seconds
         )["url"]
 
     def watch(self, path: str) -> Iterator[FileInfo]:

@@ -91,15 +91,14 @@ func main() {
 	}
 
 	var signingFile *config.ProjectedFile[config.SecretList]
-	signingSecret := os.Getenv("KONTINUE_FILE_URL_SECRET")
 	if path := os.Getenv("KONTINUE_FILE_URL_KEYS_FILE"); path != "" {
 		signingFile = config.NewSecretListFile(path)
 		if _, err := signingFile.Get(); err != nil {
 			slog.Error("load file URL signing keys", "error", err)
 			os.Exit(1)
 		}
-	} else if signingSecret == "" && !*allowAnonymous {
-		slog.Error("configure KONTINUE_FILE_URL_KEYS_FILE or KONTINUE_FILE_URL_SECRET so replicas share signed file links")
+	} else if !*allowAnonymous {
+		slog.Error("configure KONTINUE_FILE_URL_KEYS_FILE so replicas share signed file links")
 		os.Exit(1)
 	}
 
@@ -180,7 +179,6 @@ func main() {
 		TraceCredentials:    telemetry.OperatorCredentialsFromEnv(),
 		TenantKeyFile:       keys,
 		FileURLKeyFile:      signingFile,
-		FileURLSecret:       signingSecret,
 		Meta:                metaStore,
 		Catalog:             catalog,
 		Replenisher:         replenisher,

@@ -50,7 +50,7 @@ API 默认启用 `--require-egress-policy=true`。它选择已声明支持 Carri
 
 ## 租户认证与令牌轮换
 
-通过 `--tenant-keys-file` 或 `KONTINUE_TENANT_KEYS_FILE`，让 API 读取挂载的 Secret 目录中的 `tenants.json`。每个租户可映射到一个 bearer token 或一组可接受的 token。轮换时先同时发布新旧令牌，确认每个 API 副本都接受新令牌，再切换客户端并移除旧令牌。每次完整提交文件，副本会跟随 kubelet 投射后的原子替换更新。文件缺失或无效时，API 拒绝租户请求，就绪检查失败，直至修复。本地开发如需明确关闭租户认证，可使用 `--allow-unauthenticated-tenants`。
+通过 `--tenant-keys-file` 或 `KONTINUE_TENANT_KEYS_FILE`，让 API 读取挂载的 Secret 目录中的 `tenants.json`。每个租户对应一个非空的 bearer token 数组。轮换时先同时发布新旧令牌，确认每个 API 副本都接受新令牌，再切换客户端并移除旧令牌。每次完整提交文件，副本会跟随 kubelet 投射后的原子替换更新。文件缺失或无效时，API 拒绝租户请求，就绪检查失败，直至修复。本地开发如需明确关闭租户认证，可使用 `--allow-unauthenticated-tenants`。
 
 ## 运维人员查询链路
 
@@ -60,7 +60,7 @@ API、网关和工作节点通过 `GET /debug/traces` 提供运维链路查询�
 
 ## 文件签名 URL 的密钥轮换
 
-所有 API 副本须使用同一组签名密钥。设置 `KONTINUE_FILE_URL_KEYS_FILE` 指向挂载的 Secret 目录中的 JSON 字符串数组。第一把密钥为新 URL 签名，所有密钥都可用于验证上传与下载。文件缺失或无效时，签名文件传输、链接创建和就绪检查都会返回 HTTP 503。使用单个静态密钥时也可设置 `KONTINUE_FILE_URL_SECRET`。
+所有 API 副本须使用同一组签名密钥。设置 `KONTINUE_FILE_URL_KEYS_FILE` 指向挂载的 Secret 目录中的 JSON 字符串数组。第一把密钥为新 URL 签名，所有密钥都可用于验证上传与下载。文件缺失或无效时，签名文件传输、链接创建和就绪检查都会返回 HTTP 503。
 
 为使已有链接在轮换中继续有效，先把当前密钥放在首位，以真实密钥发布 `["old", "new"]`。确认每个副本已收到更新，再发布 `["new", "old"]`。最后一个副本切换签名密钥后等待一小时，让旧链接过期，然后移除旧密钥。如果因密钥泄露而直接移除它，各副本收到更新后会立即拒绝相应签名的链接。
 

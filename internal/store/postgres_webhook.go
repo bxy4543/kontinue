@@ -11,6 +11,9 @@ import (
 )
 
 func (s *PostgresMetadataStore) CreateWebhook(ctx context.Context, webhook *WebhookRecord) error {
+	if webhook.TenantID == "" {
+		return ErrMissingTenant
+	}
 	now := time.Now().UTC()
 	if webhook.CreatedAt.IsZero() {
 		webhook.CreatedAt = now

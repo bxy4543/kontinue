@@ -247,7 +247,7 @@ export class Client {
     sandboxId: string,
     options: {
       path: string
-      operation: "read" | "write" | "download" | "upload"
+      operation: "read" | "write"
       expiresInSeconds?: number
     },
   ) {

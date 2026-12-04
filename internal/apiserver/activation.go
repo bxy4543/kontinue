@@ -19,9 +19,6 @@ var errActivationAdvanced = errors.New("execution advanced during placement")
 
 // Bind activation to the durable sandbox owner, including on reconciliation.
 func bindActivationOwner(req *protocol.ActivateSlotRequest, owner string, required bool) {
-	if owner == "" {
-		owner = localTenant
-	}
 	req.EgressTenant = owner
 	req.RequireEgressPolicy = required
 }

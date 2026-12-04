@@ -138,7 +138,7 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 	if _, err := cas.PutManifest(ctx, "active", active); err != nil {
 		t.Fatal(err)
 	}
-	pending := &store.SandboxRecord{
+	pending := &store.SandboxRecord{TenantID: "local",
 		SandboxID:         "publisher",
 		State:             store.SandboxStateSuspending,
 		PendingSnapshotID: "new",
@@ -211,7 +211,7 @@ func TestDeleteSupersedesInterruptedSnapshotIntents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{
+	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{TenantID: "local",
 		SandboxID:         "suspending",
 		State:             store.SandboxStateSuspending,
 		ExecutionID:       1,
@@ -220,7 +220,7 @@ func TestDeleteSupersedesInterruptedSnapshotIntents(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{
+	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{TenantID: "local",
 		SandboxID:   "forking",
 		State:       store.SandboxStateFailed,
 		ExecutionID: 1,

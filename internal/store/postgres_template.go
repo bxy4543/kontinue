@@ -46,6 +46,9 @@ func unmarshalTemplateDetails(raw []byte, tpl *TemplateRecord) error {
 }
 
 func (s *PostgresMetadataStore) CreateTemplate(ctx context.Context, tpl *TemplateRecord) error {
+	if tpl.TenantID == "" {
+		return ErrMissingTenant
+	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if tpl.CreatedAt.IsZero() {
 		tpl.CreatedAt = now
@@ -136,7 +139,7 @@ func (s *PostgresMetadataStore) DeleteTemplate(ctx context.Context, templateID s
 		if err != nil {
 			return err
 		}
-		_, err = enqueueWebhook(ctx, tx, ownerID(owner), event)
+		_, err = enqueueWebhook(ctx, tx, owner, event)
 		return err
 	})
 }

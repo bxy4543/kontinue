@@ -39,7 +39,7 @@ func TestPostgresSnapshotIntentNeedsOnlyOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.DeleteVolume(ctx, vol)
-	if err := db.CreateTemplate(ctx, &TemplateRecord{TemplateID: id, GoldenSnapshotID: id}); err != nil {
+	if err := db.CreateTemplate(ctx, &TemplateRecord{TenantID: "local", TemplateID: id, GoldenSnapshotID: id}); err != nil {
 		t.Fatal(err)
 	}
 	defer db.DeleteTemplate(ctx, id)

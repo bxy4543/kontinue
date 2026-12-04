@@ -8,6 +8,9 @@ import (
 )
 
 func (m *MemoryMetadataStore) CreateTemplate(_ context.Context, tpl *TemplateRecord) error {
+	if tpl.TenantID == "" {
+		return ErrMissingTenant
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -81,7 +84,7 @@ func (m *MemoryMetadataStore) DeleteTemplate(_ context.Context, id string) error
 		return err
 	}
 	delete(m.templates, id)
-	m.enqueueWebhookLocked(ownerID(current.TenantID), event)
+	m.enqueueWebhookLocked(current.TenantID, event)
 	return nil
 }
 

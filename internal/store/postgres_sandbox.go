@@ -45,7 +45,9 @@ type sqlExecutor interface {
 }
 
 func insertSandbox(ctx context.Context, db sqlExecutor, sbx *SandboxRecord) error {
-	sbx.TenantID = ownerID(sbx.TenantID)
+	if sbx.TenantID == "" {
+		return ErrMissingTenant
+	}
 	now := time.Now().UTC()
 	if sbx.CreatedAt.IsZero() {
 		sbx.CreatedAt = now
@@ -113,7 +115,9 @@ func (s *PostgresMetadataStore) SaveSandboxWithEvent(ctx context.Context, sbx *S
 }
 
 func updateSandbox(ctx context.Context, db sqlExecutor, sbx *SandboxRecord) error {
-	sbx.TenantID = ownerID(sbx.TenantID)
+	if sbx.TenantID == "" {
+		return ErrMissingTenant
+	}
 	sbx.UpdatedAt = time.Now().UTC()
 	raw, err := json.Marshal(sbx)
 	if err != nil {
@@ -243,7 +247,7 @@ func (s *PostgresMetadataStore) DeleteSandboxWithEvent(ctx context.Context, id s
 func (s *PostgresMetadataStore) HasSandboxDeleteReceipt(ctx context.Context, id, tenant string) (bool, error) {
 	var found bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM kt_sandbox_delete_receipts
-		WHERE sandbox_id=$1 AND tenant_id=$2 AND expires_at > now())`, id, ownerID(tenant)).Scan(&found)
+		WHERE sandbox_id=$1 AND tenant_id=$2 AND expires_at > now())`, id, tenant).Scan(&found)
 	return found, err
 }
 

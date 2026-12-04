@@ -143,7 +143,7 @@ func (m *MemoryMetadataStore) ClaimSnapshot(_ context.Context, c SnapshotCapture
 	}
 	if c.Kind == protocol.SnapshotKindPersistent {
 		sb, ok := m.sandboxes[c.SourceID]
-		sameExecution := ok && sb.LifecycleID == c.LifecycleID && sb.ExecutionID == c.ExecutionID && sb.CurrentSlotID == c.SlotID && ownerID(sb.TenantID) == c.TenantID
+		sameExecution := ok && sb.LifecycleID == c.LifecycleID && sb.ExecutionID == c.ExecutionID && sb.CurrentSlotID == c.SlotID && sb.TenantID == c.TenantID
 		busy := sb.PendingFork != nil || (sb.PendingPersistentSnapshotID != "" && sb.PendingPersistentSnapshotID != c.SnapshotID)
 		if !sameExecution || sb.State != SandboxStateRunning || busy {
 			return false, ErrTransitionLocked

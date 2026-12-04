@@ -110,7 +110,7 @@ func TestWebhookHTTPAPIOnlyReturnsSecretOnCreate(t *testing.T) {
 }
 
 func TestForkPayloadProjectsCredentialsOnlyForCaller(t *testing.T) {
-	child := &store.SandboxRecord{
+	child := &store.SandboxRecord{TenantID: "local",
 		SandboxID:      "child",
 		AccessToken:    "test-issued",
 		BootstrapToken: "test-bootstrap",

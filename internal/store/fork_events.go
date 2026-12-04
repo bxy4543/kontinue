@@ -18,7 +18,7 @@ type ForkEventIntent struct {
 func forkEventIntent(source *SandboxRecord, children []*SandboxRecord) ForkEventIntent {
 	intent := ForkEventIntent{
 		OperationID: source.PendingFork.OperationID,
-		TenantID:    ownerID(source.TenantID),
+		TenantID:    source.TenantID,
 		ChildIDs:    make([]string, len(children)),
 	}
 	for i, child := range children {

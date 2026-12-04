@@ -56,7 +56,7 @@ export class Filesystem {
   async downloadUrl(path: string, expiresInSeconds = 300): Promise<string> {
     const result = await this.client.signedFileUrl(this.sandbox.sandboxId, {
       path,
-      operation: "download",
+      operation: "read",
       expiresInSeconds,
     })
     return result.url
@@ -65,7 +65,7 @@ export class Filesystem {
   async uploadUrl(path: string, expiresInSeconds = 300): Promise<string> {
     const result = await this.client.signedFileUrl(this.sandbox.sandboxId, {
       path,
-      operation: "upload",
+      operation: "write",
       expiresInSeconds,
     })
     return result.url

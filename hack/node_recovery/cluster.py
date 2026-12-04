@@ -566,7 +566,7 @@ def configure(options):
         r"jsonpath={.data.tenants\.json}",
     )
     local_keys = json.loads(base64.b64decode(secret))["local"]
-    tenant_token = local_keys[0] if isinstance(local_keys, list) else local_keys
+    tenant_token = local_keys[0]
     trace_token = base64.b64decode(
         kubectl(
             "-n",

@@ -61,7 +61,7 @@ func TestNodeActivatingUsesPendingPlacement(t *testing.T) {
 		ctx := t.Context()
 		node := rand.Text()
 		slot := protocol.CarrierSlot{NodeID: node}
-		sb := &store.SandboxRecord{SandboxID: rand.Text(), State: store.SandboxStateCreating, CurrentNodeID: node}
+		sb := &store.SandboxRecord{TenantID: "local", SandboxID: rand.Text(), State: store.SandboxStateCreating, CurrentNodeID: node}
 		if err := meta.CreateSandbox(ctx, sb); err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +83,7 @@ func TestNodeActivatingUsesPendingPlacement(t *testing.T) {
 			check(node, state != store.SandboxStateRunning)
 			check(node+"-other", false)
 		}
-		tpl := &store.TemplateRecord{
+		tpl := &store.TemplateRecord{TenantID: "local",
 			TemplateID: rand.Text(),
 			Phase:      "Starting",
 			Build:      &store.TemplateBuild{Slot: slot},
@@ -110,7 +110,7 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sb := &store.SandboxRecord{
+	sb := &store.SandboxRecord{TenantID: "local",
 		SandboxID:        "foreground",
 		State:            store.SandboxStateCreating,
 		PendingPlacement: &store.ActivationPlacement{Slot: protocol.CarrierSlot{NodeID: "busy"}},

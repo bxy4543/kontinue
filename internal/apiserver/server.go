@@ -29,7 +29,6 @@ type ServerConfig struct {
 	TraceCredentials    telemetry.OperatorCredentials
 	TenantKeys          TenantKeys
 	TenantKeyFile       *config.ProjectedFile[TenantKeys]
-	FileURLSecret       string
 	FileURLKeyFile      *config.ProjectedFile[config.SecretList]
 	Meta                store.MetadataStore
 	Catalog             store.RuntimeCatalog
@@ -55,7 +54,6 @@ type Server struct {
 	mux              *http.ServeMux
 	nodeConnMu       sync.Mutex
 	nodeConns        map[workerEndpoint]*grpc.ClientConn
-	staticFileKeys   config.SecretList
 	webhookClient    *http.Client
 	webhookWake      chan struct{}
 }
@@ -77,22 +75,13 @@ func NewServer(cfg ServerConfig) *Server {
 		}
 		cfg.Placement = NewPlacementEngine(cfg.Catalog, cold)
 	}
-	var staticKeys config.SecretList
-	if cfg.FileURLKeyFile == nil {
-		key := cfg.FileURLSecret
-		if key == "" {
-			key = randHex(32)
-		}
-		staticKeys = config.SecretList{[]byte(key)}
-	}
 	s := &Server{
-		forkWorkers:    semaphore.NewWeighted(int64(cfg.ForkParallelism)),
-		cfg:            cfg,
-		ktdClient:      protocol.NewKtdClient(30 * time.Second),
-		mux:            http.NewServeMux(),
-		nodeConns:      make(map[workerEndpoint]*grpc.ClientConn),
-		staticFileKeys: staticKeys,
-		webhookWake:    make(chan struct{}, 4),
+		forkWorkers: semaphore.NewWeighted(int64(cfg.ForkParallelism)),
+		cfg:         cfg,
+		ktdClient:   protocol.NewKtdClient(30 * time.Second),
+		mux:         http.NewServeMux(),
+		nodeConns:   make(map[workerEndpoint]*grpc.ClientConn),
+		webhookWake: make(chan struct{}, 4),
 		webhookClient: &http.Client{
 			Timeout:       10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

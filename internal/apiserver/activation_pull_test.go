@@ -212,7 +212,7 @@ func TestReplayCreateAfterTemplateRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := &store.SandboxRecord{
+	record := &store.SandboxRecord{TenantID: "local",
 		SandboxID:         req.SandboxID,
 		LifecycleID:       "original",
 		State:             store.SandboxStateSuspended,

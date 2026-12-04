@@ -181,7 +181,7 @@ def run(args, stack):
     cli = Client(
         base_url=api,
         gateway_url=gateway,
-        tenant_token=tenant[0] if isinstance(tenant, list) else tenant,
+        tenant_token=tenant[0],
         retries=0,
         timeout=90,
     )

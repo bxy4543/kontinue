@@ -29,7 +29,7 @@ func TestRecoveryPersistsFailureOnlyForCurrentAllocation(t *testing.T) {
 	catalog := store.NewMemoryRuntimeCatalog()
 	server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 	defer server.Close()
-	sb := store.SandboxRecord{
+	sb := store.SandboxRecord{TenantID: "local",
 		SandboxID:        "box",
 		ExecutionID:      1,
 		CurrentNodeID:    "node",
@@ -134,7 +134,7 @@ func TestActivationDropsLockAndFencesDelayedReply(t *testing.T) {
 				PodIP:        "10.0.0.2",
 				PodUID:       "pod",
 			}
-			box := &store.SandboxRecord{
+			box := &store.SandboxRecord{TenantID: "local",
 				SandboxID:     "box",
 				State:         store.SandboxStateCreating,
 				ExecutionID:   1,
@@ -273,7 +273,7 @@ func TestSuspendReleaseRetainsAssignmentUntilPodDeletionIsConfirmed(t *testing.T
 	go func() { _ = worker.Serve(lis) }()
 	meta := store.NewMemoryMetadataStore()
 	catalog := store.NewMemoryRuntimeCatalog()
-	box := &store.SandboxRecord{
+	box := &store.SandboxRecord{TenantID: "local",
 		SandboxID:           "box",
 		State:               store.SandboxStateSuspended,
 		ExecutionID:         2,
@@ -472,7 +472,7 @@ func TestRouteRepairCannotWakeSuspendedSandbox(t *testing.T) {
 	catalog := store.NewMemoryRuntimeCatalog()
 	server := NewServer(ServerConfig{Meta: meta, Catalog: catalog})
 	defer server.Close()
-	observed := store.SandboxRecord{
+	observed := store.SandboxRecord{TenantID: "local",
 		SandboxID:        "box",
 		State:            store.SandboxStateRunning,
 		ExecutionID:      1,
@@ -519,7 +519,7 @@ func TestRouteRepairRepublishesOnlyTheVerifiedRunningExecution(t *testing.T) {
 		})
 	}))
 	defer guest.Close()
-	box := store.SandboxRecord{
+	box := store.SandboxRecord{TenantID: "local",
 		SandboxID:     "box",
 		State:         store.SandboxStateRunning,
 		ExecutionID:   1,
@@ -565,7 +565,7 @@ func TestDeleteCancelsPendingPlacementWithoutReleaseRPC(t *testing.T) {
 	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life", false); err != nil {
 		t.Fatal(err)
 	}
-	box := &store.SandboxRecord{
+	box := &store.SandboxRecord{TenantID: "local",
 		SandboxID:        "pending",
 		State:            store.SandboxStateCreating,
 		ExecutionID:      1,
@@ -620,7 +620,7 @@ func TestDeleteReleasesPlacementAfterHydrationStarted(t *testing.T) {
 	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life", false); err != nil {
 		t.Fatal(err)
 	}
-	box := &store.SandboxRecord{
+	box := &store.SandboxRecord{TenantID: "local",
 		SandboxID:           "active-pending",
 		State:               store.SandboxStateCreating,
 		ExecutionID:         1,
@@ -672,7 +672,7 @@ func TestFailedSandboxSweepReturnsUnstartedPlacement(t *testing.T) {
 	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "failed-life", false); err != nil {
 		t.Fatal(err)
 	}
-	box := &store.SandboxRecord{
+	box := &store.SandboxRecord{TenantID: "local",
 		SandboxID:        "failed",
 		State:            store.SandboxStateFailed,
 		ExecutionID:      1,
@@ -707,7 +707,7 @@ func TestRunningReplayFencesRouteRepair(t *testing.T) {
 		})
 	}))
 	defer guest.Close()
-	sb := store.SandboxRecord{
+	sb := store.SandboxRecord{TenantID: "local",
 		SandboxID:     "box",
 		ExecutionID:   2,
 		LifecycleID:   "life",

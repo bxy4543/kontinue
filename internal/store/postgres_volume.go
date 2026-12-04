@@ -27,7 +27,7 @@ func (s *PostgresMetadataStore) CreateVolume(ctx context.Context, volume *Volume
 		if err != nil {
 			return err
 		}
-		_, err = enqueueWebhook(ctx, tx, ownerID(volume.TenantID), event)
+		_, err = enqueueWebhook(ctx, tx, volume.TenantID, event)
 		return err
 	})
 }
@@ -103,7 +103,7 @@ func (s *PostgresMetadataStore) DeleteVolume(ctx context.Context, v *VolumeRecor
 		if err != nil {
 			return err
 		}
-		_, err = enqueueWebhook(ctx, tx, ownerID(v.TenantID), event)
+		_, err = enqueueWebhook(ctx, tx, v.TenantID, event)
 		return err
 	})
 }

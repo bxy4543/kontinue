@@ -65,7 +65,7 @@ def ensure_tokens():
         if not os.environ.get("KONTINUE_TENANT_TOKEN") and "tenants.json" in data:
             tenants = json.loads(base64.b64decode(data["tenants.json"]).decode("utf-8"))
             if tenants.get("local"):
-                os.environ["KONTINUE_TENANT_TOKEN"] = tenants["local"]
+                os.environ["KONTINUE_TENANT_TOKEN"] = tenants["local"][0]
         if not os.environ.get("KONTINUE_TRACE_TOKEN") and "trace-token" in data:
             os.environ["KONTINUE_TRACE_TOKEN"] = (
                 base64.b64decode(data["trace-token"]).decode("utf-8").strip()

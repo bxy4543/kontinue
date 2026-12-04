@@ -36,14 +36,14 @@ func (m *MemoryMetadataStore) CreateSandbox(_ context.Context, sbx *SandboxRecor
 			}
 		}
 	}
-	if err := m.checkVolumeOwners(sbx); err != nil {
+	if err := m.validateSandboxOwner(sbx); err != nil {
 		return err
 	}
 	m.insertSandbox(sbx)
 	return nil
 }
 func (m *MemoryMetadataStore) insertSandbox(sbx *SandboxRecord) {
-	sbx.TenantID = ownerID(sbx.TenantID)
+
 	now := time.Now().UTC()
 	if sbx.CreatedAt.IsZero() {
 		sbx.CreatedAt = now
@@ -92,10 +92,10 @@ func (m *MemoryMetadataStore) SaveSandboxWithEvent(_ context.Context, sbx *Sandb
 	if _, exists := m.sandboxes[sbx.SandboxID]; !exists {
 		return ErrNotFound
 	}
-	if err := m.checkVolumeOwners(sbx); err != nil {
+	if err := m.validateSandboxOwner(sbx); err != nil {
 		return err
 	}
-	sbx.TenantID = ownerID(sbx.TenantID)
+
 	sbx.UpdatedAt = time.Now().UTC()
 	if err := m.buildWebhookLocked(sbx.TenantID, event); err != nil {
 		return err
@@ -124,7 +124,7 @@ func (m *MemoryMetadataStore) CommitFork(_ context.Context, source *SandboxRecor
 		if _, ok := m.sandboxes[child.SandboxID]; ok || ids[child.SandboxID] {
 			return ErrSandboxExists
 		}
-		if err := m.checkVolumeOwners(child); err != nil {
+		if err := m.validateSandboxOwner(child); err != nil {
 			return err
 		}
 		ids[child.SandboxID] = true
@@ -206,7 +206,7 @@ func (m *MemoryMetadataStore) deleteSandboxLocked(sandboxID string) (string, boo
 	if !ok {
 		return "", false
 	}
-	tenant := ownerID(sb.TenantID)
+	tenant := sb.TenantID
 	m.deleteReceipts[[2]string{sandboxID, tenant}] = time.Now().Add(SandboxDeleteReceiptTTL)
 	delete(m.sandboxes, sandboxID)
 	for key := range m.forkReceipts {
@@ -220,7 +220,7 @@ func (m *MemoryMetadataStore) deleteSandboxLocked(sandboxID string) (string, boo
 func (m *MemoryMetadataStore) HasSandboxDeleteReceipt(_ context.Context, id, tenant string) (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.deleteReceipts[[2]string{id, ownerID(tenant)}].After(time.Now()), nil
+	return m.deleteReceipts[[2]string{id, tenant}].After(time.Now()), nil
 }
 
 func (m *MemoryMetadataStore) PruneSandboxDeleteReceipts(_ context.Context) error {

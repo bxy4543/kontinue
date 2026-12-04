@@ -132,7 +132,7 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: "tpl-live", Phase: "Ready", GoldenSnapshotID: "snap-template"}); err != nil {
+	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TenantID: "local", TemplateID: "tpl-live", Phase: "Ready", GoldenSnapshotID: "snap-template"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,7 +179,7 @@ func TestSnapshotIDsAreImmutableInMemory(t *testing.T) {
 
 func TestMemorySaveSandboxRequiresExistingRecord(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
-	sbx := &store.SandboxRecord{SandboxID: "missing"}
+	sbx := &store.SandboxRecord{TenantID: "local", SandboxID: "missing"}
 	if err := meta.SaveSandbox(context.Background(), sbx); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("save of missing sandbox error=%v, want ErrNotFound", err)
 	}
@@ -704,4 +704,19 @@ func rawRedis(t *testing.T, endpoint string) *redis.Client {
 		t.Fatal(err)
 	}
 	return redis.NewClient(opts)
+}
+
+func TestRejectMissingTenant(t *testing.T) {
+	m := store.NewMemoryMetadataStore()
+	ctx := t.Context()
+	for _, err := range []error{
+		m.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: "box"}),
+		m.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: "template"}),
+		m.CreateVolume(ctx, &store.VolumeRecord{VolumeID: "volume"}),
+		m.CreateWebhook(ctx, &store.WebhookRecord{}),
+	} {
+		if !errors.Is(err, store.ErrMissingTenant) {
+			t.Errorf("missing tenant returned %v", err)
+		}
+	}
 }
