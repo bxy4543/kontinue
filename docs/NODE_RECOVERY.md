@@ -55,7 +55,7 @@ The `fingerprint` case uses two workers with matching hardware and runtime. It c
 
 The `pager-placement` case takes both pagers offline. A 32 MiB guest first resumes from the origin's complete local cache. After another suspend the test withholds one nonzero chunk while leaving its manifest intact. Resume returns HTTP 503. PostgreSQL keeps the execution in `RESUMING` without a worker assignment. Redis has neither a slot reservation nor a route. Bringing up only the other worker's pager lets the same execution recover over ArenaFS with the original guest PID and buffer checksum.
 
-The `pager-offline` case holds activation after the API has persisted a Carrier assignment, then removes the assigned worker's pager. The API returns HTTP 503, the worker records the pending mount attempt and the route stays absent. The test kills the controller while the pager is offline. When paging becomes available, the sweeper retries the same sandbox generation on its original Carrier.
+The `pager-offline` case pauses the transaction after Carrier selection, removes the selected worker's pager and lets the assignment commit. The API returns HTTP 503, the worker records the pending mount attempt and the route stays absent. The test kills the controller while the pager is offline. When paging becomes available, the sweeper retries the same sandbox generation on its original Carrier.
 
 The `pager-cancel` case suspends the only eligible controller process while its pager is offline. It waits for an outstanding node RPC and a PostgreSQL row in `RESUMING` with no assigned Carrier. Deletion must complete while the check is outstanding. When the controller continues, the old resume returns HTTP 409 and leaves no placement or route.
 
