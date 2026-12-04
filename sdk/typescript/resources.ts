@@ -1,4 +1,9 @@
-import { APIError, type SandboxCreateOptions } from "./types.ts"
+import {
+  APIError,
+  type TemplateCreateOptions,
+  type VolumeCreateOptions,
+  type SandboxCreateOptions,
+} from "./types.ts"
 import { type Client } from "./client.ts"
 import { normalizeCreateOptions, Sandbox } from "./sandbox.ts"
 
@@ -35,7 +40,7 @@ export class VolumeResource {
   constructor(client: Client) {
     this.client = client
   }
-  create(options: Record<string, unknown> = {}) {
+  create(options: VolumeCreateOptions = {}) {
     return this.client.createVolume(options)
   }
   list() {
@@ -55,7 +60,7 @@ export class TemplateResource {
   get(templateId: string) {
     return this.client.getTemplate(templateId)
   }
-  create(options: Record<string, unknown>) {
+  create(options: TemplateCreateOptions) {
     return this.client.createTemplate(options)
   }
   exists(templateId: string) {

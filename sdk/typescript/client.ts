@@ -1,5 +1,10 @@
 import {
   APIError,
+  type TemplateBuildOptions,
+  type TemplateCreateOptions,
+  type TemplateInfo,
+  type VolumeCreateOptions,
+  type VolumeInfo,
   type SandboxInfo,
   type ClientOptions,
   type WebSocketConstructor,
@@ -258,23 +263,23 @@ export class Client {
       expiresAtUnixSeconds: number
     }>("POST", `/v1/sandboxes/${encodeURIComponent(sandboxId)}/files/urls`, options)
   }
-  createVolume(options: Record<string, unknown> = {}) {
-    return this.request<unknown>("POST", "/v1/volumes", options)
+  createVolume(options: VolumeCreateOptions = {}) {
+    return this.request<VolumeInfo>("POST", "/v1/volumes", options)
   }
   listVolumes() {
-    return this.request<unknown[]>("GET", "/v1/volumes")
+    return this.request<VolumeInfo[]>("GET", "/v1/volumes")
   }
   listTemplates() {
-    return this.request<unknown[]>("GET", "/v1/templates")
+    return this.request<TemplateInfo[]>("GET", "/v1/templates")
   }
-  createTemplate(options: Record<string, unknown>) {
-    return this.request<unknown>("POST", "/v1/templates", options)
+  createTemplate(options: TemplateCreateOptions) {
+    return this.request<TemplateInfo>("POST", "/v1/templates", options)
   }
   getTemplate(templateId: string) {
-    return this.request<unknown>("GET", `/v1/templates/${encodeURIComponent(templateId)}`)
+    return this.request<TemplateInfo>("GET", `/v1/templates/${encodeURIComponent(templateId)}`)
   }
-  rebuildTemplate(templateId: string, options: Record<string, unknown> = {}) {
-    return this.request<unknown>(
+  rebuildTemplate(templateId: string, options: TemplateBuildOptions = {}) {
+    return this.request<TemplateInfo>(
       "POST",
       `/v1/templates/${encodeURIComponent(templateId)}/builds`,
       options,

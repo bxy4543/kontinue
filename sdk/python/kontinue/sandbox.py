@@ -4,11 +4,12 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Unpack
 
 from .client import Client
 from .commands import Commands
 from .files import Filesystem
+from .models import ListOptions, SandboxOptions
 from .pty import Pty
 
 
@@ -29,7 +30,11 @@ class Sandbox:
 
     @classmethod
     def create(
-        cls, template_id: str | None = None, *, client: Client | None = None, **options: Any
+        cls,
+        template_id: str | None = None,
+        *,
+        client: Client | None = None,
+        **options: Unpack[SandboxOptions],
     ) -> Sandbox:
         active_client = client or Client()
         return cls(active_client, active_client.create_sandbox(template_id, **options))
@@ -40,14 +45,9 @@ class Sandbox:
         return cls(active_client, active_client.connect(sandbox_id))
 
     @classmethod
-    def list(cls, *, client: Client | None = None, **options: Any) -> list[Sandbox]:
+    def list(cls, *, client: Client | None = None, **options: Unpack[ListOptions]) -> list[Sandbox]:
         active_client = client or Client()
-        page = active_client.list_sandboxes(
-            state=options.get("state", ""),
-            template_id=options.get("template_id", ""),
-            cursor=options.get("cursor", ""),
-            limit=options.get("limit", 100),
-        )
+        page = active_client.list_sandboxes(**options)
         return [cls(active_client, info) for info in page.get("sandboxes", [])]
 
     @property

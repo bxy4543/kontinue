@@ -190,11 +190,11 @@ def run(args, stack):
     snapshots = set()
     for tpl in templates:
         info = cli.create_template(
-            templateId=tpl,
+            template_id=tpl,
             name=tpl,
-            baseImage=bench.IMAGE,
-            warmupScript="echo " + tpl,
-            pinInL1Tmpfs=True,
+            base_image=bench.IMAGE,
+            warmup_script="echo " + tpl,
+            pin_in_l1_tmpfs=True,
         )
         stack.callback(cli.delete_template, tpl)
         if info["phase"] != "Ready":

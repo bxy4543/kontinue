@@ -35,3 +35,21 @@ class HTTPMethodTest(TestCase):
         self.assertEqual(json.loads(open_request.call_args.args[0].data)["content"], "AAH+/w==")
         with self.assertRaises(TypeError):
             client.create_sandbox(timeout_ms=30000)
+
+    @patch("urllib.request.urlopen")
+    def test_template_and_volume_options(self, open_request):
+        import json
+
+        open_request.return_value.__enter__.return_value.read.return_value = b"{}"
+        client = Client()
+        client.templates.create(base_image="guest", template_id="tpl", pin_in_l1_tmpfs=True)
+        body = json.loads(open_request.call_args.args[0].data)
+        self.assertEqual(body["templateId"], "tpl")
+        self.assertEqual(body["baseImage"], "guest")
+        self.assertIs(body["pinInL1Tmpfs"], True)
+        client.volumes.create(volume_id="vol")
+        self.assertEqual(json.loads(open_request.call_args.args[0].data)["volumeId"], "vol")
+        with self.assertRaises(TypeError):
+            client.templates.create(baseImage="guest")
+        with self.assertRaises(TypeError):
+            client.sandboxes.list(templateId="tpl")

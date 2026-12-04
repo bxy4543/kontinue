@@ -222,14 +222,38 @@ class Client:
             {"path": path, "operation": operation, "expiresInSeconds": expires_in_seconds},
         )
 
-    def create_volume(self, **options: Any) -> dict[str, Any]:
-        return self._request("POST", "/v1/volumes", options)
+    def create_volume(
+        self, *, volume_id: str = "", name: str = "", metadata: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", "/v1/volumes", {"volumeId": volume_id, "name": name, "metadata": metadata or {}}
+        )
 
     def list_volumes(self) -> list[dict[str, Any]]:
         return self._request("GET", "/v1/volumes")
 
-    def create_template(self, **options: Any) -> dict[str, Any]:
-        return self._request("POST", "/v1/templates", options)
+    def create_template(
+        self,
+        *,
+        base_image: str,
+        template_id: str = "",
+        name: str = "",
+        warmup_script: str = "",
+        tier: str = "",
+        pin_in_l1_tmpfs: bool = False,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/templates",
+            {
+                "templateId": template_id,
+                "baseImage": base_image,
+                "name": name,
+                "warmupScript": warmup_script,
+                "tier": tier,
+                "pinInL1Tmpfs": pin_in_l1_tmpfs,
+            },
+        )
 
     def list_templates(self) -> list[dict[str, Any]]:
         return self._request("GET", "/v1/templates")
@@ -237,9 +261,26 @@ class Client:
     def get_template(self, template_id: str) -> dict[str, Any]:
         return self._request("GET", f"/v1/templates/{urllib.parse.quote(template_id)}")
 
-    def rebuild_template(self, template_id: str, **options: Any) -> dict[str, Any]:
+    def rebuild_template(
+        self,
+        template_id: str,
+        *,
+        base_image: str = "",
+        name: str = "",
+        warmup_script: str = "",
+        tier: str = "",
+        pin_in_l1_tmpfs: bool = False,
+    ) -> dict[str, Any]:
         return self._request(
-            "POST", f"/v1/templates/{urllib.parse.quote(template_id)}/builds", options
+            "POST",
+            f"/v1/templates/{urllib.parse.quote(template_id)}/builds",
+            {
+                "baseImage": base_image,
+                "name": name,
+                "warmupScript": warmup_script,
+                "tier": tier,
+                "pinInL1Tmpfs": pin_in_l1_tmpfs,
+            },
         )
 
     def template_builds(self, template_id: str) -> list[dict[str, Any]]:

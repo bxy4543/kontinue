@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Unpack
 
 from .client import Client
 from .commands import CommandHandle
-from .models import CommandResult, FileEntry, FileInfo, ProcessInfo
+from .models import (
+    CommandResult,
+    FileEntry,
+    FileInfo,
+    ProcessInfo,
+    SandboxOptions,
+)
 from .pty import PtyCreateOptions, PtySession
 from .sandbox import Sandbox
 
@@ -137,7 +143,11 @@ class AsyncSandbox:
 
     @classmethod
     async def create(
-        cls, template_id: str | None = None, *, client: Client | None = None, **options: Any
+        cls,
+        template_id: str | None = None,
+        *,
+        client: Client | None = None,
+        **options: Unpack[SandboxOptions],
     ) -> AsyncSandbox:
         return cls(await asyncio.to_thread(Sandbox.create, template_id, client=client, **options))
 

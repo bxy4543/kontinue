@@ -137,3 +137,42 @@ export type DashboardSummary = {
   templates: unknown[]
   volumes: unknown[]
 }
+
+export type TemplateBuildOptions = {
+  name?: string
+  baseImage?: string
+  warmupScript?: string
+  tier?: string
+  pinInL1Tmpfs?: boolean
+}
+
+export type TemplateCreateOptions = TemplateBuildOptions & {
+  templateId?: string
+  baseImage: string
+}
+
+export type TemplateInfo = {
+  templateId: string
+  name: string
+  baseImage: string
+  tier: string
+  version: number
+  tags?: Record<string, string>
+  pinInL1Tmpfs: boolean
+  phase: string
+  goldenSnapshotId?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type VolumeCreateOptions = {
+  volumeId?: string
+  name?: string
+  metadata?: Record<string, string>
+}
+
+export type VolumeInfo = VolumeCreateOptions & {
+  volumeId: string
+  createdAt: string
+  updatedAt: string
+}

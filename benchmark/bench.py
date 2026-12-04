@@ -302,11 +302,11 @@ def run(args):
         else:
             own_template = True
             tpl = client.create_template(
-                templateId=template_id,
+                template_id=template_id,
                 name=prefix,
-                baseImage=args.image,
-                warmupScript=TEMPLATE_WARMUP if "create-to-ping" in suites else "echo ready",
-                pinInL1Tmpfs=True,
+                base_image=args.image,
+                warmup_script=TEMPLATE_WARMUP if "create-to-ping" in suites else "echo ready",
+                pin_in_l1_tmpfs=True,
             )
         if tpl["phase"] != "Ready" or tpl["templateId"] != template_id:
             raise ValueError("expected a ready benchmark template")

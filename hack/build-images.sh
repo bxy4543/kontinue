@@ -46,7 +46,7 @@ done
 cp "$bin/ktd" "$stage/ktd"
 cp examples/python-agent-template/Dockerfile "$stage/Dockerfile"
 docker build "${options[@]}" -t "$prefix/python-agent:$tag" "$stage"
-docker build "${options[@]}" -f build/Dockerfile.carrier -t "$prefix/carrier:$tag" .
+docker build "${options[@]}" -f build/Dockerfile.rust-linux --target carrier -t "$prefix/carrier:$tag" .
 
 if [[ "$scope" == all ]]; then
   for service in kontinue-apiserver kontinue-gateway kontinued; do

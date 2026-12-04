@@ -1,7 +1,37 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
+
+
+class SandboxOptions(TypedDict, total=False):
+    sandbox_id: str | None
+    snapshot_id: str | None
+    base_image: str | None
+    tier: str | None
+    env_vars: dict[str, str] | None
+    idle_timeout_seconds: int | None
+    cpu_millis: int | None
+    memory_bytes: int | None
+    allow_filesystem_only_fallback: bool | None
+    metadata: dict[str, str] | None
+    volumes: list[dict[str, Any]] | None
+    egress_policy: dict[str, Any] | None
+
+
+class ListOptions(TypedDict, total=False):
+    state: str
+    template_id: str
+    cursor: str
+    limit: int
+
+
+class TemplateOptions(TypedDict, total=False):
+    template_id: str
+    name: str
+    warmup_script: str
+    tier: str
+    pin_in_l1_tmpfs: bool
 
 
 class APIError(RuntimeError):
