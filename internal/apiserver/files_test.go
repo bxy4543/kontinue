@@ -150,18 +150,14 @@ func TestSignedFileUploadAcrossReplicasHoldsAdmissionAndRejectsReusedID(t *testi
 	}
 }
 
-func TestLegacySignedURLRequiresSandboxToPredateIssuanceWindow(t *testing.T) {
+func TestRejectUnversionedFileURL(t *testing.T) {
 	s := NewServer(ServerConfig{Meta: store.NewMemoryMetadataStore(), Catalog: store.NewMemoryRuntimeCatalog(), FileURLSecret: "legacy"})
 	defer s.Close()
 	expiry := time.Now().Unix() + 60
 	box := &store.SandboxRecord{SandboxID: "fixture", AccessToken: "token", CreatedAt: time.Now().Add(-2 * time.Hour)}
 	query := url.Values{"operation": {"read"}, "path": {"/data"}, "expiresAt": {strconv.FormatInt(expiry, 10)},
-		"signature": {base64.RawURLEncoding.EncodeToString(fileURLMAC([]byte("legacy"), box.SandboxID, "read", "/data", expiry, ""))}}
+		"signature": {base64.RawURLEncoding.EncodeToString(fileURLMAC([]byte("legacy"), box.SandboxID, "read", "/data", expiry, box.AccessToken))}}
 	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/fixture/files?"+query.Encode(), nil)
-	if _, _, err := s.verifyFileURL(r, box); err != nil {
-		t.Fatal(err)
-	}
-	box.CreatedAt = time.Now()
 	if _, _, err := s.verifyFileURL(r, box); !errors.Is(err, errCredential) {
 		t.Fatalf("accepted ambiguous legacy URL: %v", err)
 	}

@@ -289,30 +289,10 @@ func (s *Server) advanceTemplateBuild(ctx context.Context, t *store.TemplateReco
 
 func (s *Server) captureTemplate(ctx context.Context, t *store.TemplateRecord) error {
 	b := t.Build
-	if _, err := s.capturedSnapshot(ctx, b.SnapshotID, t.TenantID, "builder-"+t.TemplateID, b.BootstrapToken, protocol.SnapshotKindGoldenTemplate); err == nil {
-		return nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
 	prep := &protocol.PrepareCheckpointRequest{SandboxID: "builder-" + t.TemplateID, ExecutionID: 1, LifecycleID: b.LifecycleID, SlotID: b.Slot.SlotID, PodNamespace: b.Slot.PodNamespace, PodName: b.Slot.PodName, PodIP: b.Slot.PodIP,
 		TargetSnapshotID: b.SnapshotID, Kind: protocol.SnapshotKindGoldenTemplate, TemplateID: t.TemplateID, BaseImage: t.BaseImage, BootstrapToken: b.BootstrapToken, TraceHotPages: t.TraceHotPages}
 	_, err := s.withSnapshotClaim(ctx, prep, t.TenantID, func(c store.SnapshotCapture) (*store.SnapshotRecord, error) {
 		return s.publishCheckpoint(ctx, prep, c, b.Slot.NodeID, b.Slot.NodeIP, b.Slot.NodeGRPCAddr, b.PeerAddr, checkpointCaptureIfMissing, checkpointDefaults{tier: b.Slot.Tier})
 	})
 	return err
-}
-
-func templateOwnsSnapshot(t *store.TemplateRecord, snapshotID string) bool {
-	if snapshotID == "" {
-		return false
-	}
-	if t.GoldenSnapshotID == snapshotID || (t.Build != nil && t.Build.SnapshotID == snapshotID) {
-		return true
-	}
-	for _, build := range t.History {
-		if build.SnapshotID == snapshotID {
-			return true
-		}
-	}
-	return false
 }

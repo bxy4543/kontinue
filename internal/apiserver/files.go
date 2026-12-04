@@ -112,9 +112,7 @@ func fileURLMAC(key []byte, sandboxID, operation, path string, expiresAt int64, 
 	_, _ = io.WriteString(mac, path)
 	_, _ = io.WriteString(mac, "\x00")
 	_, _ = io.WriteString(mac, strconv.FormatInt(expiresAt, 10))
-	if token != "" {
-		_, _ = io.WriteString(mac, "\x00"+token)
-	}
+	_, _ = io.WriteString(mac, "\x00"+token)
 	return mac.Sum(nil)
 }
 
@@ -134,19 +132,7 @@ func (s *Server) verifyFileURL(r *http.Request, sbx *store.SandboxRecord) (strin
 		return "", "", errCredential
 	}
 	token := sbx.AccessToken
-	switch query.Get("v") {
-	case "2":
-		if token == "" {
-			return "", "", errCredential
-		}
-	case "":
-		// Old signatures named only the public ID. Accept one only if this
-		// record existed even at the earliest time the URL could be issued.
-		if sbx.CreatedAt.IsZero() || sbx.CreatedAt.After(time.Unix(expiresAt-maxFileURLTTL, 0)) {
-			return "", "", errCredential
-		}
-		token = ""
-	default:
+	if query.Get("v") != "2" || token == "" {
 		return "", "", errCredential
 	}
 	keys, err := s.signingKeys()

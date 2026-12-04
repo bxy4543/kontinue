@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
@@ -18,7 +20,7 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 			t.Run(string(state), func(t *testing.T) {
 				id := "conflict-" + randHex(8)
 				free, taken := id+"-a", id+"-z"
-				owner := &store.SandboxRecord{SandboxID: id, TenantID: id, State: state, LifecycleID: id, BootstrapToken: "parent"}
+				owner := &store.SandboxRecord{SandboxID: id, TenantID: id, State: state, ExecutionID: 1, CurrentSlotID: "slot", LifecycleID: id, BootstrapToken: "parent"}
 				if err := meta.CreateSandbox(ctx, owner); err != nil {
 					t.Fatal(err)
 				}
@@ -28,8 +30,12 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer meta.DeleteSandbox(ctx, taken)
-				snap := &store.SnapshotRecord{SnapshotID: id + "-capture", SourceSandboxID: id, TenantID: id, Kind: protocol.SnapshotKindLiveFork, BootstrapToken: owner.BootstrapToken}
-				if err := meta.CreateSnapshot(ctx, snap); err != nil {
+				snap := &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: id + "-capture", SourceSandboxID: id, TenantID: id, Kind: protocol.SnapshotKindLiveFork, BootstrapToken: owner.BootstrapToken}
+				capture := store.SnapshotCapture{SnapshotID: snap.SnapshotID, TenantID: id, SourceID: id, ExecutionID: owner.ExecutionID, Kind: snap.Kind, LifecycleID: owner.LifecycleID, SlotID: owner.CurrentSlotID}
+				if _, err := meta.ClaimSnapshot(ctx, capture); err != nil {
+					t.Fatal(err)
+				}
+				if err := meta.PublishSnapshot(ctx, capture, snap, nil); err != nil {
 					t.Fatal(err)
 				}
 				defer meta.DeleteSnapshot(ctx, snap.SnapshotID)

@@ -325,7 +325,7 @@ func (s *Server) handleTemplateByID(w http.ResponseWriter, r *http.Request) {
 			writeLifecycleError(w, r, err)
 			return
 		}
-		if snapshot.TemplateID != tpl.TemplateID || !s.snapshotVisible(r.Context(), snapshot) {
+		if snapshot.TemplateID != tpl.TemplateID || !snapshotVisible(r.Context(), snapshot) {
 			writeProblem(w, r, resourceNotFound, store.ErrNotFound)
 			return
 		}
@@ -396,7 +396,7 @@ func (s *Server) handleSnapshots(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]snapshotResponse, 0, len(all))
 		for i := range all {
-			if s.snapshotVisible(r.Context(), &all[i]) {
+			if snapshotVisible(r.Context(), &all[i]) {
 				out = append(out, publicSnapshot(&all[i]))
 			}
 		}
@@ -483,7 +483,7 @@ func (s *Server) handleSnapshotByID(w http.ResponseWriter, r *http.Request) {
 		writeLifecycleError(w, r, err)
 		return
 	}
-	if !s.snapshotVisible(r.Context(), snapshot) {
+	if !snapshotVisible(r.Context(), snapshot) {
 		writeProblem(w, r, resourceNotFound, store.ErrNotFound)
 		return
 	}
@@ -501,29 +501,8 @@ func (s *Server) handleSnapshotByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) snapshotVisible(ctx context.Context, snapshot *store.SnapshotRecord) bool {
-	return snapshotVisible(ctx, s.cfg.Meta, snapshot)
-}
-
-func snapshotVisible(ctx context.Context, sources store.SandboxSources, snapshot *store.SnapshotRecord) bool {
-	if snapshot.Kind == protocol.SnapshotKindGoldenTemplate && !snapshot.OwnerBound {
-		// An older publisher could take the tenant from an unrelated sandbox
-		// with the same name as its builder. Only the template identifies it.
-		tpl, err := sources.GetTemplate(ctx, snapshot.TemplateID)
-		return err == nil && templateOwnsSnapshot(tpl, snapshot.SnapshotID) && visible(ctx, tpl.TenantID)
-	}
-	if snapshot.TenantID != "" {
-		return visible(ctx, snapshot.TenantID)
-	}
-	if snapshot.SourceSandboxID != "" {
-		sandbox, err := sources.GetSandbox(ctx, snapshot.SourceSandboxID)
-		return err == nil && !sandbox.CreatedAt.IsZero() && !sandbox.CreatedAt.After(snapshot.CreatedAt) && visible(ctx, sandbox.TenantID)
-	}
-	if snapshot.TemplateID != "" {
-		tpl, err := sources.GetTemplate(ctx, snapshot.TemplateID)
-		return err == nil && templateOwnsSnapshot(tpl, snapshot.SnapshotID) && visible(ctx, tpl.TenantID)
-	}
-	return visible(ctx, "")
+func snapshotVisible(ctx context.Context, snapshot *store.SnapshotRecord) bool {
+	return snapshot.TenantID != "" && visible(ctx, snapshot.TenantID)
 }
 
 func (s *Server) handleSandboxes(w http.ResponseWriter, r *http.Request) {
@@ -889,7 +868,7 @@ func buildSandboxIntent(ctx context.Context, sources store.SandboxSources, req C
 		if err != nil {
 			return nil, nil, err
 		}
-		if snap.Superseded || !snapshotVisible(ctx, sources, snap) {
+		if snap.Superseded || !snapshotVisible(ctx, snap) {
 			return nil, nil, store.ErrNotFound
 		}
 		baseImage = snap.BaseImage
@@ -913,7 +892,7 @@ func buildSandboxIntent(ctx context.Context, sources store.SandboxSources, req C
 			if err != nil {
 				return nil, nil, err
 			}
-			if snap.TemplateID != tpl.TemplateID || !snapshotVisible(ctx, sources, snap) {
+			if snap.TemplateID != tpl.TemplateID || !snapshotVisible(ctx, snap) {
 				return nil, nil, store.ErrNotFound
 			}
 		}
@@ -922,19 +901,7 @@ func buildSandboxIntent(ctx context.Context, sources store.SandboxSources, req C
 		if tier == "" {
 			tier = snap.CarrierTier
 		}
-		// Older snapshots stored their template ID but not the Carrier tier.
-		// Use the original template when it still exists under the same owner.
-		if tier == "" && snap.TemplateID != "" {
-			tpl, err := visibleTemplate(ctx, sources, snap.TemplateID)
-			switch {
-			case err == nil:
-				if !tpl.CreatedAt.After(snap.CreatedAt) {
-					tier = tpl.Tier
-				}
-			case !errors.Is(err, store.ErrNotFound) && !errors.Is(err, errOtherTenant):
-				return nil, nil, err
-			}
-		}
+
 	}
 	if tier == "" {
 		tier = protocol.DefaultCarrierTier
@@ -959,27 +926,18 @@ func buildSandboxIntent(ctx context.Context, sources store.SandboxSources, req C
 	if err != nil {
 		return nil, nil, err
 	}
+	executionID := int64(1)
+	if snap != nil {
+		executionID = snap.SourceExecutionID
+		if executionID <= 0 || snap.CarrierTier == "" {
+			return nil, nil, fmt.Errorf("incomplete snapshot metadata for %s", snap.SnapshotID)
+		}
+	}
 	sbx := &store.SandboxRecord{EgressPolicy: policy, CreateKey: createKey, CreateRequestHash: requestHash, TenantID: tenantID(ctx), SandboxID: req.SandboxID, TemplateID: req.TemplateID, BaseImage: baseImage, Tier: tier,
-		State: store.SandboxStateCreating, ExecutionID: initialExecutionID(snap), LifecycleID: "life-" + randHex(6), ActiveSnapshotID: snapID,
+		State: store.SandboxStateCreating, ExecutionID: executionID, LifecycleID: "life-" + randHex(6), ActiveSnapshotID: snapID,
 		AccessToken: "kt_live_" + randHex(16), BootstrapToken: bootTok, EnvVars: req.EnvVars, IdleTimeoutSeconds: req.IdleTimeoutSeconds,
 		CPUMillis: req.CPUMillis, MemoryBytes: req.MemoryBytes, AllowFilesystemOnlyFallback: req.AllowFilesystemOnlyFallback, Metadata: req.Metadata, Volumes: req.Volumes}
 	return sbx, snap, nil
-}
-
-// A memory restore brings the guest's execution fence back with its processes.
-// Template builders always checkpoint at generation one. Older sandbox
-// checkpoints did not record their generation, and the source may be gone.
-func initialExecutionID(snap *store.SnapshotRecord) int64 {
-	if snap == nil || snap.Kind == protocol.SnapshotKindGoldenTemplate {
-		return 1
-	}
-	if snap.SourceExecutionID > 0 {
-		return snap.SourceExecutionID
-	}
-	// Legacy generations counted individual completed lifecycle transitions
-	// from one. Reserve a disjoint, JSON-exact starting point for their clones.
-	const legacyRestoreGeneration = 1 << 48
-	return legacyRestoreGeneration
 }
 
 func (s *Server) UpdateSandboxTimeout(ctx context.Context, sandboxID string, idleTimeoutSeconds int64) (*store.SandboxRecord, error) {
@@ -1109,10 +1067,7 @@ func (s *Server) suspendSandbox(ctx context.Context, sandboxID string, observed 
 	if sbx.PendingSnapshotID == "" {
 		return nil, fmt.Errorf("suspending sandbox has no pending snapshot")
 	}
-	snapRec, err := s.capturedSnapshot(ctx, sbx.PendingSnapshotID, sbx.TenantID, sbx.SandboxID, sbx.BootstrapToken, protocol.SnapshotKindSessionSuspend)
-	if errors.Is(err, store.ErrNotFound) {
-		snapRec, err = s.captureSandbox(ctx, sbx, route, sbx.PendingSnapshotID, protocol.SnapshotKindSessionSuspend, checkpointCaptureIfMissing)
-	}
+	snapRec, err := s.captureSandbox(ctx, sbx, route, sbx.PendingSnapshotID, protocol.SnapshotKindSessionSuspend, checkpointCaptureIfMissing)
 	if err != nil {
 		return nil, err
 	}
@@ -1186,21 +1141,6 @@ const (
 	checkpointRecoverOnly
 )
 
-// Upgrade recovery may find a published row from before per-execution claims.
-func (s *Server) capturedSnapshot(ctx context.Context, id, owner, source, bootstrap string, kind protocol.SnapshotKind) (*store.SnapshotRecord, error) {
-	snap, err := s.cfg.Meta.GetSnapshot(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if owner == "" {
-		owner = localTenant
-	}
-	if snap.Kind != kind || snap.SourceSandboxID != source || snap.BootstrapToken != bootstrap || (snap.OwnerBound && snap.TenantID != owner) {
-		return nil, store.ErrSnapshotExists
-	}
-	return snap, nil
-}
-
 func (s *Server) captureSandbox(ctx context.Context, sbx *store.SandboxRecord, route *protocol.RouteRecord, newSnapID string, kind protocol.SnapshotKind, mode checkpointMode) (*store.SnapshotRecord, error) {
 	prep := &protocol.PrepareCheckpointRequest{
 		SandboxID:        sbx.SandboxID,
@@ -1244,8 +1184,8 @@ func (s *Server) withSnapshotClaim(ctx context.Context, prep *protocol.PrepareCh
 		return nil, err
 	}
 	if published {
-		snap, err := s.capturedSnapshot(ctx, capture.SnapshotID, owner, prep.SandboxID, prep.BootstrapToken, prep.Kind)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && prep.Kind == protocol.SnapshotKindPersistent && snap.Superseded) {
+		snap, err := s.cfg.Meta.GetSnapshot(ctx, capture.SnapshotID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (!capture.MatchesSnapshot(snap) || snap.BootstrapToken != prep.BootstrapToken || (prep.Kind == protocol.SnapshotKindPersistent && snap.Superseded))) {
 			return nil, store.ErrSnapshotExists
 		}
 		return snap, err
@@ -1860,14 +1800,7 @@ func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRe
 // A lost runtime may have completed the checkpoint before its owner went away.
 // Consult the original node's durable result without asking kubelet to capture again.
 func (s *Server) recoverPendingCheckpoint(ctx context.Context, sb *store.SandboxRecord, id string, kind protocol.SnapshotKind) (*store.SnapshotRecord, error) {
-	if snapshot, err := s.capturedSnapshot(ctx, id, sb.TenantID, sb.SandboxID, sb.BootstrapToken, kind); !errors.Is(err, store.ErrNotFound) {
-		return snapshot, err
-	}
-	route, err := s.routeForExecution(ctx, sb)
-	if err != nil {
-		return nil, err
-	}
-	return s.captureSandbox(ctx, sb, route, id, kind, checkpointRecoverOnly)
+	return s.captureSandbox(ctx, sb, nil, id, kind, checkpointRecoverOnly)
 }
 
 func (s *Server) collectSnapshots(ctx context.Context) error {

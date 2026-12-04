@@ -318,7 +318,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 			t.Fatal(err)
 		}
 		defer pg.Close()
-		if err := pg.Migrate(ctx); err != nil {
+		if err := pg.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		db = pg

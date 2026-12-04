@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/kontinue-sh/kontinue/pkg/storage"
@@ -56,9 +58,9 @@ func (f fixture) snapshot(t *testing.T, id string) *protocol.SnapshotManifest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := &store.SnapshotRecord{ManifestDigest: manifestDigest, SnapshotID: id, Kind: mf.Kind, BaseImage: mf.BaseImage, BootstrapToken: mf.BootstrapToken, Fingerprint: mf.Fingerprint,
+	rec := &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: manifestDigest, SnapshotID: id, Kind: mf.Kind, BaseImage: mf.BaseImage, BootstrapToken: mf.BootstrapToken, Fingerprint: mf.Fingerprint,
 		TotalMemoryBytes: 10, DirtyMemoryBytes: 8, DirtyChunks: 2}
-	if err := f.meta.CreateSnapshot(t.Context(), rec); err != nil {
+	if err := storetest.PublishSnapshot(t.Context(), f.meta, rec); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.cas.PutManifest(t.Context(), id, mf); err != nil {
@@ -80,7 +82,7 @@ func TestVerifySharedPageObjectsAndFilesystem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.meta.CreateSnapshot(t.Context(), &store.SnapshotRecord{ManifestDigest: manifestDigest, SnapshotID: "fs", Kind: layer.Kind, Fingerprint: layer.Fingerprint}); err != nil {
+	if err := storetest.PublishSnapshot(t.Context(), f.meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: manifestDigest, SnapshotID: "fs", Kind: layer.Kind, Fingerprint: layer.Fingerprint}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.cas.PutManifest(t.Context(), "fs", layer); err != nil {
@@ -96,7 +98,7 @@ func TestVerifySharedPageObjectsAndFilesystem(t *testing.T) {
 func TestVerifyRejectsFilesystemArchitectureMismatch(t *testing.T) {
 	f := newFixture(t)
 	fp := protocol.CompatibilityFingerprint{Architecture: "amd64"}
-	if err := f.meta.CreateSnapshot(t.Context(), &store.SnapshotRecord{SnapshotID: "fs", Fingerprint: fp}); err != nil {
+	if err := storetest.PublishSnapshot(t.Context(), f.meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "fs", Fingerprint: fp}); err != nil {
 		t.Fatal(err)
 	}
 	fp.Architecture = "arm64"

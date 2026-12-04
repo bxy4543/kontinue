@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,147 +17,8 @@ import (
 	"github.com/kontinue-sh/kontinue/pkg/telemetry"
 )
 
-const schemaDDL = `
-CREATE TABLE IF NOT EXISTS kt_volume_store (
-    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-    store_id TEXT NOT NULL CHECK (store_id <> '')
-);
-
-CREATE TABLE IF NOT EXISTS kt_templates (
-    template_id        TEXT PRIMARY KEY,
-    name               TEXT NOT NULL,
-    base_image         TEXT NOT NULL,
-    warmup_script      TEXT NOT NULL DEFAULT '',
-    tier               TEXT NOT NULL DEFAULT 'default',
-    pin_in_l1_tmpfs    BOOLEAN NOT NULL DEFAULT TRUE,
-    trace_hot_pages    BOOLEAN NOT NULL DEFAULT TRUE,
-    phase              TEXT NOT NULL,
-    golden_snapshot_id TEXT NOT NULL DEFAULT '',
-    status_message     TEXT NOT NULL DEFAULT '',
-    created_at         TIMESTAMPTZ NOT NULL,
-    updated_at         TIMESTAMPTZ NOT NULL
-);
-
-ALTER TABLE kt_templates ADD COLUMN IF NOT EXISTS build JSONB;
-ALTER TABLE kt_templates ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'local';
-ALTER TABLE kt_templates ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
-
-CREATE TABLE IF NOT EXISTS kt_snapshot_claims (
-    snapshot_id TEXT PRIMARY KEY,
-    capture_key BYTEA NOT NULL,
-    published BOOLEAN NOT NULL DEFAULT FALSE
-);
-
-CREATE TABLE IF NOT EXISTS kt_snapshots (
-    snapshot_id        TEXT PRIMARY KEY,
-    tenant_id          TEXT NOT NULL DEFAULT 'local',
-    kind               TEXT NOT NULL,
-    template_id        TEXT NOT NULL DEFAULT '',
-    source_sandbox_id  TEXT NOT NULL DEFAULT '',
-    parent_snapshot_id TEXT NOT NULL DEFAULT '',
-    base_image         TEXT NOT NULL,
-    manifest_uri       TEXT NOT NULL,
-    origin_node_id     TEXT NOT NULL,
-    origin_peer_addr   TEXT NOT NULL DEFAULT '',
-    total_memory_bytes BIGINT NOT NULL DEFAULT 0,
-    dirty_memory_bytes BIGINT NOT NULL DEFAULT 0,
-    dirty_chunks       INT NOT NULL DEFAULT 0,
-    reused_chunks      INT NOT NULL DEFAULT 0,
-    superseded         BOOLEAN NOT NULL DEFAULT FALSE,
-    bootstrap_token    TEXT NOT NULL DEFAULT '',
-    fingerprint_json   JSONB NOT NULL,
-    created_at         TIMESTAMPTZ NOT NULL
-);
-
-ALTER TABLE kt_snapshots ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'local';
-ALTER TABLE kt_snapshots ADD COLUMN IF NOT EXISTS egress_policy JSONB;
-ALTER TABLE kt_snapshots ADD COLUMN IF NOT EXISTS source_execution_id BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE kt_snapshots ADD COLUMN IF NOT EXISTS manifest_digest TEXT NOT NULL DEFAULT '';
-ALTER TABLE kt_snapshots ADD COLUMN IF NOT EXISTS carrier_tier TEXT NOT NULL DEFAULT '';
-ALTER TABLE kt_snapshots ADD COLUMN IF NOT EXISTS owner_bound BOOLEAN NOT NULL DEFAULT FALSE;
-CREATE INDEX IF NOT EXISTS idx_kt_unbound_golden_snapshots ON kt_snapshots(template_id)
-    WHERE kind='GoldenTemplate' AND NOT owner_bound;
-
-UPDATE kt_snapshots s SET tenant_id=COALESCE(NULLIF(t.tenant_id,''),'local'), owner_bound=TRUE
-FROM kt_templates t
-WHERE s.kind='GoldenTemplate' AND NOT s.owner_bound AND t.template_id=s.template_id
-  AND (s.snapshot_id=t.golden_snapshot_id OR s.snapshot_id=t.build->>'snapshotId'
-       OR t.details->'history' @> jsonb_build_array(jsonb_build_object('snapshotId', s.snapshot_id)));
-
-CREATE TABLE IF NOT EXISTS kt_sandboxes (
-    sandbox_id            TEXT PRIMARY KEY,
-    payload_json          JSONB NOT NULL,
-    state                 TEXT NOT NULL,
-    active_snapshot_id    TEXT NOT NULL DEFAULT '',
-    updated_at            TIMESTAMPTZ NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_kt_pending_suspend_name ON kt_sandboxes ((payload_json->>'pendingSnapshotId'))
-    WHERE payload_json ? 'pendingSnapshotId';
-CREATE INDEX IF NOT EXISTS idx_kt_pending_fork_name ON kt_sandboxes ((payload_json->'pendingFork'->>'snapshotId'))
-    WHERE payload_json ? 'pendingFork';
-CREATE INDEX IF NOT EXISTS idx_kt_template_build_snapshot ON kt_templates ((build->>'snapshotId'))
-    WHERE build IS NOT NULL;
-
-CREATE TABLE IF NOT EXISTS kt_sandbox_delete_receipts (
-    sandbox_id TEXT NOT NULL,
-    tenant_id TEXT NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (sandbox_id, tenant_id)
-);
-CREATE INDEX IF NOT EXISTS idx_kt_sandbox_delete_expiry ON kt_sandbox_delete_receipts(expires_at);
-
-CREATE TABLE IF NOT EXISTS kt_fork_events (
-    operation_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    child_ids TEXT[] NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS kt_fork_receipts (
-    source_id TEXT NOT NULL REFERENCES kt_sandboxes(sandbox_id) ON DELETE CASCADE,
-    request_key TEXT NOT NULL,
-    receipt JSONB NOT NULL,
-    PRIMARY KEY (source_id, request_key)
-);
-
-CREATE TABLE IF NOT EXISTS kt_volumes (
-    volume_id  TEXT PRIMARY KEY,
-    tenant_id  TEXT NOT NULL,
-    payload_json JSONB NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
-);
-
-ALTER TABLE kt_volumes ADD COLUMN IF NOT EXISTS storage_id TEXT NOT NULL DEFAULT '';
-
-CREATE TABLE IF NOT EXISTS kt_webhooks (
-    webhook_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    url TEXT NOT NULL,
-    events_json JSONB NOT NULL,
-    secret TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_kt_webhooks_tenant ON kt_webhooks(tenant_id);
-CREATE TABLE IF NOT EXISTS kt_webhook_deliveries (
-    webhook_id TEXT NOT NULL REFERENCES kt_webhooks(webhook_id) ON DELETE CASCADE,
-    event_id TEXT NOT NULL,
-    payload BYTEA NOT NULL,
-    available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    generation BIGINT NOT NULL DEFAULT 0,
-    failures INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (webhook_id, event_id)
-);
-CREATE INDEX IF NOT EXISTS idx_kt_webhook_deliveries_due ON kt_webhook_deliveries(available_at);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_kt_sandboxes_create_key
-ON kt_sandboxes ((payload_json->>'createKey')) WHERE payload_json ? 'createKey';
-CREATE INDEX IF NOT EXISTS idx_kt_sandboxes_tenant_page ON kt_sandboxes
-((COALESCE(NULLIF(payload_json->>'tenantId',''),'local')), sandbox_id COLLATE "C");
-CREATE INDEX IF NOT EXISTS idx_kt_sandboxes_state ON kt_sandboxes(state);
-CREATE INDEX IF NOT EXISTS idx_kt_snapshots_superseded ON kt_snapshots(superseded);
-`
+//go:embed schema.sql
+var schemaDDL string
 
 // PostgresMetadataStore implements MetadataStore backed by PostgreSQL (pgxpool).
 type PostgresMetadataStore struct {
@@ -236,26 +99,26 @@ func (s *PostgresMetadataStore) Ping(ctx context.Context) error {
 	return err
 }
 
-func (s *PostgresMetadataStore) Migrate(ctx context.Context) error {
-	return s.migrate(ctx, nil)
+func (s *PostgresMetadataStore) Initialize(ctx context.Context) error {
+	return s.initialize(ctx, nil)
 }
 
-// MigrateVolumeStore binds the database to the site's shared filesystem before
-// an API replica can serve requests. Administrative migrations leave it intact.
-func (s *PostgresMetadataStore) MigrateVolumeStore(ctx context.Context, id string) error {
+// InitializeVolumeStore binds the database to the site's shared filesystem before
+// an API replica can serve requests. Schema initialization alone leaves the binding intact.
+func (s *PostgresMetadataStore) InitializeVolumeStore(ctx context.Context, id string) error {
 	if id != "" && !protocol.ValidVolumeStoreID(id) {
 		return errors.New("invalid shared volume store identifier")
 	}
-	return s.migrate(ctx, &id)
+	return s.initialize(ctx, &id)
 }
 
-func (s *PostgresMetadataStore) migrate(ctx context.Context, volumeStoreID *string) error {
+func (s *PostgresMetadataStore) initialize(ctx context.Context, volumeStoreID *string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Multiple API replicas can start against a new database together.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryKey("kontinue:schema-migration")); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, schemaDDL); err != nil {
+		if err := initializeSchema(ctx, tx); err != nil {
 			return err
 		}
 		if volumeStoreID == nil {
@@ -275,6 +138,31 @@ func (s *PostgresMetadataStore) migrate(ctx context.Context, volumeStoreID *stri
 		}
 		return nil
 	})
+}
+
+// The DDL and its digest are committed together under the initialization lock.
+// An existing database is never upgraded or reset during startup.
+func initializeSchema(ctx context.Context, tx pgx.Tx) error {
+	var initialized bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('kt_schema') IS NOT NULL").Scan(&initialized); err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(schemaDDL))
+	if initialized {
+		var matches bool
+		if err := tx.QueryRow(ctx, "SELECT digest = $1 FROM kt_schema WHERE singleton", digest[:]).Scan(&matches); err != nil {
+			return fmt.Errorf("read metadata schema identity: %w", err)
+		}
+		if !matches {
+			return errors.New("unsupported metadata schema: configure a fresh database")
+		}
+		return nil
+	}
+	if _, err := tx.Exec(ctx, schemaDDL); err != nil {
+		return fmt.Errorf("initialize metadata schema (requires a fresh database): %w", err)
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO kt_schema (singleton, digest) VALUES (true, $1)", digest[:])
+	return err
 }
 
 func advisoryKey(name string) int64 {
@@ -471,24 +359,22 @@ func lockSnapshotSet(ctx context.Context, tx pgx.Tx, exclusive bool) error {
 	return err
 }
 
-func (s *PostgresMetadataStore) CreateSnapshot(ctx context.Context, snap *SnapshotRecord) error {
-	return insertSnapshot(ctx, s.pool, snap)
-}
-
 func insertSnapshot(ctx context.Context, db sqlExecutor, snap *SnapshotRecord) error {
 	if snap.CreatedAt.IsZero() {
 		snap.CreatedAt = time.Now().UTC().Truncate(time.Microsecond)
 	}
-	snap.OwnerBound = snap.TenantID != ""
+	if err := snap.validateMetadata(); err != nil {
+		return err
+	}
 	fpRaw, _ := json.Marshal(snap.Fingerprint)
 	_, err := db.Exec(ctx, `
 		INSERT INTO kt_snapshots (
-			snapshot_id, tenant_id, owner_bound, kind, template_id, source_sandbox_id, parent_snapshot_id,
+			snapshot_id, tenant_id, kind, template_id, source_sandbox_id, parent_snapshot_id,
 			base_image, manifest_uri, origin_node_id, origin_peer_addr,
 			total_memory_bytes, dirty_memory_bytes, dirty_chunks, reused_chunks,
 			superseded, bootstrap_token, fingerprint_json, created_at, egress_policy, source_execution_id, carrier_tier, manifest_digest
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
-		snap.SnapshotID, snap.TenantID, snap.OwnerBound, string(snap.Kind), snap.TemplateID, snap.SourceSandboxID, snap.ParentSnapshotID,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+		snap.SnapshotID, snap.TenantID, string(snap.Kind), snap.TemplateID, snap.SourceSandboxID, snap.ParentSnapshotID,
 		snap.BaseImage, snap.ManifestURI, snap.OriginNodeID, snap.OriginPeerAddr,
 		snap.TotalMemoryBytes, snap.DirtyMemoryBytes, snap.DirtyChunks, snap.ReusedChunks,
 		snap.Superseded, snap.BootstrapToken, fpRaw, snap.CreatedAt, snap.EgressPolicy, snap.SourceExecutionID, snap.CarrierTier, snap.ManifestDigest,
@@ -509,13 +395,13 @@ func (s postgresSandboxSources) GetSnapshot(ctx context.Context, snapshotID stri
 	var kindStr string
 	var fpRaw []byte
 	err := s.db.QueryRow(ctx, `
-		SELECT snapshot_id, tenant_id, owner_bound, kind, template_id, source_sandbox_id, parent_snapshot_id,
+		SELECT snapshot_id, tenant_id, kind, template_id, source_sandbox_id, parent_snapshot_id,
 		       base_image, manifest_uri, origin_node_id, origin_peer_addr,
 		       total_memory_bytes, dirty_memory_bytes, dirty_chunks, reused_chunks,
 		       superseded, bootstrap_token, fingerprint_json, created_at, egress_policy, source_execution_id, carrier_tier, manifest_digest
 		FROM kt_snapshots WHERE snapshot_id = $1`, snapshotID,
 	).Scan(
-		&snap.SnapshotID, &snap.TenantID, &snap.OwnerBound, &kindStr, &snap.TemplateID, &snap.SourceSandboxID, &snap.ParentSnapshotID,
+		&snap.SnapshotID, &snap.TenantID, &kindStr, &snap.TemplateID, &snap.SourceSandboxID, &snap.ParentSnapshotID,
 		&snap.BaseImage, &snap.ManifestURI, &snap.OriginNodeID, &snap.OriginPeerAddr,
 		&snap.TotalMemoryBytes, &snap.DirtyMemoryBytes, &snap.DirtyChunks, &snap.ReusedChunks,
 		&snap.Superseded, &snap.BootstrapToken, &fpRaw, &snap.CreatedAt, &snap.EgressPolicy, &snap.SourceExecutionID, &snap.CarrierTier, &snap.ManifestDigest,
@@ -540,7 +426,7 @@ func (s *PostgresMetadataStore) MarkSnapshotSuperseded(ctx context.Context, snap
 
 func (s *PostgresMetadataStore) ListGCandidateSnapshots(ctx context.Context) ([]SnapshotRecord, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT s.snapshot_id, s.tenant_id, s.owner_bound, s.kind, s.template_id, s.source_sandbox_id, s.parent_snapshot_id,
+		SELECT s.snapshot_id, s.tenant_id, s.kind, s.template_id, s.source_sandbox_id, s.parent_snapshot_id,
 		       s.base_image, s.manifest_uri, s.origin_node_id, s.origin_peer_addr,
 		       s.total_memory_bytes, s.dirty_memory_bytes, s.dirty_chunks, s.reused_chunks,
 		       s.superseded, s.bootstrap_token, s.fingerprint_json, s.created_at, s.egress_policy, s.source_execution_id, s.carrier_tier, s.manifest_digest
@@ -559,7 +445,7 @@ func (s *PostgresMetadataStore) ListGCandidateSnapshots(ctx context.Context) ([]
 		var kindStr string
 		var fpRaw []byte
 		if err := rows.Scan(
-			&snap.SnapshotID, &snap.TenantID, &snap.OwnerBound, &kindStr, &snap.TemplateID, &snap.SourceSandboxID, &snap.ParentSnapshotID,
+			&snap.SnapshotID, &snap.TenantID, &kindStr, &snap.TemplateID, &snap.SourceSandboxID, &snap.ParentSnapshotID,
 			&snap.BaseImage, &snap.ManifestURI, &snap.OriginNodeID, &snap.OriginPeerAddr,
 			&snap.TotalMemoryBytes, &snap.DirtyMemoryBytes, &snap.DirtyChunks, &snap.ReusedChunks,
 			&snap.Superseded, &snap.BootstrapToken, &fpRaw, &snap.CreatedAt, &snap.EgressPolicy, &snap.SourceExecutionID, &snap.CarrierTier, &snap.ManifestDigest,
@@ -597,7 +483,7 @@ func (s *PostgresMetadataStore) UnpublishedSnapshot(ctx context.Context) (string
 
 func (s *PostgresMetadataStore) ListAllSnapshots(ctx context.Context) ([]SnapshotRecord, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT snapshot_id, tenant_id, owner_bound, kind, template_id, source_sandbox_id, parent_snapshot_id,
+		SELECT snapshot_id, tenant_id, kind, template_id, source_sandbox_id, parent_snapshot_id,
 		       base_image, manifest_uri, origin_node_id, origin_peer_addr,
 		       total_memory_bytes, dirty_memory_bytes, dirty_chunks, reused_chunks,
 		       superseded, bootstrap_token, fingerprint_json, created_at, egress_policy, source_execution_id, carrier_tier, manifest_digest
@@ -612,7 +498,7 @@ func (s *PostgresMetadataStore) ListAllSnapshots(ctx context.Context) ([]Snapsho
 		var kindStr string
 		var fpRaw []byte
 		if err := rows.Scan(
-			&snap.SnapshotID, &snap.TenantID, &snap.OwnerBound, &kindStr, &snap.TemplateID, &snap.SourceSandboxID, &snap.ParentSnapshotID,
+			&snap.SnapshotID, &snap.TenantID, &kindStr, &snap.TemplateID, &snap.SourceSandboxID, &snap.ParentSnapshotID,
 			&snap.BaseImage, &snap.ManifestURI, &snap.OriginNodeID, &snap.OriginPeerAddr,
 			&snap.TotalMemoryBytes, &snap.DirtyMemoryBytes, &snap.DirtyChunks, &snap.ReusedChunks,
 			&snap.Superseded, &snap.BootstrapToken, &fpRaw, &snap.CreatedAt, &snap.EgressPolicy, &snap.SourceExecutionID, &snap.CarrierTier, &snap.ManifestDigest,
@@ -629,9 +515,7 @@ func (s *PostgresMetadataStore) ListAllSnapshots(ctx context.Context) ([]Snapsho
 }
 
 func (s *PostgresMetadataStore) DeleteSnapshot(ctx context.Context, snapshotID string) error {
-	_, err := s.pool.Exec(ctx, `WITH deleted AS (DELETE FROM kt_snapshots WHERE snapshot_id=$1 RETURNING snapshot_id)
-        INSERT INTO kt_snapshot_claims(snapshot_id,capture_key,published)
-        SELECT snapshot_id,''::bytea,true FROM deleted ON CONFLICT DO NOTHING`, snapshotID)
+	_, err := s.pool.Exec(ctx, `DELETE FROM kt_snapshots WHERE snapshot_id=$1`, snapshotID)
 	return err
 }
 
@@ -669,6 +553,7 @@ type sqlExecutor interface {
 }
 
 func insertSandbox(ctx context.Context, db sqlExecutor, sbx *SandboxRecord) error {
+	sbx.TenantID = ownerID(sbx.TenantID)
 	now := time.Now().UTC()
 	if sbx.CreatedAt.IsZero() {
 		sbx.CreatedAt = now
@@ -691,12 +576,8 @@ func insertSandbox(ctx context.Context, db sqlExecutor, sbx *SandboxRecord) erro
 }
 
 func (s *PostgresMetadataStore) GetSandbox(ctx context.Context, sandboxID string) (*SandboxRecord, error) {
-	return postgresSandboxSources{s.pool}.GetSandbox(ctx, sandboxID)
-}
-
-func (s postgresSandboxSources) GetSandbox(ctx context.Context, sandboxID string) (*SandboxRecord, error) {
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT payload_json FROM kt_sandboxes WHERE sandbox_id = $1`, sandboxID).Scan(&raw)
+	err := s.pool.QueryRow(ctx, `SELECT payload_json FROM kt_sandboxes WHERE sandbox_id = $1`, sandboxID).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -736,14 +617,11 @@ func (s *PostgresMetadataStore) SaveSandbox(ctx context.Context, sbx *SandboxRec
 }
 
 func (s *PostgresMetadataStore) SaveSandboxWithEvent(ctx context.Context, sbx *SandboxRecord, event WebhookBuilder) error {
-	// Cleanup must also work for legacy records with dangling volume references.
-	if sbx.State == SandboxStateFailed || sbx.State == SandboxStateDeleting {
-		return s.writeAndEnqueue(ctx, sbx.TenantID, func(db sqlExecutor) error { return updateSandbox(ctx, db, sbx) }, event)
-	}
 	return s.writeWithVolumes(ctx, sbx, updateSandbox, event)
 }
 
 func updateSandbox(ctx context.Context, db sqlExecutor, sbx *SandboxRecord) error {
+	sbx.TenantID = ownerID(sbx.TenantID)
 	sbx.UpdatedAt = time.Now().UTC()
 	raw, err := json.Marshal(sbx)
 	if err != nil {
@@ -845,7 +723,7 @@ func (s *PostgresMetadataStore) ListSandboxesToSweep(ctx context.Context) ([]San
 const deleteSandboxSQL = `WITH deleted AS (
 		DELETE FROM kt_sandboxes WHERE sandbox_id=$1 RETURNING sandbox_id, payload_json->>'tenantId' AS owner
 	) INSERT INTO kt_sandbox_delete_receipts (sandbox_id, tenant_id, expires_at)
-	SELECT sandbox_id, COALESCE(NULLIF(owner,''),'local'), now() + $2 * interval '1 second' FROM deleted
+	SELECT sandbox_id, owner, now() + $2 * interval '1 second' FROM deleted
 	ON CONFLICT (sandbox_id, tenant_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`
 
 func (s *PostgresMetadataStore) DeleteSandbox(ctx context.Context, sandboxID string) error {
@@ -948,8 +826,7 @@ func (s *PostgresMetadataStore) ListVolumes(ctx context.Context) ([]VolumeRecord
 
 func (s *PostgresMetadataStore) DeleteVolume(ctx context.Context, v *VolumeRecord) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Match the generation observed by the authenticated request, including for
-		// legacy volumes. A delayed delete cannot remove a newly created volume.
+		// Match the observed generation so delayed deletes cannot remove a replacement.
 		var id string
 		err := tx.QueryRow(ctx, `SELECT volume_id FROM kt_volumes
 			WHERE volume_id=$1 AND tenant_id=$2 AND storage_id=$3 FOR UPDATE`, v.VolumeID, v.TenantID, v.StorageID).Scan(&id)

@@ -28,7 +28,7 @@ func TestWebhookQueueRecovery(t *testing.T) {
 			return db
 		}
 		writer, replacement := open(), open()
-		if err := writer.Migrate(context.Background()); err != nil {
+		if err := writer.Initialize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		checkWebhookQueue(t, writer, replacement)

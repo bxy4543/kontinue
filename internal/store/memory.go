@@ -68,7 +68,7 @@ func (m *MemoryMetadataStore) TryLeader(_ context.Context, name string) (func(),
 	}, true, nil
 }
 
-func (m *MemoryMetadataStore) Migrate(_ context.Context) error { return nil }
+func (m *MemoryMetadataStore) Initialize(_ context.Context) error { return nil }
 
 func (m *MemoryMetadataStore) CreateTemplate(_ context.Context, tpl *TemplateRecord) error {
 	m.mu.Lock()
@@ -183,12 +183,6 @@ func (m *MemoryMetadataStore) LockSnapshotSet(ctx context.Context, exclusive boo
 	return func() { m.snapshotLocks.Release(weight) }, nil
 }
 
-func (m *MemoryMetadataStore) CreateSnapshot(_ context.Context, snap *SnapshotRecord) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.insertSnapshotLocked(snap, nil)
-}
-
 func (m *MemoryMetadataStore) insertSnapshotLocked(snap *SnapshotRecord, event WebhookBuilder) error {
 	if snap.CreatedAt.IsZero() {
 		snap.CreatedAt = time.Now().UTC().Truncate(time.Microsecond)
@@ -196,7 +190,9 @@ func (m *MemoryMetadataStore) insertSnapshotLocked(snap *SnapshotRecord, event W
 	if _, exists := m.snapshots[snap.SnapshotID]; exists {
 		return ErrSnapshotExists
 	}
-	snap.OwnerBound = snap.TenantID != ""
+	if err := snap.validateMetadata(); err != nil {
+		return err
+	}
 	if err := m.buildWebhookLocked(snap.TenantID, event); err != nil {
 		return err
 	}
@@ -295,12 +291,7 @@ func (m *MemoryMetadataStore) ListAllSnapshots(_ context.Context) ([]SnapshotRec
 func (m *MemoryMetadataStore) DeleteSnapshot(_ context.Context, snapshotID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.snapshots[snapshotID]; exists {
-		if _, claimed := m.snapshotClaims[snapshotID]; !claimed {
-			m.snapshotClaims[snapshotID] = snapshotClaim{published: true}
-		}
-		delete(m.snapshots, snapshotID)
-	}
+	delete(m.snapshots, snapshotID)
 	return nil
 }
 
@@ -337,6 +328,7 @@ func (m *MemoryMetadataStore) CreateSandbox(_ context.Context, sbx *SandboxRecor
 	return nil
 }
 func (m *MemoryMetadataStore) insertSandbox(sbx *SandboxRecord) {
+	sbx.TenantID = ownerID(sbx.TenantID)
 	now := time.Now().UTC()
 	if sbx.CreatedAt.IsZero() {
 		sbx.CreatedAt = now
@@ -385,11 +377,10 @@ func (m *MemoryMetadataStore) SaveSandboxWithEvent(_ context.Context, sbx *Sandb
 	if _, exists := m.sandboxes[sbx.SandboxID]; !exists {
 		return ErrNotFound
 	}
-	if sbx.State != SandboxStateFailed && sbx.State != SandboxStateDeleting {
-		if err := m.checkVolumeOwners(sbx); err != nil {
-			return err
-		}
+	if err := m.checkVolumeOwners(sbx); err != nil {
+		return err
 	}
+	sbx.TenantID = ownerID(sbx.TenantID)
 	sbx.UpdatedAt = time.Now().UTC()
 	if err := m.buildWebhookLocked(sbx.TenantID, event); err != nil {
 		return err

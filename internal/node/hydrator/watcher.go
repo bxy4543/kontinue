@@ -60,15 +60,15 @@ func (w *CarrierPodWatcher) Start(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(w.cfg.PollInterval)
 		defer ticker.Stop()
-		w.ForceSync(ctx)
+		w.syncCarriers(ctx)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				w.ForceSync(ctx)
+				w.syncCarriers(ctx)
 			case <-w.wake:
-				w.ForceSync(ctx)
+				w.syncCarriers(ctx)
 			}
 		}
 	}()
@@ -101,8 +101,7 @@ func (w *CarrierPodWatcher) watchCRIEvents(ctx context.Context) {
 	}
 }
 
-// ForceSync coalesces concurrent requests from older API server replicas.
-func (w *CarrierPodWatcher) ForceSync(ctx context.Context) {
+func (w *CarrierPodWatcher) syncCarriers(ctx context.Context) {
 	if w == nil {
 		return
 	}

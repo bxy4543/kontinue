@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/redis/go-redis/v9"
@@ -74,10 +76,18 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 	}
 
 	// 3. Reference-Counted Snapshot GC: superseded snapshot referenced by child diff is kept; unreferenced is collected!
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-v1", Superseded: true, CreatedAt: time.Now()})
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-v2", ParentSnapshotID: "snap-v1", Superseded: false, CreatedAt: time.Now()})
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-orphan", Superseded: true, CreatedAt: time.Now()})
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-template", Superseded: true, CreatedAt: time.Now()})
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-v1", Superseded: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-v2", ParentSnapshotID: "snap-v1", Superseded: false, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-orphan", Superseded: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "snap-template", Superseded: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: "tpl-live", Phase: "Ready", GoldenSnapshotID: "snap-template"}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +101,11 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 func TestSnapshotIDsAreImmutableInMemory(t *testing.T) {
 	ctx := context.Background()
 	meta := store.NewMemoryMetadataStore()
-	first := &store.SnapshotRecord{SnapshotID: "immutable", Kind: protocol.SnapshotKindSessionSuspend, ManifestURI: "local://first"}
-	if err := meta.CreateSnapshot(ctx, first); err != nil {
+	first := &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "immutable", Kind: protocol.SnapshotKindSessionSuspend, ManifestURI: "local://first"}
+	if err := storetest.PublishSnapshot(ctx, meta, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: first.SnapshotID, Kind: protocol.SnapshotKindLiveFork, ManifestURI: "local://replacement"}); !errors.Is(err, store.ErrSnapshotExists) {
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: first.SnapshotID, Kind: protocol.SnapshotKindLiveFork, ManifestURI: "local://replacement"}); !errors.Is(err, store.ErrSnapshotExists) {
 		t.Fatalf("duplicate snapshot ID error=%v, want ErrSnapshotExists", err)
 	}
 	got, err := meta.GetSnapshot(ctx, first.SnapshotID)

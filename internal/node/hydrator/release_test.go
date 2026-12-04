@@ -77,7 +77,7 @@ func TestReleaseWithoutClaimUsesTheFencedPodIdentity(t *testing.T) {
 	if !w.cfg.IsClaimed("slot", "pod") || w.cfg.IsClaimed("slot", "replacement") {
 		t.Fatal("discovery lost the Pod UID deletion fence on restart")
 	}
-	if _, err := restarted.hydrateSlot(t.Context(), &protocol.ActivateSlotRequest{
+	if _, err := restarted.hydrateSlot(t.Context(), &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeCold,
 		Slot: protocol.CarrierSlot{SlotID: "slot", PodUID: "pod"}, SandboxID: "new", ExecutionID: 1, LifecycleID: "new-life",
 	}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("retired Pod accepted a new activation: %v", err)

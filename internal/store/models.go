@@ -86,7 +86,6 @@ type SnapshotRecord struct {
 	CarrierTier       string                            `json:"-"`
 	SourceExecutionID int64                             `json:"-"`
 	EgressPolicy      *protocol.EgressPolicy            `json:"egressPolicy,omitempty"`
-	OwnerBound        bool                              `json:"-"`
 	SnapshotID        string                            `json:"snapshotId"`
 	TenantID          string                            `json:"-"`
 	Kind              protocol.SnapshotKind             `json:"kind"`
@@ -105,6 +104,13 @@ type SnapshotRecord struct {
 	BootstrapToken    string                            `json:"bootstrapToken,omitempty"`
 	Fingerprint       protocol.CompatibilityFingerprint `json:"fingerprint"`
 	CreatedAt         time.Time                         `json:"createdAt"`
+}
+
+func (snap *SnapshotRecord) validateMetadata() error {
+	if snap.SnapshotID == "" || snap.TenantID == "" || snap.SourceExecutionID <= 0 || snap.CarrierTier == "" || !protocol.ValidChunkHash(snap.ManifestDigest) || snap.SourceSandboxID == "" {
+		return errors.New("snapshot requires an ID, tenant, source sandbox, positive source execution ID, carrier tier and valid manifest digest")
+	}
+	return nil
 }
 
 // ValidateManifest checks the page map and restore identity against the
@@ -208,7 +214,7 @@ type SandboxRecord struct {
 }
 
 type VolumeRecord struct {
-	StorageID string            `json:"-"` // Empty on volumes created before backing directories had independent identities.
+	StorageID string            `json:"-"`
 	TenantID  string            `json:"-"`
 	VolumeID  string            `json:"volumeId"`
 	Name      string            `json:"name,omitempty"`
@@ -243,11 +249,10 @@ type WebhookDelivery struct {
 	Failures           int
 }
 
-// SandboxSources resolves the template, snapshot, and legacy owner of a creation intent.
+// SandboxSources resolves the template and snapshot of a creation intent.
 type SandboxSources interface {
 	GetTemplate(ctx context.Context, templateID string) (*TemplateRecord, error)
 	GetSnapshot(ctx context.Context, snapshotID string) (*SnapshotRecord, error)
-	GetSandbox(ctx context.Context, sandboxID string) (*SandboxRecord, error)
 }
 
 type SandboxIntentBuilder func(SandboxSources) (*SandboxRecord, error)
@@ -255,9 +260,10 @@ type SandboxIntentBuilder func(SandboxSources) (*SandboxRecord, error)
 // MetadataStore persists durable templates, snapshots, and sandbox lifecycles (PostgreSQL).
 type MetadataStore interface {
 	SandboxSources
+	GetSandbox(ctx context.Context, sandboxID string) (*SandboxRecord, error)
 	CreateSandboxFromSnapshot(ctx context.Context, build SandboxIntentBuilder) error
 	Ping(context.Context) error
-	Migrate(ctx context.Context) error
+	Initialize(ctx context.Context) error
 
 	CreateTemplate(ctx context.Context, tpl *TemplateRecord) error
 	SaveTemplateBuild(ctx context.Context, tpl *TemplateRecord) error
@@ -268,7 +274,6 @@ type MetadataStore interface {
 
 	// LockSnapshotSet lets publications overlap and excludes physical collection.
 	LockSnapshotSet(ctx context.Context, exclusive bool) (release func(), err error)
-	CreateSnapshot(ctx context.Context, snap *SnapshotRecord) error
 	ClaimSnapshot(ctx context.Context, c SnapshotCapture) (published bool, err error)
 	PublishSnapshot(ctx context.Context, c SnapshotCapture, snap *SnapshotRecord, event WebhookBuilder) error
 	MarkSnapshotSuperseded(ctx context.Context, snapshotID string) error

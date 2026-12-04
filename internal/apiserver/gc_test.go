@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/kontinue-sh/kontinue/pkg/storage"
@@ -65,7 +67,7 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{ManifestDigest: digest, SnapshotID: id, Superseded: doomed, TotalMemoryBytes: mf.PagesImgTotalSize, Kind: mf.Kind, BaseImage: mf.BaseImage, DirtyMemoryBytes: mf.DirtyMemoryBytes, DirtyChunks: mf.DirtyChunkCount, Fingerprint: mf.Fingerprint}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: digest, SnapshotID: id, Superseded: doomed, TotalMemoryBytes: mf.PagesImgTotalSize, Kind: mf.Kind, BaseImage: mf.BaseImage, DirtyMemoryBytes: mf.DirtyMemoryBytes, DirtyChunks: mf.DirtyChunkCount, Fingerprint: mf.Fingerprint}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -151,10 +153,10 @@ func TestDeleteSupersedesInterruptedSnapshotIntents(t *testing.T) {
 	defer server.Close()
 
 	for _, snap := range []*store.SnapshotRecord{
-		{SnapshotID: "pending-suspend", Kind: protocol.SnapshotKindSessionSuspend},
-		{SnapshotID: "pending-fork", Kind: protocol.SnapshotKindLiveFork},
+		{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "pending-suspend", Kind: protocol.SnapshotKindSessionSuspend},
+		{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: "pending-fork", Kind: protocol.SnapshotKindLiveFork},
 	} {
-		if err := meta.CreateSnapshot(ctx, snap); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,8 +204,8 @@ func TestRestorePinsSnapshotBeforeGCRechecksReachability(t *testing.T) {
 	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
 		ctx := t.Context()
 		id := "restore-pin-" + randHex(6)
-		snap := &store.SnapshotRecord{SnapshotID: id, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, BaseImage: "image", SourceExecutionID: 3}
-		if err := meta.CreateSnapshot(ctx, snap); err != nil {
+		snap := &store.SnapshotRecord{CarrierTier: "default", ManifestDigest: storetest.ManifestDigest, SnapshotID: id, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, BaseImage: "image", SourceExecutionID: 3}
+		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(t.Context(), id) })

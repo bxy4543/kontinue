@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
@@ -26,7 +28,7 @@ func TestTemplateMutationsShareTheBuildLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteTemplate(ctx, id) })
-		if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: tpl.GoldenSnapshotID, TemplateID: id, TenantID: tpl.TenantID, Kind: protocol.SnapshotKindGoldenTemplate}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: tpl.GoldenSnapshotID, TemplateID: id, TenantID: tpl.TenantID, Kind: protocol.SnapshotKindGoldenTemplate}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(ctx, tpl.GoldenSnapshotID) })

@@ -27,7 +27,7 @@ func TestVolumeAPICommitsMatchingWebhookWithMutation(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		if err := db.Migrate(ctx); err != nil {
+		if err := db.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		conn, err := pgx.Connect(ctx, dsn)

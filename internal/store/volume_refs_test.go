@@ -23,7 +23,7 @@ func TestVolumeAttachmentLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(db.Close)
-		if err := db.Migrate(context.Background()); err != nil {
+		if err := db.Initialize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		checkVolumeAttachments(t, db)

@@ -343,85 +343,34 @@ func (r *CarrierPoolReplenisher) AllocateColdCarrierSlot(ctx context.Context, no
 
 	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	ready := func(ctx context.Context) error {
+		return r.waitForCarrier(ctx, node.NodeID, lifecycleID)
+	}
 	if wait != nil {
-		for {
-			if err := wait(waitCtx, func(ctx context.Context) error {
-				return r.waitForCarrier(ctx, node.NodeID, tier, lifecycleID)
-			}); err != nil {
-				retErr = err
-				return nil, err
-			}
-			slot, err := r.reserveReadyCarrier(waitCtx, node.NodeID, tier, lifecycleID)
-			if !errors.Is(err, store.ErrNoIdleCarrierSlot) {
-				retErr = err
-				return slot, err
-			}
-			// A shared idle slot may have been taken while we re-acquired
-			// the lock. Rejoin the original wait while the Pod is expected.
-			expected, err := r.catalog.ExpectedColdCarrier(waitCtx, lifecycleID)
-			if err != nil {
-				retErr = err
-				return nil, err
-			}
-			if expected == "" {
-				retErr = store.ErrNoIdleCarrierSlot
-				return nil, retErr
-			}
-		}
+		retErr = wait(waitCtx, ready)
+	} else {
+		retErr = ready(waitCtx)
 	}
-	waitCtx, waitSpan := telemetry.StartSpan(waitCtx, "kontinue-apiserver", "replenisher.wait_slot_ready",
-		attribute.String(telemetry.AttrNodeID, node.NodeID),
-	)
-	defer func() { telemetry.EndSpan(waitSpan, retErr) }()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		slot, err := r.reserveReadyCarrier(waitCtx, node.NodeID, tier, lifecycleID)
-		if err == nil {
-			span.SetAttributes(attribute.String(telemetry.AttrSlotID, slot.Slot.SlotID))
-			return slot, nil
-		}
-		if !errors.Is(err, store.ErrNoIdleCarrierSlot) {
-			retErr = err
-			return nil, retErr
-		}
-		select {
-		case <-waitCtx.Done():
-			retErr = fmt.Errorf("waiting for a Carrier on %s: %w", node.NodeID, waitCtx.Err())
-			return nil, retErr
-		case <-ticker.C:
-		}
+	if retErr != nil {
+		return nil, retErr
 	}
+	slot, retErr := r.reservedCarrier(waitCtx, lifecycleID)
+	if retErr == nil {
+		span.SetAttributes(attribute.String(telemetry.AttrSlotID, slot.Slot.SlotID))
+	}
+	return slot, retErr
 }
 
-// Discovery reserves an expected Pod for its lifecycle even after a cordon.
-// An older worker may publish a shared idle slot instead. Taking that slot is
-// a fresh assignment and must consult current Kubernetes node state.
-func (r *CarrierPoolReplenisher) reserveReadyCarrier(ctx context.Context, node, tier, life string) (*store.SlotReservation, error) {
-	reservation, err := r.catalog.LookupReservation(ctx, life)
-	if err != nil || reservation != nil {
-		return reservation, err
-	}
-	available, err := r.hasEligibleIdleSlot(ctx, node, tier)
-	if err != nil {
-		return nil, err
-	}
-	if !available {
+func (r *CarrierPoolReplenisher) reservedCarrier(ctx context.Context, life string) (*store.SlotReservation, error) {
+	slot, err := r.catalog.LookupReservation(ctx, life)
+	if err == nil && slot == nil {
 		return nil, store.ErrNoIdleCarrierSlot
 	}
-	return r.catalog.ReserveIdleSlot(ctx, node, tier, life, true)
-}
-
-func (r *CarrierPoolReplenisher) hasEligibleIdleSlot(ctx context.Context, node, tier string) (bool, error) {
-	n, err := r.catalog.CountIdleSlots(ctx, node, tier)
-	if err != nil || n == 0 {
-		return false, err
-	}
-	return r.NodeAvailable(ctx, node)
+	return slot, err
 }
 
 // Read-only so cancellation or deletion can win while no lifecycle lock is held.
-func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, tier, life string) (retErr error) {
+func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, life string) (retErr error) {
 	ctx, span := telemetry.StartSpan(ctx, "kontinue-apiserver", "replenisher.wait_slot_ready", attribute.String(telemetry.AttrNodeID, nodeID))
 	defer func() { telemetry.EndSpan(span, retErr) }()
 	ticker := time.NewTicker(20 * time.Millisecond)
@@ -431,11 +380,6 @@ func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, tie
 		if err != nil || slot == "" {
 			// Discovery consumes the expectation and records the reservation
 			// atomically. Deletion can also clear it.
-			return err
-		}
-		// During a rolling upgrade an older worker can publish to the idle pool.
-		available, err := r.hasEligibleIdleSlot(ctx, nodeID, tier)
-		if err != nil || available {
 			return err
 		}
 		select {

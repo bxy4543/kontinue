@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 )
 
@@ -56,7 +58,7 @@ func TestForkLimitPreservesAcceptedWorkAndBoundsConcurrentReplays(t *testing.T) 
 		if err := meta.CreateSandbox(ctx, src); err != nil {
 			t.Fatal(err)
 		}
-		if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: src.ActiveSnapshotID}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{TenantID: "local", CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: src.ActiveSnapshotID}); err != nil {
 			t.Fatal(err)
 		}
 		req := ForkSandboxRequest{Count: 3, RequestKey: "original"}

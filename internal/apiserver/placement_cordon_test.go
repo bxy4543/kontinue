@@ -102,7 +102,7 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 	if got, err := cat.ExpectedColdCarrier(ctx, "cold-new"); err != nil || got != "" {
 		t.Fatalf("uncreated Pod has reservation %q, %v", got, err)
 	}
-	if _, err := pool.reserveReadyCarrier(ctx, "origin", protocol.DefaultCarrierTier, "unassigned"); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := pool.reservedCarrier(ctx, "unassigned"); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("used a shared warm slot on a cordoned node: %v", err)
 	}
 	if err := cat.ExpectColdCarrier(ctx, "pending", "slot-p", time.Minute); err != nil {
@@ -115,7 +115,7 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 	if published, err := cat.RegisterColdCarrier(ctx, protocol.CarrierSlot{NodeID: "origin", SlotID: "slot-p", NetworkReadyOnly: true}, "pending", writer); !published || err != nil {
 		t.Fatalf("cold discovery: %v, %v", published, err)
 	}
-	if pending, err := pool.reserveReadyCarrier(ctx, "origin", protocol.DefaultCarrierTier, "pending"); err != nil || pending.Slot.SlotID != "slot-p" {
+	if pending, err := pool.reservedCarrier(ctx, "pending"); err != nil || pending.Slot.SlotID != "slot-p" {
 		t.Fatalf("cold replay: %v, %v", pending, err)
 	}
 	fenced.Store(false)

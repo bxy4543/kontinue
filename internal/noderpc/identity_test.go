@@ -103,9 +103,6 @@ type fixtureRPC struct {
 func (fixtureRPC) CheckLocalRestore(context.Context, *protocol.CheckLocalRestoreRequest) (*protocol.CheckLocalRestoreResponse, error) {
 	return &protocol.CheckLocalRestoreResponse{}, nil
 }
-func (fixtureRPC) ResyncIdleCarriers(context.Context, *protocol.ResyncIdleCarriersRequest) (*protocol.ResyncIdleCarriersResponse, error) {
-	return &protocol.ResyncIdleCarriersResponse{Synced: true}, nil
-}
 func (fixtureRPC) ActivateSlot(context.Context, *protocol.ActivateSlotRequest) (*protocol.ActivateSlotResponse, error) {
 	return &protocol.ActivateSlotResponse{}, nil
 }
@@ -162,7 +159,7 @@ func TestMutualTLSAndNodeRPCRoles(t *testing.T) {
 			conn := dial(creds)
 			control := protocol.NewNodeControlClient(conn)
 			peerRPC := protocol.NewNodeArenaP2PClient(conn)
-			if _, err := control.ResyncIdleCarriers(ctx, &protocol.ResyncIdleCarriersRequest{}); status.Code(err) != tc.control {
+			if _, err := control.CheckLocalRestore(ctx, &protocol.CheckLocalRestoreRequest{}); status.Code(err) != tc.control {
 				t.Fatalf("control: %v", err)
 			}
 			if _, err := control.CheckLocalRestore(ctx, &protocol.CheckLocalRestoreRequest{SnapshotID: "snapshot"}); status.Code(err) != tc.control {
@@ -196,7 +193,7 @@ func TestMutualTLSAndNodeRPCRoles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = protocol.NewNodeControlClient(dial(creds)).ResyncIdleCarriers(ctx, &protocol.ResyncIdleCarriersRequest{})
+		_, err = protocol.NewNodeControlClient(dial(creds)).CheckLocalRestore(ctx, &protocol.CheckLocalRestoreRequest{})
 		if status.Code(err) != want {
 			t.Fatalf("destination %s: got %v, want %s", node, err, want)
 		}
@@ -204,7 +201,7 @@ func TestMutualTLSAndNodeRPCRoles(t *testing.T) {
 	check(api, "node-b", codes.Unavailable)
 	check(newCA(t).issue(t, t.TempDir(), API, ""), "node-a", codes.Unavailable)
 	noCert := credentials.NewTLS(&tls.Config{RootCAs: worker.roots, MinVersion: tls.VersionTLS13})
-	if _, err := protocol.NewNodeControlClient(dial(noCert)).ResyncIdleCarriers(ctx, &protocol.ResyncIdleCarriersRequest{}); status.Code(err) != codes.Unavailable {
+	if _, err := protocol.NewNodeControlClient(dial(noCert)).CheckLocalRestore(ctx, &protocol.CheckLocalRestoreRequest{}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("missing certificate: %v", err)
 	}
 	// New connections reload the mounted files and reject a misissued replacement.

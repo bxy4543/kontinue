@@ -63,7 +63,7 @@ func (d *activationDriver) SwapAndStartSandboxContainer(_ context.Context, o Swa
 func TestProtectedActivationRequiresVerifiedWorkerAndDistinctOwner(t *testing.T) {
 	ctx := t.Context()
 	s := NewService(ServiceConfig{ScratchDir: t.TempDir(), Driver: &activationDriver{}, Carriers: activationCarrier{}})
-	req := &protocol.ActivateSlotRequest{SandboxID: "box", ExecutionID: 1, Slot: protocol.CarrierSlot{SlotID: "slot"}}
+	req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeCold, SandboxID: "box", ExecutionID: 1, Slot: protocol.CarrierSlot{SlotID: "slot"}}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestReplayActivationAfterLostReplyAndDaemonReplacement(t *testing.T) {
 	d := &activationDriver{endpoint: strings.TrimPrefix(guest.URL, "http://")}
 	cfg := ServiceConfig{NodeID: "node", ScratchDir: scratch, Driver: d, Routes: catalog}
 	s := NewService(cfg)
-	req := &protocol.ActivateSlotRequest{Slot: protocol.CarrierSlot{SlotID: "slot", NodeID: "node"}, SandboxID: "box", ExecutionID: 2, LifecycleID: "life", AccessToken: "secret", BaseImage: "image", DeferRoutePublication: true}
+	req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeCold, Slot: protocol.CarrierSlot{SlotID: "slot", NodeID: "node"}, SandboxID: "box", ExecutionID: 2, LifecycleID: "life", AccessToken: "secret", BaseImage: "image", DeferRoutePublication: true}
 	first, err := s.ActivateSlot(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -141,12 +141,13 @@ func TestReplayActivationAfterLostReplyAndDaemonReplacement(t *testing.T) {
 
 func TestRecoverInterruptedActivation(t *testing.T) {
 	for _, tc := range []struct {
-		name, lifecycle, carrierUID      string
-		initialized, expired, liveWorker bool
-		wantReady                        bool
+		name, lifecycle, carrierUID                     string
+		initialized, expired, liveWorker, missingResult bool
+		wantReady                                       bool
 	}{
 		{name: "original worker after lost HeldInit reply", lifecycle: "life", carrierUID: "uid", initialized: true, liveWorker: true, wantReady: true},
 		{name: "original worker after failed start", lifecycle: "life", carrierUID: "uid", liveWorker: true},
+		{name: "missing activation result", lifecycle: "life", carrierUID: "uid", initialized: true, missingResult: true},
 		{name: "HeldInit completed", lifecycle: "life", carrierUID: "uid", initialized: true, wantReady: true},
 		{name: "same execution number but wrong lifecycle", lifecycle: "other", carrierUID: "uid", initialized: true},
 		{name: "legacy guest without lifecycle proof", carrierUID: "uid", initialized: true},
@@ -180,7 +181,7 @@ func TestRecoverInterruptedActivation(t *testing.T) {
 				t.Fatal(err)
 			}
 			slot := protocol.CarrierSlot{SlotID: "slot", NodeID: "node", PodNamespace: "ns", PodName: "carrier", PodSandboxID: "cri-id", PodUID: "uid", PodIP: ip, NetNSPath: "/proc/123/ns/net", NetworkReadyOnly: true}
-			req := &protocol.ActivateSlotRequest{Slot: slot, SandboxID: "box", ExecutionID: 2, LifecycleID: "life", DeferRoutePublication: true}
+			req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeMemory, SnapshotID: "snapshot", Slot: slot, SandboxID: "box", ExecutionID: 2, LifecycleID: "life", DeferRoutePublication: true}
 			actualCarrier := slot
 			actualCarrier.PodUID = tc.carrierUID
 			driver := &activationDriver{endpoint: endpoint}
@@ -194,6 +195,9 @@ func TestRecoverInterruptedActivation(t *testing.T) {
 			}
 			claim := ownership{Version: 1, Phase: preparing, Slot: slot, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, LifecycleID: req.LifecycleID,
 				ContainerID: staged.ContainerID, KtdEndpoint: endpoint, RequestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), Activation: staged}
+			if tc.missingResult {
+				claim.Activation = nil
+			}
 			if err := s.journal.write(claim, true); err != nil {
 				t.Fatal(err)
 			}
@@ -333,7 +337,7 @@ func TestPinnedClaimIsRecoverableBeforeRuntimeStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewService(ServiceConfig{ScratchDir: t.TempDir(), NodeID: "node", Arena: manager, Fingerprint: fp, Driver: &GVisorSandboxDriver{}})
-	req := &protocol.ActivateSlotRequest{Slot: protocol.CarrierSlot{SlotID: "slot", NodeID: "node", PodIP: "10.0.0.1"}, SandboxID: "box", ExecutionID: 1, LifecycleID: "life", SnapshotID: mf.SnapshotID, ManifestDigest: digest, BootstrapToken: "boot"}
+	req := &protocol.ActivateSlotRequest{RestoreMode: protocol.RestoreModeMemory, Slot: protocol.CarrierSlot{SlotID: "slot", NodeID: "node", PodIP: "10.0.0.1"}, SandboxID: "box", ExecutionID: 1, LifecycleID: "life", SnapshotID: mf.SnapshotID, ManifestDigest: digest, BootstrapToken: "boot"}
 	// The empty base image stops the real standalone driver before it creates a bundle.
 	if _, err := s.ActivateSlot(ctx, req); err == nil || !strings.Contains(err.Error(), "baseImage is empty") {
 		t.Fatalf("unexpected launch result: %v", err)

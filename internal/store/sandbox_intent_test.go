@@ -23,7 +23,7 @@ func TestPostgresSnapshotIntentNeedsOnlyOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.Migrate(ctx); err != nil {
+	if err := db.Initialize(ctx); err != nil {
 		t.Fatal(err)
 	}
 	id := "intent-" + rand.Text()
@@ -38,7 +38,11 @@ func TestPostgresSnapshotIntentNeedsOnlyOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.DeleteTemplate(ctx, id)
-	if err := db.CreateSnapshot(ctx, &SnapshotRecord{SnapshotID: id, TemplateID: id}); err != nil {
+	capture := SnapshotCapture{SnapshotID: id, TenantID: "local", SourceID: "builder-" + id, ExecutionID: 1, Kind: protocol.SnapshotKindGoldenTemplate, LifecycleID: id, SlotID: id}
+	if _, err := db.ClaimSnapshot(ctx, capture); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishSnapshot(ctx, capture, &SnapshotRecord{SnapshotID: id, TemplateID: id, SourceSandboxID: capture.SourceID, TenantID: capture.TenantID, SourceExecutionID: 1, Kind: capture.Kind, CarrierTier: "default", ManifestDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer db.DeleteSnapshot(ctx, id)
@@ -68,10 +72,6 @@ func TestPostgresSnapshotIntentNeedsOnlyOneConnection(t *testing.T) {
 		}
 		if _, err := sources.GetSnapshot(deadline, tpl.GoldenSnapshotID); err != nil {
 			return nil, err
-		}
-		// Legacy snapshot ownership may also need a sandbox lookup.
-		if _, err := sources.GetSandbox(deadline, id); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("unexpected existing intent: %v", err)
 		}
 		return sb, nil
 	}

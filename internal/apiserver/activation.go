@@ -82,9 +82,10 @@ func (s *Server) runtimeVolumeMounts(ctx context.Context, sb *store.SandboxRecor
 		if !v.OwnedBy(sb.TenantID) {
 			return nil, store.ErrNotFound
 		}
-		if v.StorageID != "" {
-			mounts[i].VolumeID = v.StorageID
+		if v.StorageID == "" {
+			return nil, fmt.Errorf("volume %s has no storage ID", mount.VolumeID)
 		}
+		mounts[i].VolumeID = v.StorageID
 	}
 	return mounts, nil
 }
@@ -295,14 +296,11 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 	if hydrateErr != nil {
 		return nil, s.recordActivationFailure(ctx, sb, hydrateErr, status.Convert(hydrateErr).Message())
 	}
-	if result.ExecutionID != sb.ExecutionID || result.SandboxID != sb.SandboxID || result.PodIP == "" {
+	if result == nil || result.RestoreMode == "" || result.RestoreMode != p.RestoreMode || result.ExecutionID != sb.ExecutionID || result.SandboxID != sb.SandboxID || result.PodIP == "" {
 		return nil, fmt.Errorf("unexpected activation result for slot %s", p.Slot.SlotID)
 	}
 	sb.PodIP = result.PodIP
 	sb.RestoreMode = result.RestoreMode
-	if sb.RestoreMode == "" {
-		sb.RestoreMode = p.RestoreMode // Older workers may omit the result field.
-	}
 	sb.ArenaTier = result.ArenaTier
 	sb.RestoreViewCopiedBytes = result.RestoreViewCopiedBytes
 	sb.OriginNodeID = sb.CurrentNodeID

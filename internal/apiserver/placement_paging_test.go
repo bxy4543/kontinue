@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"google.golang.org/grpc"
@@ -116,7 +118,7 @@ func TestDeleteDuringLocalRestoreProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := "local-check-" + randHex(6)
-		if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: id, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, TotalMemoryBytes: 4096, Fingerprint: pagingFingerprint()}); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: id, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, TotalMemoryBytes: 4096, Fingerprint: pagingFingerprint()}); err != nil {
 			t.Fatal(err)
 		}
 		defer meta.DeleteSnapshot(context.Background(), id)

@@ -112,8 +112,8 @@ func main() {
 			log.Fatalf("connect postgres: %v", pgErr)
 		}
 		defer pgStore.Close()
-		if err := pgStore.MigrateVolumeStore(ctx, *volumeStoreID); err != nil {
-			log.Fatalf("migrate metadata store: %v", err)
+		if err := pgStore.InitializeVolumeStore(ctx, *volumeStoreID); err != nil {
+			log.Fatalf("initialize metadata store: %v", err)
 		}
 		metaStore = pgStore
 	} else {

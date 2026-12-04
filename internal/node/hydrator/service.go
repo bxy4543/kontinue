@@ -91,7 +91,7 @@ type ServiceConfig struct {
 	Driver                 RuntimeDriver
 	Routes                 RoutePublisher
 	KtdClient              *protocol.KtdClient
-	// CarrierWatcher is optional; when set, ResyncIdleCarriers forces an immediate idle-pool sync.
+
 	CarrierWatcher *CarrierPodWatcher
 }
 
@@ -482,13 +482,6 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 	var rootfsLayerPath string
 	arenaTier := "COLD_BOOT"
 	restoreMode := req.RestoreMode
-	if restoreMode == "" {
-		if req.SnapshotID != "" {
-			restoreMode = protocol.RestoreModeMemory
-		} else {
-			restoreMode = protocol.RestoreModeCold
-		}
-	}
 	switch restoreMode {
 	case protocol.RestoreModeCold:
 		if req.SnapshotID != "" {
@@ -1132,13 +1125,6 @@ func (s *Service) CheckLocalRestore(ctx context.Context, req *protocol.CheckLoca
 		return nil, err
 	}
 	return &protocol.CheckLocalRestoreResponse{Available: available}, nil
-}
-
-func (s *Service) ResyncIdleCarriers(ctx context.Context, _ *protocol.ResyncIdleCarriersRequest) (*protocol.ResyncIdleCarriersResponse, error) {
-	if s.cfg.CarrierWatcher != nil {
-		s.cfg.CarrierWatcher.ForceSync(ctx)
-	}
-	return &protocol.ResyncIdleCarriersResponse{Synced: true}, nil
 }
 
 func (s *Service) waitAndHeldInit(ctx context.Context, ktdEndpoint, bootstrapToken string, payload protocol.InitPayload) error {

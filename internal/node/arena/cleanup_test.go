@@ -191,7 +191,7 @@ func TestConfirmReleaseRecognizesStagingAfterViewRemoval(t *testing.T) {
 	}
 }
 
-func TestConfirmReleaseSupportsLegacyViewWithoutStagingIdentity(t *testing.T) {
+func TestConfirmReleaseRejectsUnidentifiedStaging(t *testing.T) {
 	root := t.TempDir()
 	views := filepath.Join(root, "views")
 	path := filepath.Join(views, "view-legacy")
@@ -213,13 +213,12 @@ func TestConfirmReleaseSupportsLegacyViewWithoutStagingIdentity(t *testing.T) {
 	if err := os.MkdirAll(stage, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ConfirmReleaseView("view-legacy", path, legacy); err != nil {
-		t.Fatalf("legacy view release failed: %v", err)
+	if err := m.ConfirmReleaseView("view-legacy", path, legacy); err == nil {
+		t.Fatal("released an unidentified staging directory")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("legacy view remained: %v", err)
-	}
-	if _, err := os.Stat(stage); !os.IsNotExist(err) {
-		t.Fatalf("legacy staging remained: %v", err)
+	for _, dir := range []string{path, stage} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

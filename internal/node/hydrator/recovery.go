@@ -244,12 +244,7 @@ func (s *Service) reconcile(ctx context.Context, st *activeSlotState) error {
 		return err
 	}
 	if st.Phase == preparing {
-		result := st.Activation
-		if result == nil {
-			// Older journals recorded identity, but not the reply diagnostics.
-			result = &protocol.ActivateSlotResponse{SandboxID: st.SandboxID, ExecutionID: st.ExecutionID, ContainerID: st.ContainerID, PodIP: st.KtdEndpoint}
-		}
-		if err := s.commitActivation(st, result); err != nil {
+		if err := s.commitActivation(st, st.Activation); err != nil {
 			return err
 		}
 	}
@@ -298,6 +293,9 @@ func (s *Service) retryUnstartedMount(ctx context.Context, st *activeSlotState) 
 
 func (s *Service) checkRecoveredGuest(ctx context.Context, st *activeSlotState) error {
 	if st.Phase == preparing {
+		if st.Activation == nil || st.Activation.RestoreMode == "" {
+			return fmt.Errorf("%w: incomplete activation result", errInitUnconfirmed)
+		}
 		host, _, err := net.SplitHostPort(st.KtdEndpoint)
 		ip := net.ParseIP(st.Slot.PodIP)
 		if s.cfg.Carriers == nil || st.Slot.PodUID == "" || st.Slot.PodSandboxID == "" || err != nil || ip == nil || !ip.Equal(net.ParseIP(host)) {

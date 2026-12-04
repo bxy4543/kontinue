@@ -60,9 +60,6 @@ func (f *fakeNodeCtrl) PrewarmTemplate(_ context.Context, _ *protocol.PrewarmTem
 func (f *fakeNodeCtrl) GetLatestSnapshotResult(_ context.Context, _ *protocol.GetLatestSnapshotResultRequest) (*protocol.GetLatestSnapshotResultResponse, error) {
 	return &protocol.GetLatestSnapshotResultResponse{}, nil
 }
-func (f *fakeNodeCtrl) ResyncIdleCarriers(_ context.Context, _ *protocol.ResyncIdleCarriersRequest) (*protocol.ResyncIdleCarriersResponse, error) {
-	return &protocol.ResyncIdleCarriersResponse{Synced: true}, nil
-}
 
 func TestCRIShimPLEGHashAlignmentAndCheckpointInterception(t *testing.T) {
 	upLis, _ := net.Listen("tcp", "127.0.0.1:0")

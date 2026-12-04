@@ -38,6 +38,7 @@ func (v *VolumeRecord) prepareCreation() (WebhookEvent, error) {
 		v.CreatedAt = now
 	}
 	v.UpdatedAt = now
+	v.TenantID = ownerID(v.TenantID)
 	v.StorageID = "data-" + rand.Text()
 	return NewWebhookEvent("volume.created", v)
 }
@@ -67,7 +68,7 @@ func lockOwnedVolumes(ctx context.Context, tx pgx.Tx, owner string, ids []string
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT volume_id FROM kt_volumes
-		WHERE volume_id = ANY($1) AND COALESCE(NULLIF(tenant_id,''),'local') = $2
+		WHERE volume_id = ANY($1) AND tenant_id = $2
 		ORDER BY volume_id FOR KEY SHARE`, ids, ownerID(owner))
 	if err != nil {
 		return err

@@ -219,12 +219,6 @@ type CheckLocalRestoreResponse struct {
 	Available bool `json:"available"`
 }
 
-type ResyncIdleCarriersRequest struct{}
-
-type ResyncIdleCarriersResponse struct {
-	Synced bool `json:"synced"`
-}
-
 type NodeControlServer interface {
 	CheckLocalRestore(context.Context, *CheckLocalRestoreRequest) (*CheckLocalRestoreResponse, error)
 	PrepareCheckpoint(context.Context, *PrepareCheckpointRequest) (*PrepareCheckpointResponse, error)
@@ -233,7 +227,6 @@ type NodeControlServer interface {
 	ReleaseSlot(context.Context, *ReleaseSlotRequest) (*ReleaseSlotResponse, error)
 	PrewarmTemplate(context.Context, *PrewarmTemplateRequest) (*PrewarmTemplateResponse, error)
 	GetLatestSnapshotResult(context.Context, *GetLatestSnapshotResultRequest) (*GetLatestSnapshotResultResponse, error)
-	ResyncIdleCarriers(context.Context, *ResyncIdleCarriersRequest) (*ResyncIdleCarriersResponse, error)
 }
 
 func unaryMethod[Req any, Resp any](fullMethod string, fn func(NodeControlServer, context.Context, *Req) (*Resp, error)) func(srv any, ctx context.Context, dec func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
@@ -265,7 +258,6 @@ var NodeControlServiceDesc = grpc.ServiceDesc{
 		{MethodName: "ReleaseSlot", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/ReleaseSlot", NodeControlServer.ReleaseSlot)},
 		{MethodName: "PrewarmTemplate", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/PrewarmTemplate", NodeControlServer.PrewarmTemplate)},
 		{MethodName: "GetLatestSnapshotResult", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/GetLatestSnapshotResult", NodeControlServer.GetLatestSnapshotResult)},
-		{MethodName: "ResyncIdleCarriers", Handler: unaryMethod("/kontinue.node.v1.NodeControlService/ResyncIdleCarriers", NodeControlServer.ResyncIdleCarriers)},
 	},
 	Streams:  []grpc.StreamDesc{pullActivationStream},
 	Metadata: "kontinue/node_control.json",
@@ -324,10 +316,6 @@ func (c *NodeControlClient) PrewarmTemplate(ctx context.Context, req *PrewarmTem
 
 func (c *NodeControlClient) GetLatestSnapshotResult(ctx context.Context, req *GetLatestSnapshotResultRequest, opts ...grpc.CallOption) (*GetLatestSnapshotResultResponse, error) {
 	return invokeJSON[GetLatestSnapshotResultRequest, GetLatestSnapshotResultResponse](ctx, c.cc, "/kontinue.node.v1.NodeControlService/GetLatestSnapshotResult", req, opts...)
-}
-
-func (c *NodeControlClient) ResyncIdleCarriers(ctx context.Context, req *ResyncIdleCarriersRequest, opts ...grpc.CallOption) (*ResyncIdleCarriersResponse, error) {
-	return invokeJSON[ResyncIdleCarriersRequest, ResyncIdleCarriersResponse](ctx, c.cc, "/kontinue.node.v1.NodeControlService/ResyncIdleCarriers", req, opts...)
 }
 
 // --- NodeArenaP2PService (kontinued <-> kontinued peer chunk transfer) ---

@@ -157,7 +157,7 @@ func TestActivationDropsLockAndFencesDelayedReply(t *testing.T) {
 }
 
 func (n *activationReplayNode) ActivateSlot(_ context.Context, req *protocol.ActivateSlotRequest) (*protocol.ActivateSlotResponse, error) {
-	return &protocol.ActivateSlotResponse{SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, PodIP: req.Slot.PodIP, ContainerID: "kt-active"}, nil
+	return &protocol.ActivateSlotResponse{RestoreMode: req.RestoreMode, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, PodIP: req.Slot.PodIP, ContainerID: "kt-active"}, nil
 }
 
 func (n *activationReplayNode) ReleaseSlot(_ context.Context, req *protocol.ReleaseSlotRequest) (*protocol.ReleaseSlotResponse, error) {
@@ -351,7 +351,7 @@ func TestLostOwnerRecoversPublishedCheckpointBeforeFailing(t *testing.T) {
 					state = store.SandboxStateSuspended
 				}
 				snapshot, err := meta.GetSnapshot(ctx, "pending")
-				if err != nil || snapshot.Kind != tc.kind || snapshot.TenantID != box.TenantID || !snapshot.OwnerBound || snapshot.ManifestURI != "file://pending" {
+				if err != nil || snapshot.Kind != tc.kind || snapshot.TenantID != box.TenantID || snapshot.ManifestURI != "file://pending" {
 					t.Fatalf("did not publish replayed snapshot: got=%+v err=%v", snapshot, err)
 				}
 			} else if tc.result == "missing" {

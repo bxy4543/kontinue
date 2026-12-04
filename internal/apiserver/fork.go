@@ -281,20 +281,11 @@ func (s *Server) prepareFork(ctx context.Context, sourceID string, req *ForkSand
 	}
 	var snapshot *store.SnapshotRecord
 	if src.State == store.SandboxStateRunning {
-		snapshot, err = s.capturedSnapshot(ctx, fork.SnapshotID, src.TenantID, src.SandboxID, src.BootstrapToken, protocol.SnapshotKindLiveFork)
+		snapshot, err = s.captureSandbox(ctx, src, nil, fork.SnapshotID, protocol.SnapshotKindLiveFork, checkpointCaptureIfMissing)
 	} else {
 		snapshot, err = s.cfg.Meta.GetSnapshot(ctx, fork.SnapshotID)
 	}
-	if errors.Is(err, store.ErrNotFound) && src.State == store.SandboxStateRunning {
-		route, err := s.routeForExecution(ctx, src)
-		if err != nil {
-			return nil, err
-		}
-		snapshot, err = s.captureSandbox(ctx, src, route, fork.SnapshotID, protocol.SnapshotKindLiveFork, checkpointCaptureIfMissing)
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	children := make([]*store.SandboxRecord, 0, len(fork.ChildIDs))

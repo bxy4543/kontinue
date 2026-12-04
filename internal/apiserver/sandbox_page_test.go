@@ -32,7 +32,7 @@ func withMetadataStores(t *testing.T, check func(*testing.T, store.MetadataStore
 			t.Fatal(err)
 		}
 		t.Cleanup(db.Close)
-		if err := db.Migrate(context.Background()); err != nil {
+		if err := db.Initialize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		check(t, db)

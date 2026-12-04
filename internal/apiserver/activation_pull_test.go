@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"google.golang.org/grpc"
@@ -47,7 +49,7 @@ func (w *waitingActivationWorker) PullActivation(offer *protocol.ActivationOffer
 	if err := w.catalog.ReportExecution(ctx, route, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		return err
 	}
-	return stream.SendMsg(&protocol.ActivateSlotResponse{SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, PodIP: req.Slot.PodIP})
+	return stream.SendMsg(&protocol.ActivateSlotResponse{RestoreMode: req.RestoreMode, SandboxID: req.SandboxID, ExecutionID: req.ExecutionID, PodIP: req.Slot.PodIP})
 }
 
 func TestUnassignedCreatesWaitForWorkerWithoutLockOrCarrier(t *testing.T) {
@@ -60,8 +62,8 @@ func TestUnassignedCreatesWaitForWorkerWithoutLockOrCarrier(t *testing.T) {
 		const count = 16
 		prefix := "pull-" + randHex(6)
 		fp := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "profile", RunscVersion: "test"}
-		snap := &store.SnapshotRecord{SnapshotID: prefix, TemplateID: prefix, TenantID: localTenant, Kind: protocol.SnapshotKindGoldenTemplate, TotalMemoryBytes: 4096, Fingerprint: fp}
-		if err := meta.CreateSnapshot(ctx, snap); err != nil {
+		snap := &store.SnapshotRecord{CarrierTier: "default", SourceExecutionID: 1, ManifestDigest: storetest.ManifestDigest, SnapshotID: prefix, TemplateID: prefix, TenantID: localTenant, Kind: protocol.SnapshotKindGoldenTemplate, TotalMemoryBytes: 4096, Fingerprint: fp}
+		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(context.Background(), prefix) })
