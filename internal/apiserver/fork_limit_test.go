@@ -63,7 +63,8 @@ func TestForkLimitPreservesAcceptedWorkAndBoundsConcurrentReplays(t *testing.T) 
 	defer replacement.Close()
 	requests := make(map[string]ForkSandboxRequest)
 	for _, label := range []string{"one", "two"} {
-		src := &store.SandboxRecord{TenantID: "local",
+		src := &store.SandboxRecord{
+			TenantID:         "local",
 			SandboxID:        "limit-parent-" + label,
 			State:            store.SandboxStateSuspended,
 			ActiveSnapshotID: "base-" + label,

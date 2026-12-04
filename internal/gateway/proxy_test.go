@@ -224,7 +224,12 @@ func TestPreviewForwarding(t *testing.T) {
 	}))
 	defer upstream.Close()
 	catalog := store.NewMemoryRuntimeCatalog()
-	publishTestRoute(t, catalog, protocol.RouteRecord{SandboxID: "box", ExecutionID: 1, PodIP: "127.0.0.1", AccessDigest: protocol.AccessDigest(token)})
+	publishTestRoute(t, catalog, protocol.RouteRecord{
+		SandboxID:    "box",
+		ExecutionID:  1,
+		PodIP:        "127.0.0.1",
+		AccessDigest: protocol.AccessDigest(token),
+	})
 	gateway := NewGateway(Config{Catalog: catalog, BaseDomain: "preview.example"})
 	req := httptest.NewRequest(http.MethodGet, "/a%2Fb?tag=a&tag=b", nil)
 	req.Host = strings.TrimPrefix(upstream.URL, "http://127.0.0.1:") + "-box.preview.example"

@@ -132,7 +132,12 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TenantID: "local", TemplateID: "tpl-live", Phase: "Ready", GoldenSnapshotID: "snap-template"}); err != nil {
+	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{
+		TenantID:         "local",
+		TemplateID:       "tpl-live",
+		Phase:            "Ready",
+		GoldenSnapshotID: "snap-template",
+	}); err != nil {
 		t.Fatal(err)
 	}
 

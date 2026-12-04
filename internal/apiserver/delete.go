@@ -73,13 +73,7 @@ func (s *Server) finishDelete(ctx context.Context, sbx, observed *store.SandboxR
 
 func (s *Server) releaseForDeletion(ctx context.Context, sbx *store.SandboxRecord) error {
 	if sbx.PendingPlacement != nil {
-		if sbx.PendingPlacement.HydrationStarted {
-			if err := s.cfg.Catalog.FinishReservation(ctx, sbx.LifecycleID, false); err != nil {
-				return err
-			}
-			return s.releasePendingPlacement(ctx, sbx)
-		}
-		return s.cfg.Catalog.FinishReservation(ctx, sbx.LifecycleID, true)
+		return s.releasePendingPlacement(ctx, sbx)
 	}
 	if err := s.cfg.Catalog.FinishReservation(ctx, sbx.LifecycleID, sbx.CurrentSlotID == ""); err != nil {
 		return err
@@ -144,8 +138,9 @@ func (s *Server) supersedeDeleteSnapshots(ctx context.Context, sbx *store.Sandbo
 
 func (s *Server) releasePendingPlacement(ctx context.Context, sbx *store.SandboxRecord) error {
 	p := sbx.PendingPlacement
-	if p == nil {
-		return nil
+	// A persisted assignment may already be executing. Only the worker can release it.
+	if err := s.cfg.Catalog.FinishReservation(ctx, sbx.LifecycleID, false); err != nil {
+		return err
 	}
 	node, err := s.nodeClient(ctx, p.Slot.NodeID, p.Slot.NodeGRPCAddr)
 	if err != nil {

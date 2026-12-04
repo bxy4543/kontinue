@@ -124,13 +124,8 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 		return
 	}
 	if current.PendingPlacement != nil {
-		if current.PendingPlacement.HydrationStarted {
-			if err := s.releasePendingPlacement(ctx, current); err != nil {
-				slog.Warn("reconcile failed placement", "sandbox_id", current.SandboxID, "error", err)
-				return
-			}
-		} else if err := s.cfg.Catalog.FinishReservation(ctx, current.LifecycleID, true); err != nil {
-			slog.Warn("return failed reservation", "sandbox_id", current.SandboxID, "error", err)
+		if err := s.releasePendingPlacement(ctx, current); err != nil {
+			slog.Warn("reconcile failed placement", "sandbox_id", current.SandboxID, "error", err)
 			return
 		}
 	} else if current.CurrentSlotID != "" {

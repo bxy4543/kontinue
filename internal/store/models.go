@@ -141,7 +141,6 @@ type ActivationPlacement struct {
 	RequireEgressPolicy bool                 `json:"requireEgressPolicy,omitempty"`
 	Slot                protocol.CarrierSlot `json:"slot"`
 	RestoreMode         string               `json:"restoreMode"`
-	HydrationStarted    bool                 `json:"hydrationStarted,omitempty"`
 }
 
 // ForkReceipt identifies the branches even after a lost HTTP response.

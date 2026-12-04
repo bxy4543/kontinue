@@ -485,18 +485,35 @@ def pagers_on(hostname):
 
 @contextmanager
 def hold_assigned_restore(sandbox_id):
-    # Stop the durable transition immediately before the worker activation RPC.
+    # Selection and activation intent commit together. A sequence is visible across
+    # transactions, so the drill can stop the pager after selection and before commit.
     assert re.fullmatch(r"restart-[a-f0-9]+", sandbox_id)
     trigger = "hold_restore_" + secrets.token_hex(6)
-    sql(f"""CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN RAISE EXCEPTION 'held for pager outage'; END $$;
+    sql(f"""CREATE SEQUENCE {trigger}_gate;
+        CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE deadline timestamptz := clock_timestamp() + interval '80 seconds';
+        BEGIN
+            PERFORM nextval('{trigger}_gate');
+            WHILE (SELECT last_value FROM {trigger}_gate) < 3 LOOP
+                IF clock_timestamp() > deadline THEN RAISE EXCEPTION 'pager drill timed out'; END IF;
+                PERFORM pg_sleep(0.05);
+            END LOOP;
+            RETURN NEW;
+        END $$;
         CREATE TRIGGER {trigger} BEFORE UPDATE ON kt_sandboxes FOR EACH ROW
-        WHEN (NEW.sandbox_id='{sandbox_id}' AND NEW.payload_json->'pendingPlacement'->>'hydrationStarted'='true')
+        WHEN (NEW.sandbox_id='{sandbox_id}' AND NEW.payload_json ? 'pendingPlacement')
         EXECUTE FUNCTION {trigger}();""")
+
+    def selected():
+        assert sql(f"SELECT is_called FROM {trigger}_gate") == "t"
+
     try:
-        yield
+        yield selected
     finally:
-        sql(f"DROP TRIGGER {trigger} ON kt_sandboxes; DROP FUNCTION {trigger}()")
+        sql(f"SELECT setval('{trigger}_gate', 3)")
+        sql(
+            f"DROP TRIGGER {trigger} ON kt_sandboxes; DROP FUNCTION {trigger}(); DROP SEQUENCE {trigger}_gate"
+        )
 
 
 @contextmanager

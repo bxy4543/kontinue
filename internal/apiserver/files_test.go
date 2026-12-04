@@ -46,7 +46,11 @@ func TestSignedFileURLBindsSandboxOperationPathAndExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLKeyFile: testSigningKeys(t, "test-secret")})
+	s := NewServer(ServerConfig{
+		Meta:           meta,
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: testSigningKeys(t, "test-secret"),
+	})
 	ctx := context.WithValue(context.Background(), principalKey{}, principal{tenant: localTenant})
 	if _, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "download"}); err == nil {
 		t.Fatal("accepted download alias")
@@ -200,7 +204,8 @@ func TestRejectUnversionedFileURL(t *testing.T) {
 	})
 	defer s.Close()
 	expiry := time.Now().Unix() + 60
-	box := &store.SandboxRecord{TenantID: "local",
+	box := &store.SandboxRecord{
+		TenantID:    "local",
 		SandboxID:   "fixture",
 		AccessToken: "token",
 		CreatedAt:   time.Now().Add(-2 * time.Hour),
@@ -241,7 +246,11 @@ func TestFileURLKeyRotationAcrossExistingLinks(t *testing.T) {
 	if err := meta.CreateSandbox(t.Context(), box); err != nil {
 		t.Fatal(err)
 	}
-	firstReplica := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLKeyFile: testSigningKeys(t, "original")})
+	firstReplica := NewServer(ServerConfig{
+		Meta:           meta,
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: testSigningKeys(t, "original"),
+	})
 	defer firstReplica.Close()
 	s := NewServer(ServerConfig{
 		Meta:           meta,

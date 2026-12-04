@@ -184,12 +184,16 @@ def pager_offline():
         api(sb, "/suspend", "POST")
         # Keep the paging outage in effect after unblocking activation.
         with ExitStack() as outage:
-            with hold_assigned_restore(sb["sandboxId"]):
-                http("/v1/sandboxes/" + sb["sandboxId"] + "/resume", "POST", expect=[500])
-                pending = api(sb)
-                assert pending["state"] == "RESUMING" and pending["currentNodeId"] == destination
-                outage.enter_context(pagers_on(origin))
-            status, _ = http("/v1/sandboxes/" + sb["sandboxId"] + "/resume", "POST", expect=[503])
+            with ThreadPoolExecutor(1) as pool:
+                with hold_assigned_restore(sb["sandboxId"]) as selected:
+                    request = pool.submit(
+                        http, "/v1/sandboxes/" + sb["sandboxId"] + "/resume", "POST", expect=[503]
+                    )
+                    eventually(selected)
+                    outage.enter_context(pagers_on(origin))
+                status, _ = request.result()
+            pending = api(sb)
+            assert pending["state"] == "RESUMING" and pending["currentNodeId"] == destination
             _, rec = owner(sb)
             assert rec["phase"] == "retrying-page-mount"
             assert not redis("GET", "kt:route:" + sb["sandboxId"])

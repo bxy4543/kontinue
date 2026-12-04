@@ -229,7 +229,6 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 				Slot:                slot,
 				RestoreMode:         dec.RestoreMode,
 				RequireEgressPolicy: request.RequireEgressPolicy,
-				HydrationStarted:    true,
 			}
 			sb.CurrentNodeID, sb.CurrentSlotID = slot.NodeID, slot.SlotID
 			// Persist the reservation's writer before activation can admit traffic.
@@ -250,9 +249,8 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 		return nil, err
 	}
 	p := sb.PendingPlacement
-	if !p.HydrationStarted || (s.cfg.RequireEgressPolicy && !p.RequireEgressPolicy) {
-		p.RequireEgressPolicy = p.RequireEgressPolicy || s.cfg.RequireEgressPolicy
-		p.HydrationStarted = true
+	if s.cfg.RequireEgressPolicy && !p.RequireEgressPolicy {
+		p.RequireEgressPolicy = true
 		if err := s.cfg.Meta.SaveSandbox(ctx, sb); err != nil {
 			return nil, err
 		}
