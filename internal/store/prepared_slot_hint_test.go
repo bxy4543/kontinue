@@ -58,7 +58,10 @@ func TestPreparedCarrierHintRemainsScopedAndReplayable(t *testing.T) {
 		if addr == "" {
 			t.Skip("Redis endpoint not provided")
 		}
-		c := store.NewRedisRuntimeCatalog(addr, "", 0)
+		c, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer c.Close()
 		check(t, c)
 	})

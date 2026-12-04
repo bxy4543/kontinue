@@ -12,7 +12,6 @@ import (
 
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
-	"github.com/redis/go-redis/v9"
 )
 
 func TestRedisPrunesExpiredWorkersAndKeepsRenewedHeartbeats(t *testing.T) {
@@ -21,9 +20,12 @@ func TestRedisPrunesExpiredWorkersAndKeepsRenewedHeartbeats(t *testing.T) {
 		t.Skip("set KONTINUE_TEST_REDIS to a disposable Redis instance")
 	}
 	ctx := context.Background()
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	rdb := rawRedis(t, addr)
 	defer rdb.Close()
-	catalog := store.NewRedisRuntimeCatalog(addr, "", 0)
+	catalog, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer catalog.Close()
 	prefix := "heartbeat-" + rand.Text() + "-"
 	const count = 270

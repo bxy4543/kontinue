@@ -383,7 +383,7 @@ Cilium 并未显著改变冷创建 p50（约 1.5s），但改善了冷唤醒表�
 ### 已交付 P2 基础能力
 
 - [x] Go、Python 与 TypeScript 客户端均包含强类型生命周期模型、API 错误、重试机制、模板操作、卷操作、签名文件 URL、Webhook 管理及沙箱连接辅助方法。
-- [x] 公开 SDK 暴露兼容 E2B 形态的资源入口：Python 与 TypeScript 中均提供了 `Sandbox.create`、`Sandbox.connect`、`sandbox.commands`、`sandbox.files`、生命周期辅助方法、后台命令句柄以及显式的 `E2B` 客户端；Go 保留了现有的扁平客户端，同时通过 `NewE2B` 与 `Client.Sandboxes` 提供同等的资源操作能力。
+- [x] Go、Python 和 TypeScript SDK 统一通过 Kontinue 客户端管理沙箱、卷和模板。
 - [x] 三大 SDK 均暴露交互式 WebSocket PTY 会话，支持输入、窗口大小调整（resize）、终止（kill）、输出回调、就绪事件、自然退出码以及跨进程 `connect(pid)` 重连；浏览器客户端使用 `kontinue-auth` 子协议，使网关无需自定义 WebSocket 请求头即可完成鉴权。
 - [x] `ktctl` 新增模板创建、列表、查看、重建、构建历史、日志、标签、删除以及沙箱列表、连接、快照、签名文件 URL 和仪表盘摘要命令。
 - [x] 对外暴露了 Prometheus 指标、生命周期事件响应、客体进程日志查询、签名文件传输 URL、持久化模板构建日志与历史、带重试的 HMAC 签名 Webhook 投递以及租户作用域的 `/v1/dashboard` 摘要接口。

@@ -17,7 +17,7 @@ import (
 func OpenRuntimeCatalog(endpoint string, allowMemory bool) (RuntimeCatalog, error) {
 	if endpoint == "" {
 		if !allowMemory {
-			return nil, errors.New("configure REDIS_URL, REDIS_ADDR or --redis-addr; local development can set --allow-in-memory-stores")
+			return nil, errors.New("configure REDIS_URL or --redis-url; local development can set --allow-in-memory-stores")
 		}
 		return NewMemoryRuntimeCatalog(), nil
 	}
@@ -28,8 +28,6 @@ func OpenRuntimeCatalog(endpoint string, allowMemory bool) (RuntimeCatalog, erro
 	return redisCatalog, nil
 }
 
-// OpenRedisRuntimeCatalog accepts the existing host:port and Redis connection
-// URLs. All three services use the same authentication and verification rules.
 func OpenRedisRuntimeCatalog(endpoint string) (*RedisRuntimeCatalog, error) {
 	opts, err := redisOptions(endpoint)
 	if err != nil {
@@ -39,17 +37,12 @@ func OpenRedisRuntimeCatalog(endpoint string) (*RedisRuntimeCatalog, error) {
 }
 
 func redisOptions(endpoint string) (*redis.Options, error) {
-	opts := &redis.Options{Addr: endpoint}
-	isURL := strings.Contains(endpoint, "://")
-	if isURL {
-		if !strings.HasPrefix(endpoint, "redis://") && !strings.HasPrefix(endpoint, "rediss://") {
-			return nil, errors.New("Redis URL must use redis or rediss")
-		}
-		var err error
-		opts, err = redis.ParseURL(endpoint)
-		if err != nil || opts.DB < 0 {
-			return nil, errors.New("invalid Redis URL or connection options")
-		}
+	if !strings.HasPrefix(endpoint, "redis://") && !strings.HasPrefix(endpoint, "rediss://") {
+		return nil, errors.New("Redis URL must use redis or rediss")
+	}
+	opts, err := redis.ParseURL(endpoint)
+	if err != nil || opts.DB < 0 {
+		return nil, errors.New("invalid Redis URL or connection options")
 	}
 	if opts.Username == "" {
 		opts.Username = os.Getenv("REDIS_USERNAME")
@@ -62,13 +55,8 @@ func redisOptions(endpoint string) (*redis.Options, error) {
 	if (cert == "") != (key == "") {
 		return nil, errors.New("Redis client certificate and key must be provided together")
 	}
-	if ca != "" || cert != "" {
-		if isURL && opts.TLSConfig == nil {
-			return nil, errors.New("Redis TLS files require a rediss URL or host:port")
-		}
-		if opts.TLSConfig == nil {
-			opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-		}
+	if (ca != "" || cert != "") && opts.TLSConfig == nil {
+		return nil, errors.New("Redis TLS files require a rediss URL")
 	}
 	if opts.TLSConfig == nil {
 		return opts, nil

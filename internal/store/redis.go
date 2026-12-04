@@ -127,17 +127,6 @@ type RedisRuntimeCatalog struct {
 	rdb *redis.Client
 }
 
-func NewRedisRuntimeCatalog(addr, password string, db int) *RedisRuntimeCatalog {
-	return &RedisRuntimeCatalog{
-		rdb: redis.NewClient(&redis.Options{
-			Addr:                  addr,
-			Password:              password,
-			ContextTimeoutEnabled: true,
-			DB:                    db,
-		}),
-	}
-}
-
 func (c *RedisRuntimeCatalog) Ping(ctx context.Context) error {
 	pipe := c.rdb.Pipeline()
 	pipe.Eval(ctx, luaWriterID+"return writerID()", nil)

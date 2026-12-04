@@ -52,8 +52,8 @@ class Workload:
     def create(self, cold=False, idle_timeout=300):
         sandbox_id = self.reserve()
         args = {"tier": sandbox_id} if cold else {}
-        row = self.client.create_sandbox(sandboxId=sandbox_id, templateId=self.template,
-                                         idleTimeoutSeconds=idle_timeout, **args)
+        row = self.client.create_sandbox(sandbox_id=sandbox_id, template_id=self.template,
+                                         idle_timeout_seconds=idle_timeout, **args)
         if row["sandboxId"] != sandbox_id:
             raise ValueError("server returned an unexpected sandbox ID")
         return Sandbox(self.client, row), row

@@ -24,7 +24,7 @@ func main() {
 		apiCA       = config.EnvString(flag.CommandLine, "apiserver-ca-file", "PEM CA bundle for the API server HTTPS connection", "KONTINUE_APISERVER_CA_FILE")
 		apiURL      = flag.String("apiserver-url", getEnv("KONTINUE_APISERVER_URL", "http://127.0.0.1:8081"), "Kontinue API Server base URL")
 		allowMemory = flag.Bool("allow-in-memory-stores", false, "Allow process-local stores when endpoints are absent for local development")
-		redisAddr   = config.EnvString(flag.CommandLine, "redis-addr", "Redis host:port or connection URL (REDIS_URL, REDIS_ADDR)", "REDIS_URL", "REDIS_ADDR")
+		redisURL    = config.RedisURL(flag.CommandLine)
 		baseDomain  = flag.String("base-domain", getEnv("KONTINUE_BASE_DOMAIN", "sandbox.local"), "Wildcard sandbox domain")
 	)
 	flag.Parse()
@@ -32,7 +32,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("configure HTTPS listener: %v", err)
 	}
-	catalog, err := store.OpenRuntimeCatalog(*redisAddr, *allowMemory)
+	catalog, err := store.OpenRuntimeCatalog(*redisURL, *allowMemory)
 	if err != nil {
 		log.Fatalf("configure runtime catalog: %v", err)
 	}

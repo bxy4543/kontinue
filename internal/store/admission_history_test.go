@@ -15,7 +15,10 @@ func TestRedisDrainAfterWriterChange(t *testing.T) {
 		t.Skip("KONTINUE_TEST_REDIS is unset")
 	}
 	ctx := t.Context()
-	catalog := NewRedisRuntimeCatalog(addr, "", 0)
+	catalog, openErr := OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer catalog.Close()
 	id := "lease-" + rand.Text()
 	keys := []string{protocol.RouteKey(id), protocol.InflightKey(id), admissionsKey(id), id + "-history"}

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "snap",
+  "kind": "Persistent",
+  "baseImage": "image",
+  "createdAt": "2026-12-01T00:00:00Z",
+  "includeMemory": true,
+  "chunkSize": 2097152,
+  "checkpointImgHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "checkpointImgSize": 16,
+  "pagesMetaImgHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pagesMetaImgSize": 32,
+  "pagesImgTotalSize": 4096,
+  "dirtyMemoryBytes": 0,
+  "dirtyChunkCount": 0,
+  "reusedChunkCount": 0,
+  "zeroChunkCount": 1,
+  "chunks": [{"index": 0, "offset": 0, "length": 4096, "zeroChunk": true}],
+  "originNodeId": "node",
+  "bootstrapToken": "fixture",
+  "fingerprint": {"architecture": "arm64", "cpuProfileHash": "profile", "runscVersion": "fixture", "arm64NoPauth": false}
+}

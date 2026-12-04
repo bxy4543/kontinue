@@ -60,7 +60,7 @@ func TestPtyWebSocketEndToEnd(t *testing.T) {
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	client := NewClientWithOptions(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL, HTTPClient: server.Client()})
+	client := NewClient(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL, HTTPClient: server.Client()})
 	sandbox := client.attachSandbox(&Sandbox{SandboxID: "box", AccessToken: "sandbox-token"})
 	var outputMu sync.Mutex
 	var output []string

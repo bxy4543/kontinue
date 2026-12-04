@@ -798,15 +798,15 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 	entropy := make([]byte, 32)
 	_, _ = rand.Read(entropy)
 	if err := s.waitAndHeldInit(ctx, ktdEndpoint, bootstrapToken, protocol.InitPayload{
-		SandboxID:      req.SandboxID,
-		ExecutionID:    req.ExecutionID,
-		LifecycleID:    req.LifecycleID,
-		Hostname:       req.SandboxID,
-		AccessToken:    req.AccessToken,
-		EnvVars:        req.EnvVars,
-		EntropySeed:    entropy,
-		WallClockUnixN: time.Now().UnixNano(),
-		SkipThaw:       req.SkipThaw,
+		SandboxID:         req.SandboxID,
+		ExecutionID:       req.ExecutionID,
+		LifecycleID:       req.LifecycleID,
+		Hostname:          req.SandboxID,
+		AccessToken:       req.AccessToken,
+		EnvVars:           req.EnvVars,
+		EntropySeed:       entropy,
+		WallClockUnixNano: time.Now().UnixNano(),
+		SkipThaw:          req.SkipThaw,
 	}); err != nil {
 		retErr = fmt.Errorf("post-restore HeldInit failed: %w", err)
 		return nil, retErr

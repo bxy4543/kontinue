@@ -50,10 +50,8 @@ export type SandboxInfo = {
 
 export type ClientOptions = {
   baseUrl?: string
-  apiUrl?: string
   gatewayUrl?: string
   tenantToken?: string
-  apiKey?: string
   fetch?: typeof globalThis.fetch
   retries?: number
   timeoutMs?: number
@@ -75,14 +73,12 @@ export type WebSocketConstructor = new (url: string, protocols?: string | string
 
 export type SandboxCreateOptions = {
   egressPolicy?: EgressPolicy
-  template?: string
+  sandboxId?: string
   templateId?: string
   snapshotId?: string
   baseImage?: string
   tier?: string
-  timeoutMs?: number
   idleTimeoutSeconds?: number
-  envs?: Record<string, string>
   envVars?: Record<string, string>
   metadata?: Record<string, string>
   cpuMillis?: number
@@ -151,35 +147,20 @@ function environment(name: string): string | undefined {
 
 function defaultClientOptions(): Required<Pick<ClientOptions, "baseUrl" | "gatewayUrl" | "tenantToken">> {
   return {
-    baseUrl: environment("KONTINUE_API_URL") ?? environment("E2B_API_URL") ?? "http://127.0.0.1:8081",
-    gatewayUrl: environment("KONTINUE_GATEWAY_URL") ?? environment("E2B_GATEWAY_URL") ?? "http://127.0.0.1:8080",
-    tenantToken: environment("KONTINUE_TENANT_TOKEN") ?? environment("E2B_API_KEY") ?? "",
+    baseUrl: environment("KONTINUE_API_URL") ?? "http://127.0.0.1:8081",
+    gatewayUrl: environment("KONTINUE_GATEWAY_URL") ?? "http://127.0.0.1:8080",
+    tenantToken: environment("KONTINUE_TENANT_TOKEN") ?? "",
   }
 }
 
-function normalizeCreateOptions(templateOrOptions?: string | SandboxCreateOptions, options: SandboxCreateOptions = {}): Record<string, unknown> {
-  const source: SandboxCreateOptions = typeof templateOrOptions === "string"
-    ? { ...options, template: templateOrOptions }
-    : { ...(templateOrOptions ?? {}), ...options }
-  const payload: Record<string, unknown> = { ...source }
-  const templateId = source.templateId ?? source.template
-  const envVars = source.envVars ?? source.envs
-  if (templateId) payload.templateId = templateId
-  if (envVars) payload.envVars = envVars
-  if (source.timeoutMs !== undefined) payload.idleTimeoutSeconds = Math.max(1, Math.ceil(source.timeoutMs / 1000))
-  delete payload.template
-  delete payload.templateId
-  delete payload.envs
-  delete payload.envVars
-  delete payload.timeoutMs
-  return {
-    ...payload,
-    ...(templateId ? { templateId } : {}),
-    ...(envVars ? { envVars } : {}),
-  }
+function normalizeCreateOptions(templateOrOptions?: string | SandboxCreateOptions, options: SandboxCreateOptions = {}): SandboxCreateOptions {
+  return typeof templateOrOptions === "string" ? { ...options, templateId: templateOrOptions } : { ...templateOrOptions, ...options }
 }
 
 export class Client {
+  readonly sandboxes = new SandboxResource(this)
+  readonly templates = new TemplateResource(this)
+  readonly volumes = new VolumeResource(this)
   readonly baseUrl: string
   readonly gatewayUrl: string
   readonly tenantToken: string
@@ -190,9 +171,9 @@ export class Client {
 
   constructor(options: ClientOptions = {}) {
     const defaults = defaultClientOptions()
-    this.baseUrl = (options.baseUrl ?? options.apiUrl ?? defaults.baseUrl).replace(/\/$/, "")
+    this.baseUrl = (options.baseUrl ?? defaults.baseUrl).replace(/\/$/, "")
     this.gatewayUrl = (options.gatewayUrl ?? defaults.gatewayUrl).replace(/\/$/, "")
-    this.tenantToken = options.tenantToken ?? options.apiKey ?? defaults.tenantToken
+    this.tenantToken = options.tenantToken ?? defaults.tenantToken
     this.requestFetch = options.fetch ?? globalThis.fetch.bind(globalThis)
     this.retries = options.retries ?? 3
     this.timeoutMs = options.timeoutMs
@@ -305,7 +286,7 @@ export class Client {
     return new APIError(status, problem.code ?? "", problem.error ?? text)
   }
 
-  createSandbox(options: Record<string, unknown> = {}) {
+  createSandbox(options: SandboxCreateOptions = {}) {
     return this.request<SandboxInfo>("POST", "/v1/sandboxes", options)
   }
   listSandboxes(options: { state?: string; templateId?: string; cursor?: string; limit?: number } = {}) {
@@ -350,7 +331,6 @@ export class Client {
 export type CommandRunOptions = {
   background?: boolean
   cwd?: string
-  envs?: Record<string, string>
   env?: Record<string, string>
   timeoutMs?: number
   stdin?: string
@@ -393,7 +373,7 @@ export class Commands {
     const result = await this.client.sandboxRequest<CommandResult>(this.sandbox.sandboxId, this.sandbox.accessToken, "POST", "/v1/process/exec", {
       command: ["/bin/sh", "-c", command],
       workingDir: options.cwd,
-      env: options.envs ?? options.env,
+      env: options.env,
       stdin: options.stdin,
       timeoutMs: options.timeoutMs,
       background: options.background || streamOutput,
@@ -465,7 +445,7 @@ export class Filesystem {
 
   async write(path: string, data: string | Uint8Array, options: { mode?: number } = {}): Promise<void> {
     if (options.mode !== undefined) {
-      await this.client.sandboxRequest<void>(this.sandbox.sandboxId, this.sandbox.accessToken, "PUT", "/v1/files", { path, content: Array.from(typeof data === "string" ? new TextEncoder().encode(data) : data), mode: options.mode })
+      await this.client.sandboxRequest<void>(this.sandbox.sandboxId, this.sandbox.accessToken, "PUT", "/v1/files", { path, content: encodeBase64(typeof data === "string" ? new TextEncoder().encode(data) : data), mode: options.mode })
       return
     }
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data
@@ -520,10 +500,10 @@ export class Filesystem {
 }
 
 export type PtyCreateOptions = {
+  env?: Record<string,string>
   cmd?: string
   args?: string[]
   command?: string
-  envs?: Record<string, string>
   cwd?: string
   cols?: number
   rows?: number
@@ -532,11 +512,14 @@ export type PtyCreateOptions = {
   onExit?: (exitCode?: number) => void
 }
 
-function base64Url(value: string): string {
-  const bytes = new TextEncoder().encode(value)
+function encodeBase64(bytes: Uint8Array): string {
   let binary = ""
   for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return btoa(binary)
+}
+
+function base64Url(value: string): string {
+  return encodeBase64(new TextEncoder().encode(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
 function ptyWebSocketURL(baseUrl: string, sandboxId: string, accessToken: string, options: PtyCreateOptions, pid?: number): { url: string; protocols: string[] } {
@@ -553,7 +536,7 @@ function ptyWebSocketURL(baseUrl: string, sandboxId: string, accessToken: string
     url.searchParams.set("cols", String(options.cols ?? 80))
     url.searchParams.set("rows", String(options.rows ?? 24))
     if (options.cwd) url.searchParams.set("cwd", options.cwd)
-    if (options.envs) url.searchParams.set("envs", JSON.stringify(options.envs))
+    if (options.env) url.searchParams.set("envs", JSON.stringify(options.env))
     if (options.timeoutMs !== undefined) url.searchParams.set("timeoutMs", String(options.timeoutMs))
   }
   const authProtocol = `kontinue-auth.${base64Url(sandboxId)}.${base64Url(accessToken)}`
@@ -795,10 +778,6 @@ export class Sandbox {
     await this.client.suspend(this.sandboxId)
   }
 
-  async betaPause(): Promise<void> {
-    await this.pause()
-  }
-
   async resume(): Promise<this> {
     const next = await this.client.resume(this.sandboxId)
     this.info = { ...this.info, ...next, accessToken: next.accessToken ?? this.accessToken }
@@ -857,20 +836,6 @@ export class TemplateResource {
   get(templateId: string) { return this.client.getTemplate(templateId) }
   create(options: Record<string, unknown>) { return this.client.createTemplate(options) }
   exists(templateId: string) { return this.client.getTemplate(templateId).then(() => true).catch((error) => error instanceof APIError && error.status === 404 ? false : Promise.reject(error)) }
-}
-
-export class E2B {
-  readonly client: Client
-  readonly Sandbox: SandboxResource
-  readonly Volume: VolumeResource
-  readonly Template: TemplateResource
-
-  constructor(options: ClientOptions = {}) {
-    this.client = new Client(options)
-    this.Sandbox = new SandboxResource(this.client)
-    this.Volume = new VolumeResource(this.client)
-    this.Template = new TemplateResource(this.client)
-  }
 }
 
 export default Sandbox

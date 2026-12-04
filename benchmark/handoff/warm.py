@@ -155,7 +155,7 @@ def burst(client, work, templates):
         barrier.wait(timeout=10)
         start = time.perf_counter()
         info = client.create_sandbox(
-            sandboxId=sid, templateId=tpl, idleTimeoutSeconds=300
+            sandbox_id=sid, template_id=tpl, idle_timeout_seconds=300
         )
         ack = time.perf_counter()
         if info["sandboxId"] != sid or info["templateId"] != tpl:

@@ -1,4 +1,4 @@
-"""Dependency-free E2B-compatible Python SDK for Kontinue."""
+"""Python SDK for Kontinue."""
 
 from __future__ import annotations
 
@@ -72,43 +72,8 @@ class ProcessInfo:
     exit_code: int = 0
 
 
-def _env(*names: str) -> str:
-    for name in names:
-        value = os.environ.get(name)
-        if value:
-            return value
-    return ""
-
-
-def _create_payload(template: str | dict[str, Any] | None, options: dict[str, Any]) -> dict[str, Any]:
-    source: dict[str, Any] = {}
-    if isinstance(template, dict):
-        source.update(template)
-    elif template:
-        source["templateId"] = template
-    source.update(options)
-    if "template" in source:
-        source["templateId"] = source.pop("template")
-    if "template_id" in source:
-        source["templateId"] = source.pop("template_id")
-    if "envs" in source:
-        source["envVars"] = source.pop("envs")
-    if "env_vars" in source:
-        source["envVars"] = source.pop("env_vars")
-    if "timeout" in source:
-        source["idleTimeoutSeconds"] = max(1, math.ceil(float(source.pop("timeout"))))
-    if "timeout_ms" in source:
-        source["idleTimeoutSeconds"] = max(1, math.ceil(int(source.pop("timeout_ms")) / 1000))
-    for key in ("base_image", "sandbox_id", "snapshot_id", "idle_timeout_seconds", "cpu_millis", "memory_bytes", "allow_filesystem_only_fallback", "egress_policy"):
-        if key in source:
-            parts = key.split("_")
-            camel_key = parts[0] + "".join(part.capitalize() for part in parts[1:])
-            source[camel_key] = source.pop(key)
-    return source
-
-
 class Client:
-    """Low-level API client retained for callers that need the control plane directly."""
+    """Kontinue control plane and sandbox resources."""
 
     def __init__(
         self,
@@ -117,12 +82,13 @@ class Client:
         timeout: float = 30.0,
         retries: int = 3,
         gateway_url: str | None = None,
-        api_key: str | None = None,
-        api_url: str | None = None,
     ):
-        self.base_url = (base_url or api_url or _env("KONTINUE_API_URL", "E2B_API_URL") or "http://127.0.0.1:8081").rstrip("/")
-        self.gateway_url = (gateway_url or _env("KONTINUE_GATEWAY_URL", "E2B_GATEWAY_URL") or "http://127.0.0.1:8080").rstrip("/")
-        self.tenant_token = tenant_token or api_key or _env("KONTINUE_TENANT_TOKEN", "E2B_API_KEY")
+        self.base_url = (base_url or os.getenv("KONTINUE_API_URL") or "http://127.0.0.1:8081").rstrip("/")
+        self.gateway_url = (gateway_url or os.getenv("KONTINUE_GATEWAY_URL") or "http://127.0.0.1:8080").rstrip("/")
+        self.tenant_token = tenant_token or os.getenv("KONTINUE_TENANT_TOKEN", "")
+        self.sandboxes = _SandboxResource(self)
+        self.templates = _TemplateResource(self)
+        self.volumes = _VolumeResource(self)
         self.timeout = timeout
         self.retries = retries
 
@@ -192,8 +158,23 @@ class Client:
                 detail = problem.get("error", data.decode(errors="replace"))
                 raise APIError(error.code, problem.get("code", ""), detail) from error
 
-    def create_sandbox(self, **options: Any) -> dict[str, Any]:
-        return self._request("POST", "/v1/sandboxes", _create_payload(None, options))
+    def create_sandbox(
+        self, template_id: str | None = None, *, sandbox_id: str | None = None,
+        snapshot_id: str | None = None, base_image: str | None = None,
+        tier: str | None = None, env_vars: dict[str, str] | None = None,
+        idle_timeout_seconds: int | None = None, cpu_millis: int | None = None,
+        memory_bytes: int | None = None, allow_filesystem_only_fallback: bool | None = None,
+        metadata: dict[str, str] | None = None, volumes: list[dict[str, Any]] | None = None,
+        egress_policy: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        fields = {
+            "templateId": template_id, "sandboxId": sandbox_id, "snapshotId": snapshot_id,
+            "baseImage": base_image, "tier": tier, "envVars": env_vars,
+            "idleTimeoutSeconds": idle_timeout_seconds, "cpuMillis": cpu_millis,
+            "memoryBytes": memory_bytes, "allowFilesystemOnlyFallback": allow_filesystem_only_fallback,
+            "metadata": metadata, "volumes": volumes, "egressPolicy": egress_policy,
+        }
+        return self._request("POST", "/v1/sandboxes", {k:v for k,v in fields.items() if v is not None})
 
     def list_sandboxes(self, *, state: str = "", template_id: str = "", cursor: str = "", limit: int = 100) -> dict[str, Any]:
         query = urllib.parse.urlencode({k: v for k, v in {"state": state, "templateId": template_id, "cursor": cursor, "limit": limit}.items() if v})
@@ -332,7 +313,7 @@ class Commands:
         cmd: str,
         *,
         background: bool = False,
-        envs: dict[str, str] | None = None,
+        env: dict[str, str] | None = None,
         cwd: str | None = None,
         timeout: float | None = None,
         stdin: str | None = None,
@@ -347,8 +328,8 @@ class Commands:
         }
         if cwd is not None:
             request["workingDir"] = cwd
-        if envs is not None:
-            request["env"] = envs
+        if env is not None:
+            request["env"] = env
         if stdin is not None:
             request["stdin"] = stdin
         if timeout is not None:
@@ -417,7 +398,7 @@ class Filesystem:
         if mode is None:
             self._client._sandbox_bytes(self._sandbox.sandbox_id, self._sandbox.access_token, "PUT", f"/v1/files/stream?path={urllib.parse.quote(path)}", content)
             return
-        self._client._sandbox_request(self._sandbox.sandbox_id, self._sandbox.access_token, "PUT", "/v1/files", {"path": path, "content": list(content), "mode": mode})
+        self._client._sandbox_request(self._sandbox.sandbox_id, self._sandbox.access_token, "PUT", "/v1/files", {"path": path, "content": base64.b64encode(content).decode("ascii"), "mode": mode})
 
     def download_url(self, path: str, *, expires_in_seconds: int = 300) -> str:
         return self._client.signed_file_url(self._sandbox.sandbox_id, path, "download", expires_in_seconds)["url"]
@@ -560,7 +541,7 @@ class _WebSocket:
 class PtyCreateOptions:
     cmd: str = "/bin/sh"
     args: list[str] | None = None
-    envs: dict[str, str] | None = None
+    env: dict[str, str] | None = None
     cwd: str | None = None
     cols: int = 80
     rows: int = 24
@@ -661,8 +642,8 @@ class Pty:
             params = {"pid": pid}
         elif options.cwd:
             params["cwd"] = options.cwd
-        if pid is None and options.envs:
-            params["envs"] = json.dumps(options.envs)
+        if pid is None and options.env:
+            params["envs"] = json.dumps(options.env)
         if pid is None and options.timeout_ms is not None:
             params["timeoutMs"] = options.timeout_ms
         query = urllib.parse.urlencode(params)
@@ -707,9 +688,9 @@ class Sandbox:
         self._info = {**self._info, **next_info, "accessToken": next_info.get("accessToken", self.access_token)}
 
     @classmethod
-    def create(cls, template: str | dict[str, Any] | None = None, *, client: Client | None = None, **options: Any) -> "Sandbox":
+    def create(cls, template_id: str | None = None, *, client: Client | None = None, **options: Any) -> "Sandbox":
         active_client = client or Client()
-        return cls(active_client, active_client.create_sandbox(**_create_payload(template, options)))
+        return cls(active_client, active_client.create_sandbox(template_id, **options))
 
     @classmethod
     def connect(cls, sandbox_id: str, *, client: Client | None = None) -> "Sandbox":
@@ -763,9 +744,6 @@ class Sandbox:
 
     def pause(self) -> None:
         self._client.suspend(self.sandbox_id)
-
-    def beta_pause(self) -> None:
-        self.pause()
 
     def resume(self) -> "Sandbox":
         self._replace_info(self._client.resume(self.sandbox_id))
@@ -908,8 +886,8 @@ class AsyncSandbox:
         self.pty = AsyncPty(self)
 
     @classmethod
-    async def create(cls, template: str | dict[str, Any] | None = None, *, client: Client | None = None, **options: Any) -> "AsyncSandbox":
-        return cls(await asyncio.to_thread(Sandbox.create, template, client=client, **options))
+    async def create(cls, template_id: str | None = None, *, client: Client | None = None, **options: Any) -> "AsyncSandbox":
+        return cls(await asyncio.to_thread(Sandbox.create, template_id, client=client, **options))
 
     @classmethod
     async def connect(cls, sandbox_id: str, *, client: Client | None = None) -> "AsyncSandbox":
@@ -954,8 +932,8 @@ class _SandboxResource:
     def __init__(self, client: Client):
         self._client = client
 
-    def create(self, template: str | dict[str, Any] | None = None, **options: Any) -> Sandbox:
-        return Sandbox.create(template, client=self._client, **options)
+    def create(self, template_id: str | None = None, **options: Any) -> Sandbox:
+        return Sandbox.create(template_id, client=self._client, **options)
 
     def connect(self, sandbox_id: str) -> Sandbox:
         return Sandbox.connect(sandbox_id, client=self._client)
@@ -985,6 +963,9 @@ class _TemplateResource:
     def get(self, template_id: str) -> dict[str, Any]:
         return self._client.get_template(template_id)
 
+    def create(self, **options: Any) -> dict[str, Any]:
+        return self._client.create_template(**options)
+
     def exists(self, template_id: str) -> bool:
         try:
             self.get(template_id)
@@ -993,19 +974,6 @@ class _TemplateResource:
             if error.status == 404:
                 return False
             raise
-
-
-class E2B:
-    """Explicit client whose resource names mirror the E2B SDK."""
-
-    def __init__(self, api_key: str | None = None, domain: str | None = None, **options: Any):
-        base_url = options.pop("base_url", None) or domain
-        gateway_url = options.pop("gateway_url", None) or domain
-        client = Client(api_key=api_key, base_url=base_url, gateway_url=gateway_url, **options)
-        self.client = client
-        self.Sandbox = _SandboxResource(client)
-        self.Volume = _VolumeResource(client)
-        self.Template = _TemplateResource(client)
 
 
 def _command_result(value: dict[str, Any]) -> CommandResult:

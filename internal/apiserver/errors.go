@@ -43,14 +43,6 @@ var (
 	lifecycleInternalError   = lifecycleProblem{http.StatusInternalServerError, publicError{"internal_error", "the lifecycle request could not be completed"}}
 )
 
-func writeSandboxDecodeError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, protocol.ErrInvalidEgressPolicy) {
-		writeLifecycleError(w, r, err)
-		return
-	}
-	writeProblem(w, r, invalidJSON, err)
-}
-
 func writeLifecycleError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, r, lifecycleErrorProblem(err), err)
 }

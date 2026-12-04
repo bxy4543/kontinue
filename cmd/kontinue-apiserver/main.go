@@ -33,7 +33,7 @@ func main() {
 		listenAddr      = flag.String("listen", ":8081", "HTTP API listen address")
 		pgDSN           = config.EnvString(flag.CommandLine, "postgres-dsn", "PostgreSQL DSN (POSTGRES_DSN)", "POSTGRES_DSN")
 		allowMemory     = flag.Bool("allow-in-memory-stores", false, "Allow process-local stores when endpoints are absent for local development")
-		redisAddr       = config.EnvString(flag.CommandLine, "redis-addr", "Redis host:port or connection URL (REDIS_URL, REDIS_ADDR)", "REDIS_URL", "REDIS_ADDR")
+		redisURL        = config.RedisURL(flag.CommandLine)
 		namespace       = flag.String("carrier-namespace", "default", "Namespace hosting pre-warmed Carrier Pods")
 		carrierImg      = flag.String("carrier-image", apiserver.DefaultCarrierImage, "Placeholder container image for Carrier Pods")
 		maxForkChildren = flag.Int("max-fork-children", apiserver.DefaultMaxForkChildren, "Maximum children in a newly accepted fork")
@@ -61,7 +61,7 @@ func main() {
 	if *pgDSN == "" && !*allowMemory {
 		log.Fatal("configure POSTGRES_DSN or --postgres-dsn; local development can set --allow-in-memory-stores")
 	}
-	catalog, err := store.OpenRuntimeCatalog(*redisAddr, *allowMemory)
+	catalog, err := store.OpenRuntimeCatalog(*redisURL, *allowMemory)
 	if err != nil {
 		log.Fatalf("configure runtime catalog: %v", err)
 	}

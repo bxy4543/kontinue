@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -223,8 +222,7 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, public)
 	case http.MethodPost:
 		var req CreateTemplateRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			writeProblem(w, r, invalidJSON, err)
+		if !readRequest(w, r, &req, requestLimit, false) {
 			return
 		}
 		tpl, err := s.BuildGoldenTemplate(r.Context(), req)
@@ -249,11 +247,8 @@ func (s *Server) handleTemplateByID(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.Method == http.MethodPost {
 			var req CreateTemplateRequest
-			if r.Body != nil && r.ContentLength != 0 {
-				if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-					writeProblem(w, r, invalidJSON, err)
-					return
-				}
+			if !readRequest(w, r, &req, requestLimit, true) {
+				return
 			}
 			rebuilt, err := s.RebuildGoldenTemplate(r.Context(), tpl.TemplateID, req)
 			if err != nil {
@@ -293,8 +288,7 @@ func (s *Server) handleTemplateByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req TemplateTagRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			writeProblem(w, r, invalidJSON, err)
+		if !readRequest(w, r, &req, requestLimit, false) {
 			return
 		}
 		unlock, err := s.lockTemplateMutation(r.Context(), parts[0])
@@ -423,8 +417,7 @@ func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 	case http.MethodPost:
 		var req CreateVolumeRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			writeProblem(w, r, invalidJSON, err)
+		if !readRequest(w, r, &req, requestLimit, false) {
 			return
 		}
 		if req.VolumeID == "" {
@@ -532,10 +525,7 @@ func (s *Server) handleSandboxes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req CreateSandboxRequest
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 2<<20))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
-		writeSandboxDecodeError(w, r, err)
+	if !readRequest(w, r, &req, createSandboxLimit, false) {
 		return
 	}
 	req.RequestKey = r.Header.Get(protocol.HeaderIdempotencyKey)
@@ -557,8 +547,7 @@ func (s *Server) handleSandboxActions(w http.ResponseWriter, r *http.Request) {
 	sandboxID := parts[0]
 	if len(parts) == 3 && parts[1] == "files" && parts[2] == "urls" && r.Method == http.MethodPost {
 		var req SignedFileURLRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			writeProblem(w, r, invalidJSON, err)
+		if !readRequest(w, r, &req, requestLimit, false) {
 			return
 		}
 		response, err := s.createSignedFileURL(r.Context(), sandboxID, req)
@@ -678,13 +667,8 @@ func (s *Server) handleSandboxActions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, publicSandbox(sbx))
 	case "fork":
 		var fReq ForkSandboxRequest
-		if r.Body != nil && r.ContentLength != 0 {
-			decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&fReq); err != nil {
-				writeSandboxDecodeError(w, r, err)
-				return
-			}
+		if !readRequest(w, r, &fReq, requestLimit, true) {
+			return
 		}
 		fReq.RequestKey = r.Header.Get(protocol.HeaderIdempotencyKey)
 		forks, err := s.ForkSandboxWithResults(r.Context(), sandboxID, fReq)
@@ -714,8 +698,7 @@ func (s *Server) handleSandboxActions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, issueSandbox(sbx))
 	case "timeout":
 		var timeoutReq UpdateSandboxTimeoutRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&timeoutReq); err != nil {
-			writeProblem(w, r, invalidJSON, err)
+		if !readRequest(w, r, &timeoutReq, requestLimit, false) {
 			return
 		}
 		sbx, err := s.UpdateSandboxTimeout(r.Context(), sandboxID, timeoutReq.IdleTimeoutSeconds)
@@ -726,11 +709,8 @@ func (s *Server) handleSandboxActions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, publicSandbox(sbx))
 	case "snapshots":
 		var snapshotReq CreateSnapshotRequest
-		if r.Body != nil && r.ContentLength != 0 {
-			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&snapshotReq); err != nil {
-				writeProblem(w, r, invalidJSON, err)
-				return
-			}
+		if !readRequest(w, r, &snapshotReq, requestLimit, true) {
+			return
 		}
 		snapshot, err := s.CreatePersistentSnapshot(r.Context(), sandboxID, snapshotReq.SnapshotID)
 		if err != nil {

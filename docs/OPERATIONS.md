@@ -2,6 +2,10 @@
 
 [Project](../README.md) · [Installation](../deploy/production/README.md) · [简体中文](OPERATIONS.zh.md)
 
+## Development releases
+
+Deploy the control plane, workers, runtime and SDKs from the same revision. PostgreSQL records a digest of the schema when initializing an empty database. A different schema requires a fresh database. Startup never migrates or resets existing data. Keep the previous deployment and its storage intact if you need its snapshots. Use separate Redis, object storage and worker state for a fresh installation.
+
 ## Worker maintenance
 
 Cordon a worker with `kubectl cordon <node>` to stop new sandbox assignments and Carrier Pod provisioning there. Existing guests continue serving and can still checkpoint. A previously assigned lifecycle completes on its original worker after an API retry. To move a guest, suspend it and resume it on an eligible compatible worker. Use `kubectl uncordon <node>` to admit new work again.
@@ -108,7 +112,7 @@ Redis readiness reads the primary role and replication history ID through a Lua 
 
 ## Redis connections on Kubernetes
 
-The API server, gateway and worker accept `REDIS_URL` (for example `rediss://redis.example.internal:6379/0`) or the existing `REDIS_ADDR=host:port`. An explicit `--redis-addr` takes precedence, followed by `REDIS_URL` and `REDIS_ADDR`. Provide ACL credentials through `REDIS_USERNAME` and `REDIS_PASSWORD`, or through a Secret containing the connection URL.
+Set `REDIS_URL` on the API server, gateway and worker. Use a connection URL such as `rediss://redis.example.internal:6379/0`. The `--redis-url` flag overrides the environment. Provide ACL credentials through `REDIS_USERNAME` and `REDIS_PASSWORD`, or through a Secret containing the connection URL.
 
 Use `rediss://` for TLS. The client verifies the server hostname with the system trust store or a PEM bundle mounted at `REDIS_CA_FILE`. For mutual TLS, mount both `REDIS_CLIENT_CERT_FILE` and `REDIS_CLIENT_KEY_FILE`. A legacy host:port endpoint also enables TLS when given CA or client certificate files. Roll out the services after rotating these files.
 

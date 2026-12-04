@@ -65,7 +65,7 @@ func main() {
 		arenaHelper   = flag.String("arena-helper", "/usr/local/bin/kontinue-arena-helper", "Path to Rust kontinue-arena-helper binary")
 		runscWrapper  = flag.String("runsc-bin", "/usr/local/bin/kontinue-runsc", "Path to Rust kontinue-runsc wrapper")
 		allowMemory   = flag.Bool("allow-in-memory-stores", false, "Allow process-local stores when endpoints are absent for local development")
-		redisAddr     = config.EnvString(flag.CommandLine, "redis-addr", "Redis host:port or connection URL (REDIS_URL, REDIS_ADDR)", "REDIS_URL", "REDIS_ADDR")
+		redisURL      = config.RedisURL(flag.CommandLine)
 		casURL        = config.EnvString(flag.CommandLine, "cas-url", "S3/MinIO HTTP base URL (empty uses local FS CAS)", "CAS_HTTP_URL")
 		localCASRoot  = flag.String("local-cas-fallback", "/var/lib/kontinue-arena/remote-cas", "Fallback shared CAS directory")
 	)
@@ -122,7 +122,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("configure HTTPS listener: %v", err)
 	}
-	catalog, err := store.OpenRuntimeCatalog(*redisAddr, *allowMemory)
+	catalog, err := store.OpenRuntimeCatalog(*redisURL, *allowMemory)
 	if err != nil {
 		log.Fatalf("configure runtime catalog: %v", err)
 	}

@@ -43,8 +43,8 @@ spec:
                   key: key
             - name: POSTGRES_DSN
               value: "postgres://kontinue:kontinue@kontinue-postgres.kontinue-system.svc.cluster.local:5432/kontinue?sslmode=disable"
-            - name: REDIS_ADDR
-              value: "kontinue-redis.kontinue-system.svc.cluster.local:6379"
+            - name: REDIS_URL
+              value: "redis://kontinue-redis.kontinue-system.svc.cluster.local:6379"
             - name: CAS_HTTP_URL
               value: "http://kontinue-minio.kontinue-system.svc.cluster.local:9000/kontinue"
           ports:
@@ -114,8 +114,8 @@ spec:
                   key: trace-token
             - name: KONTINUE_APISERVER_URL
               value: "http://kontinue-apiserver.kontinue-system.svc.cluster.local:8081"
-            - name: REDIS_ADDR
-              value: "kontinue-redis.kontinue-system.svc.cluster.local:6379"
+            - name: REDIS_URL
+              value: "redis://kontinue-redis.kontinue-system.svc.cluster.local:6379"
           ports:
             - containerPort: 8080
           readinessProbe:

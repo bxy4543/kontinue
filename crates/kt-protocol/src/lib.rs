@@ -23,36 +23,21 @@ pub const ANNOTATION_RESTORE_HOST_PATH: &str = "dev.gvisor.internal.restore.host
 pub const ANNOTATION_RESTORE_DIRECT: &str = "dev.gvisor.internal.restore.direct";
 
 /// Go `encoding/json` encodes `[]byte` as Base64 strings.
-/// This module ensures Rust `Vec<u8>` fields serialize to Base64 and deserialize from either Base64 or `[u8]`.
 pub mod go_bytes {
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum ByteRepr {
-        Base64(String),
-        Raw(Vec<u8>),
-    }
-
-    pub fn serialize<S: Serializer>(bytes: &Vec<u8>, s: S) -> Result<S::Ok, S::Error> {
-        if bytes.is_empty() {
-            return s.serialize_str("");
-        }
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&STANDARD.encode(bytes))
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        let opt = Option::<ByteRepr>::deserialize(d)?;
-        match opt {
-            None => Ok(Vec::new()),
-            Some(ByteRepr::Base64(st)) if st.is_empty() => Ok(Vec::new()),
-            Some(ByteRepr::Base64(st)) => STANDARD.decode(st).map_err(serde::de::Error::custom),
-            Some(ByteRepr::Raw(v)) => Ok(v),
-        }
+        STANDARD.decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
     }
 }
+
+fn is_zero(value: &i64) -> bool { *value == 0 }
 
 /// Constant-time byte comparison to prevent timing side-channel attacks on sandbox tokens.
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -80,8 +65,6 @@ pub struct CompatibilityFingerprint {
     pub kernel_release: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arm64_no_pauth: Option<bool>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub gpu_driver_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -106,7 +89,6 @@ pub struct SnapshotManifest {
     pub kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub template_id: String,
-    #[serde(default)]
     pub base_image: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub parent_snapshot_id: String,
@@ -115,35 +97,28 @@ pub struct SnapshotManifest {
     pub chunk_size: i32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub checkpoint_img_hash: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub checkpoint_img_size: i64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pages_meta_img_hash: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub pages_meta_img_size: i64,
-    #[serde(default)]
     pub pages_img_total_size: i64,
-    #[serde(default)]
     pub dirty_memory_bytes: i64,
-    #[serde(default)]
     pub dirty_chunk_count: i32,
-    #[serde(default)]
     pub reused_chunk_count: i32,
-    #[serde(default)]
     pub zero_chunk_count: i32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rootfs_upper_tar_hash: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub rootfs_upper_tar_size: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chunks: Vec<ChunkRef>,
-    #[serde(default)]
     pub origin_node_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin_peer_addr: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bootstrap_token: String,
-    #[serde(default)]
     pub fingerprint: CompatibilityFingerprint,
 }
 
@@ -152,21 +127,17 @@ pub struct SnapshotManifest {
 pub struct InitPayload {
     pub sandbox_id: String,
     pub execution_id: i64,
-    #[serde(default)]
     pub lifecycle_id: String,
-    #[serde(default)]
     pub hostname: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub machine_id: String,
-    #[serde(default)]
     pub access_token: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env_vars: BTreeMap<String, String>,
-    #[serde(default, with = "go_bytes")]
+    #[serde(default, with = "go_bytes", skip_serializing_if = "Vec::is_empty")]
     pub entropy_seed: Vec<u8>,
-    #[serde(default, rename = "wallClockUnixNano")]
-    pub wall_clock_unix_n: i64,
-    #[serde(default)]
+    pub wall_clock_unix_nano: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_thaw: bool,
 }
 
@@ -275,7 +246,7 @@ pub struct ProcessLogsResponse {
 #[serde(rename_all = "camelCase")]
 pub struct FileWriteRequest {
     pub path: String,
-    #[serde(default, with = "go_bytes")]
+    #[serde(with = "go_bytes")]
     pub content: Vec<u8>,
     #[serde(default)]
     pub mode: u32,
@@ -528,12 +499,23 @@ mod tests {
     }
 
     #[test]
-    fn test_go_base64_bytes_compat() {
-        let json_from_go = r#"{"sandboxId":"sbx-9","executionId":2,"entropySeed":"aGVsbG8="}"#;
-        let parsed: InitPayload = serde_json::from_str(json_from_go).expect("parse Go JSON");
-        assert_eq!(parsed.entropy_seed, b"hello");
+    fn shared_wire_fixtures() {
+        fn round_trip<T: serde::de::DeserializeOwned + Serialize>(raw: &str) {
+            let expected: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let value: T = serde_json::from_str(raw).unwrap();
+            assert_eq!(serde_json::to_value(value).unwrap(), expected);
+        }
+        round_trip::<InitPayload>(include_str!("../../../pkg/protocol/testdata/init.json"));
+        round_trip::<SnapshotManifest>(include_str!("../../../pkg/protocol/testdata/manifest.json"));
+    }
 
-        let re_encoded = serde_json::to_string(&parsed).expect("serialize");
-        assert!(re_encoded.contains(r#""entropySeed":"aGVsbG8=""#));
+    #[test]
+    fn reject_incomplete_init() {
+        let mut value: serde_json::Value = serde_json::from_str(include_str!("../../../pkg/protocol/testdata/init.json")).unwrap();
+        value["entropySeed"] = serde_json::json!([0, 1]);
+        assert!(serde_json::from_value::<InitPayload>(value.clone()).is_err());
+        value.as_object_mut().unwrap().remove("entropySeed");
+        value.as_object_mut().unwrap().remove("lifecycleId");
+        assert!(serde_json::from_value::<InitPayload>(value).is_err());
     }
 }

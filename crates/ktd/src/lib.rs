@@ -304,8 +304,8 @@ impl KtdService {
         for (k, v) in payload.env_vars {
             g.env_vars.insert(k, v);
         }
-        if payload.wall_clock_unix_n > 0 {
-            g.clock_skew_nano = payload.wall_clock_unix_n - local_now;
+        if payload.wall_clock_unix_nano > 0 {
+            g.clock_skew_nano = payload.wall_clock_unix_nano - local_now;
         }
 
         let seed = if payload.entropy_seed.is_empty() {
@@ -346,8 +346,8 @@ impl KtdService {
         }
         g.initialized = true;
 
-        let delta_ms = if payload.wall_clock_unix_n > 0 {
-            (payload.wall_clock_unix_n - local_now) / 1_000_000
+        let delta_ms = if payload.wall_clock_unix_nano > 0 {
+            (payload.wall_clock_unix_nano - local_now) / 1_000_000
         } else {
             0
         };
@@ -1379,7 +1379,7 @@ mod tests {
                 access_token: "tenant-token-v3".into(),
                 env_vars: env,
                 entropy_seed: b"seed-bytes-12345".to_vec(),
-                wall_clock_unix_n: now_unix_nanos() + 5_000_000_000,
+                wall_clock_unix_nano: now_unix_nanos() + 5_000_000_000,
                 skip_thaw: false,
             })
             .expect("apply_init");

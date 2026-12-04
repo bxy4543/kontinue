@@ -195,7 +195,10 @@ func TestFailedOwnershipCannotForwardOrResurrect(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		checkFailedOwnership(t, cat)
 	})
@@ -207,9 +210,12 @@ func TestRedisOwnershipFromPreviousWriter(t *testing.T) {
 		t.Skip("KONTINUE_TEST_REDIS is unset")
 	}
 	ctx := t.Context()
-	catalog := store.NewRedisRuntimeCatalog(addr, "", 0)
+	catalog, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer catalog.Close()
-	raw := redis.NewClient(&redis.Options{Addr: addr})
+	raw := rawRedis(t, addr)
 	defer raw.Close()
 	route := protocol.RouteRecord{SandboxID: "writer-" + rand.Text(), ExecutionID: 1, LifecycleID: "life", SlotID: "slot", NodeID: "worker"}
 	key := store.OwnerKey(route)
@@ -253,9 +259,12 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 		t.Skip("KONTINUE_TEST_REDIS is unset")
 	}
 	ctx := t.Context()
-	catalog := store.NewRedisRuntimeCatalog(addr, "", 0)
+	catalog, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer catalog.Close()
-	client := redis.NewClient(&redis.Options{Addr: addr})
+	client := rawRedis(t, addr)
 	defer client.Close()
 	slot := protocol.CarrierSlot{NodeID: "worker-" + rand.Text(), SlotID: "slot-" + rand.Text(), Tier: "default"}
 	pool := protocol.IdlePoolKey(slot.NodeID, slot.Tier)
@@ -408,7 +417,10 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		check(t, cat)
 	})
@@ -491,7 +503,10 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		check(t, cat)
 	})
@@ -533,7 +548,10 @@ func TestIdleCarrierRemovalIsFencedByPodIdentity(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		check(t, cat)
 	})
@@ -552,10 +570,13 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	poolKey := protocol.IdlePoolKey(nodeID, tier)
 	metaKey := protocol.CarrierMetaKey(valid.SlotID)
 	usedKey := "kt:carrier:used:" + valid.SlotID
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	rdb := rawRedis(t, addr)
 	defer rdb.Close()
 	defer rdb.Del(ctx, poolKey, "kt:pool-writer:"+poolKey, metaKey, usedKey)
-	cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+	cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer cat.Close()
 	if err := cat.RegisterIdleSlot(ctx, valid); err != nil {
 		t.Fatal(err)
@@ -587,4 +608,13 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	if reservation.Slot.SlotID != valid.SlotID {
 		t.Fatalf("reserved slot %q, want %q", reservation.Slot.SlotID, valid.SlotID)
 	}
+}
+
+func rawRedis(t *testing.T, endpoint string) *redis.Client {
+	t.Helper()
+	opts, err := redis.ParseURL(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return redis.NewClient(opts)
 }

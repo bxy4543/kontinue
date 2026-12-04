@@ -11,7 +11,7 @@ import (
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
 
-func TestE2BResourceSDKUsesSandboxGatewayCredentials(t *testing.T) {
+func TestResourceSDKUsesSandboxGatewayCredentials(t *testing.T) {
 	const sandboxID = "sbx-test"
 	const accessToken = "sandbox-token"
 	var wrote []byte
@@ -51,7 +51,7 @@ func TestE2BResourceSDKUsesSandboxGatewayCredentials(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClientWithOptions(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL, HTTPClient: server.Client()})
+	client := NewClient(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL, HTTPClient: server.Client()})
 	sandbox := client.attachSandbox(&Sandbox{SandboxID: sandboxID, AccessToken: accessToken})
 	result, err := sandbox.Commands.Run(context.Background(), "printf hello", CommandRunOptions{})
 	if err != nil {
@@ -109,13 +109,26 @@ func TestSandboxCreateAndForkSendEgressPolicy(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := NewClient(server.URL, "tenant")
+	client := NewClient(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL, TenantToken: "tenant"})
 	policy := &protocol.EgressPolicy{Allow: []protocol.EgressRule{}}
-	box, err := client.Sandboxes().Create(t.Context(), "template", SandboxCreateOptions{EgressPolicy: policy})
+	box, err := client.Sandboxes().Create(t.Context(), SandboxCreateOptions{TemplateID: "template", EgressPolicy: policy})
 	if err != nil || box.EgressPolicy == nil {
 		t.Fatalf("create lost the policy: %v", err)
 	}
 	if _, err := client.Fork(t.Context(), "source", ForkRequest{Children: []ForkChildOptions{{EgressPolicy: policy}}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClientConfiguration(t *testing.T) {
+	t.Setenv("KONTINUE_API_URL", "https://api.example/")
+	t.Setenv("KONTINUE_GATEWAY_URL", "https://gateway.example/")
+	t.Setenv("KONTINUE_TENANT_TOKEN", "environment")
+	client := NewClient(ClientOptions{TenantToken: "explicit"})
+	if client.BaseURL != "https://api.example" || client.GatewayURL != "https://gateway.example" || client.TenantToken != "explicit" {
+		t.Fatal("unexpected configuration precedence")
+	}
+	if client.Sandboxes().client != client || client.Volumes().client != client || client.Templates().client != client {
+		t.Fatal("resource has a different client")
 	}
 }

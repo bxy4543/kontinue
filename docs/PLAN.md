@@ -404,7 +404,7 @@ The requested delivery order was applied. The three P0 items remain deferred. P1
 ### Delivered P2 foundation
 
 - [x] Go, Python, and TypeScript clients include typed lifecycle models, API errors, retries, template operations, volume operations, signed file URLs, Webhook management, and sandbox connection helpers.
-- [x] Public SDKs expose E2B-compatible resource entry points. `Sandbox.create`, `Sandbox.connect`, `sandbox.commands`, `sandbox.files`, lifecycle helpers, background command handles, and explicit `E2B` clients are available in Python and TypeScript. Go keeps the existing flat client and adds the same resource operations through `NewE2B` and `Client.Sandboxes`.
+- [x] The Go, Python and TypeScript SDKs expose sandbox, volume and template resources through the Kontinue client.
 - [x] The three SDKs expose interactive WebSocket PTY sessions with input, resize, kill, output callbacks, ready events, natural exit codes, and cross-process `connect(pid)` reattachment. Browser clients use the `kontinue-auth` subprotocol so the Gateway can authenticate without custom WebSocket headers.
 - [x] `ktctl` includes template create, list, get, rebuild, build history, logs, tags, delete, sandbox list, connect, snapshot, signed file URL, and dashboard summary commands.
 - [x] Prometheus metrics, lifecycle event responses, guest process log queries, signed file transfer URLs, persistent template build logs and history, HMAC-signed Webhook delivery with retries, and a tenant-scoped `/v1/dashboard` summary are exposed.

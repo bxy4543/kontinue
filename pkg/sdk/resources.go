@@ -18,12 +18,12 @@ import (
 )
 
 type SandboxCreateOptions struct {
+	SandboxID                   string                 `json:"sandboxId,omitempty"`
 	EgressPolicy                *protocol.EgressPolicy `json:"egressPolicy,omitempty"`
 	TemplateID                  string                 `json:"templateId,omitempty"`
 	SnapshotID                  string                 `json:"snapshotId,omitempty"`
 	BaseImage                   string                 `json:"baseImage,omitempty"`
 	Tier                        string                 `json:"tier,omitempty"`
-	Timeout                     time.Duration          `json:"-"`
 	IdleTimeoutSeconds          int64                  `json:"idleTimeoutSeconds,omitempty"`
 	EnvVars                     map[string]string      `json:"envVars,omitempty"`
 	Metadata                    map[string]string      `json:"metadata,omitempty"`
@@ -283,7 +283,7 @@ type PTY struct {
 type PtyCreateOptions struct {
 	Cmd    string
 	Args   []string
-	Envs   map[string]string
+	Env    map[string]string
 	CWD    string
 	Cols   int
 	Rows   int
@@ -330,8 +330,8 @@ func (p *PTY) open(ctx context.Context, options PtyCreateOptions, pid int) (*Pty
 		if options.CWD != "" {
 			params.Set("cwd", options.CWD)
 		}
-		if len(options.Envs) > 0 {
-			envs, err := json.Marshal(options.Envs)
+		if len(options.Env) > 0 {
+			envs, err := json.Marshal(options.Env)
 			if err != nil {
 				return nil, err
 			}
@@ -553,10 +553,6 @@ func (s *Sandbox) Pause(ctx context.Context) error {
 	return s.client.doJSON(ctx, http.MethodPost, "/v1/sandboxes/"+urlQueryEscape(s.SandboxID)+"/suspend", nil, nil)
 }
 
-func (s *Sandbox) BetaPause(ctx context.Context) error {
-	return s.Pause(ctx)
-}
-
 func (s *Sandbox) Resume(ctx context.Context) error {
 	accessToken := s.AccessToken
 	var out Sandbox
@@ -584,26 +580,8 @@ type SandboxResource struct {
 	client *Client
 }
 
-func (r *SandboxResource) Create(ctx context.Context, templateID string, options SandboxCreateOptions) (*Sandbox, error) {
-	payload := map[string]any{}
-	raw, err := json.Marshal(options)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
-	}
-	if templateID != "" {
-		payload["templateId"] = templateID
-	}
-	if options.Timeout > 0 {
-		payload["idleTimeoutSeconds"] = int64((options.Timeout + time.Second - 1) / time.Second)
-	}
-	sandbox, err := r.client.CreateSandbox(ctx, payload)
-	if err != nil {
-		return nil, err
-	}
-	return sandbox, nil
+func (r *SandboxResource) Create(ctx context.Context, options SandboxCreateOptions) (*Sandbox, error) {
+	return r.client.CreateSandbox(ctx, options)
 }
 
 func (r *SandboxResource) Connect(ctx context.Context, sandboxID string) (*Sandbox, error) {
@@ -628,7 +606,7 @@ func (c *Client) Sandboxes() *SandboxResource {
 
 type VolumeResource struct{ client *Client }
 
-func (r *VolumeResource) Create(ctx context.Context, request any) (*Volume, error) {
+func (r *VolumeResource) Create(ctx context.Context, request VolumeCreateOptions) (*Volume, error) {
 	return r.client.CreateVolume(ctx, request)
 }
 
@@ -637,6 +615,10 @@ func (r *VolumeResource) List(ctx context.Context) ([]Volume, error) {
 }
 
 type TemplateResource struct{ client *Client }
+
+func (r *TemplateResource) Create(ctx context.Context, options TemplateCreateOptions) (*Template, error) {
+	return r.client.CreateTemplate(ctx, options)
+}
 
 func (r *TemplateResource) List(ctx context.Context) ([]Template, error) {
 	return r.client.ListTemplates(ctx)
@@ -657,17 +639,8 @@ func (r *TemplateResource) Exists(ctx context.Context, templateID string) (bool,
 	return false, err
 }
 
-type E2B struct {
-	Client   *Client
-	Sandbox  *SandboxResource
-	Volume   *VolumeResource
-	Template *TemplateResource
-}
-
-func NewE2B(options ClientOptions) *E2B {
-	client := NewClientWithOptions(options)
-	return &E2B{Client: client, Sandbox: &SandboxResource{client: client}, Volume: &VolumeResource{client: client}, Template: &TemplateResource{client: client}}
-}
+func (c *Client) Volumes() *VolumeResource     { return &VolumeResource{client: c} }
+func (c *Client) Templates() *TemplateResource { return &TemplateResource{client: c} }
 
 func commandResult(response protocol.ExecResponse) CommandResult {
 	return CommandResult{PID: response.PID, Stdout: response.Stdout, Stderr: response.Stderr, ExitCode: response.ExitCode, TimedOut: response.TimedOut, Duration: time.Duration(response.DurationMs) * time.Millisecond}

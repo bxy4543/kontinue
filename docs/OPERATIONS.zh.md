@@ -2,6 +2,10 @@
 
 [项目首页](../README.zh.md) · [安装指南](../deploy/production/README.md) · [English](OPERATIONS.md)
 
+## 开发版本部署
+
+控制面、工作节点、运行时和 SDK 请使用同一版本。首次初始化空数据库时，PostgreSQL 会记录表结构文件的摘要。摘要不匹配时需要使用新的数据库，服务启动时不会迁移或清空已有数据。如果还需要旧快照，请保留原部署及其存储。新部署应使用独立的 Redis、对象存储和节点数据目录。
+
 ## 工作节点维护
 
 用 `kubectl cordon <node>` 停止向节点分配新沙箱和创建新 Carrier Pod。已有客体可以继续提供服务和创建检查点。请求重试时，先前已分配的生命周期操作仍在原节点完成。要迁移客体，先挂起，再在兼容且可调度的节点上恢复。维护完成后运行 `kubectl uncordon <node>`。
@@ -108,7 +112,7 @@ Redis 就绪检查通过 Lua 脚本执行 `INFO replication`，读取主从角�
 
 ## Kubernetes 上的 Redis 连接
 
-API Server、网关和工作节点支持 `REDIS_URL`（如 `rediss://redis.example.internal:6379/0`）以及原有的 `REDIS_ADDR=host:port`。显式指定的 `--redis-addr` 优先，其次是 `REDIS_URL`、`REDIS_ADDR`。可通过 `REDIS_USERNAME` 和 `REDIS_PASSWORD` 提供 ACL 凭据，或在 Secret 中提供含凭据的连接 URL。
+API Server、网关和工作节点统一使用 `REDIS_URL`，例如 `rediss://redis.example.internal:6379/0`。命令行参数 `--redis-url` 优先于环境变量。可通过 `REDIS_USERNAME` 和 `REDIS_PASSWORD` 提供 ACL 凭据，或在 Secret 中提供含凭据的连接 URL。
 
 使用 `rediss://` 启用 TLS。客户端用系统信任库或 `REDIS_CA_FILE` 指定的 PEM 包校验服务端主机名。双向 TLS 还需挂载 `REDIS_CLIENT_CERT_FILE` 和 `REDIS_CLIENT_KEY_FILE`。使用旧式 host:port 端点时，提供 CA 或客户端证书文件也会启用 TLS。轮换文件后需滚动更新服务。
 

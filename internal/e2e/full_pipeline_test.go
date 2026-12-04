@@ -307,7 +307,10 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 
 	var catalog store.RuntimeCatalog = store.NewMemoryRuntimeCatalog()
 	if addr := os.Getenv("KONTINUE_TEST_REDIS"); addr != "" {
-		redis := store.NewRedisRuntimeCatalog(addr, "", 0)
+		redis, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer redis.Close()
 		catalog = redis
 	}

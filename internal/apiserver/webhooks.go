@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -66,8 +65,7 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 	case http.MethodPost:
 		var req CreateWebhookRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			writeProblem(w, r, invalidJSON, err)
+		if !readRequest(w, r, &req, requestLimit, false) {
 			return
 		}
 		parsed, err := url.Parse(req.URL)

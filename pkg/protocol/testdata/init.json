@@ -1,0 +1,12 @@
+{
+  "sandboxId": "box",
+  "executionId": 42,
+  "lifecycleId": "life",
+  "hostname": "guest",
+  "machineId": "machine",
+  "accessToken": "fixture",
+  "envVars": {"LANG": "C"},
+  "entropySeed": "AAH+/w==",
+  "wallClockUnixNano": 1790000000123456789,
+  "skipThaw": true
+}
