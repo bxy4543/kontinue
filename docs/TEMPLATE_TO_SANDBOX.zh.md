@@ -80,6 +80,8 @@ sequenceDiagram
 
 冷启动在提交 Pod 前登记节点、tier 和预期槽位。各 API 副本共享该记录，直到分配持久化或取消。索引使用 Redis 时间清理过期意图。仍在启动的专属 Pod、已持久化的沙箱分配和正在激活的模板也会触发较低的补池上限。
 
+创建响应的 `poolAllocation` 区分三条路径。`WARM_POOL` 表示直接领取空闲槽位，`COLD_FALLBACK` 表示使用专属 Pod，`COLD_REASSIGNED` 表示已进入冷启动，随后领取同节点、同 tier 的空闲槽位。改用共享槽位之前，API 重新获取生命周期锁，检查执行代次和节点可调度性。Redis 原子校验本次预期槽位并记录唯一分配结果。晚到的专属 Pod 必须等占位容器就绪后才能加入共享池。仅网络就绪的槽位不能共享。
+
 `CreateSandbox` 加载黄金快照、分配沙箱 ID、将 `ExecutionID` 设为 1 并签发访问令牌。随后 `SelectAndClaimSlot` 执行以下逻辑：
 
 | 检查项 | 行为 |

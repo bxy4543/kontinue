@@ -236,10 +236,7 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 			sb.PlacementWriter = dec.Writer
 			sb.CarrierPodNamespace, sb.CarrierPodName = slot.PodNamespace, slot.PodName
 			sb.PodIP = slot.PodIP
-			sb.PoolAllocation = "WARM_POOL"
-			if dec.ColdFallback {
-				sb.PoolAllocation = "COLD_FALLBACK"
-			}
+			sb.PoolAllocation = dec.Allocation
 			if err = s.cfg.Meta.SaveSandbox(ctx, sb); err != nil {
 				return nil, err
 			}

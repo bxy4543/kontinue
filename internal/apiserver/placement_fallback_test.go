@@ -77,7 +77,7 @@ func TestFilesystemFallbackPlacement(t *testing.T) {
 				t.Fatalf("placement=%v err=%v manifest reads=%d", d, err, reads)
 			}
 			if tc.mode == "" {
-				if _, err := catalog.ReserveIdleSlot(ctx, "origin", protocol.DefaultCarrierTier, "next", false); err != nil {
+				if _, err := catalog.ReserveIdleSlot(ctx, "origin", protocol.DefaultCarrierTier, "next"); err != nil {
 					t.Fatalf("ineligible restore consumed the idle slot: %v", err)
 				}
 			}

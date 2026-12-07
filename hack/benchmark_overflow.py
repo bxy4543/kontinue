@@ -444,7 +444,7 @@ def startup_trace_timings(samples):
                 sample["carrier_observed_at"] = span["endTime"]
         sample["traceId"] = trace
         sample["phases_ms"] = {phase: round(ms, 2) for phase, ms in timings.items()}
-        if sample["pool"] == "COLD_FALLBACK":
+        if sample["pool"] in ("COLD_FALLBACK", "COLD_REASSIGNED"):
             for phase, ms in timings.items():
                 cold_phases[phase].append(ms)
     return {
@@ -545,7 +545,7 @@ def run_startup(report):
         )
         report["first_command_ms"] = {
             kind: stats_dict([r["first_command_ms"] for r in samples if r["pool"] == kind])
-            for kind in ("WARM_POOL", "COLD_FALLBACK")
+            for kind in ("WARM_POOL", "COLD_FALLBACK", "COLD_REASSIGNED")
         }
         warm_hits = sum(r["pool"] == "WARM_POOL" for r in samples)
         report["warm_hit_percent"] = 100 * warm_hits / len(ids)
@@ -630,7 +630,7 @@ def run_overflow(report, total_override=None, wake_override=None):
                 first_exec[sbx["poolAllocation"]].append(ready_ms)
                 sandboxes.append((idx, sbx))
                 node_dist[sbx["currentNodeId"]] += 1
-                if sbx.get("poolAllocation") == "COLD_FALLBACK":
+                if sbx.get("poolAllocation") in ("COLD_FALLBACK", "COLD_REASSIGNED"):
                     cold_lat.append(ms)
                 else:
                     warm_lat.append(ms)
@@ -824,7 +824,11 @@ def run_warm_only(report):
             for f in concurrent.futures.as_completed(futs):
                 sbx, ms = f.result()
                 sandboxes.append((0, sbx))
-                (cold if sbx.get("poolAllocation") == "COLD_FALLBACK" else warm).append(ms)
+                (
+                    cold
+                    if sbx.get("poolAllocation") in ("COLD_FALLBACK", "COLD_REASSIGNED")
+                    else warm
+                ).append(ms)
         wall = (time.perf_counter() - t0) * 1000
         qps = n / (wall / 1000)
         print(f"  wall={wall:.1f}ms QPS={qps:.2f}")

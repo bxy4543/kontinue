@@ -319,11 +319,16 @@ type MetadataStore interface {
 	TryLeader(ctx context.Context, name string) (release func(), ok bool, err error)
 }
 
-// RuntimeCatalog coordinates sub-millisecond routes, Carrier Pod slots, ExecutionID fences, and node heartbeats (Redis).
+const (
+	AllocationWarm        = "WARM_POOL"
+	AllocationDedicated   = "COLD_FALLBACK"
+	AllocationAlternative = "COLD_REASSIGNED"
+)
+
 type SlotReservation struct {
-	Writer string               `json:"writer"`
-	Slot   protocol.CarrierSlot `json:"slot"`
-	Cold   bool                 `json:"cold"`
+	Writer     string               `json:"writer"`
+	Slot       protocol.CarrierSlot `json:"slot"`
+	Allocation string               `json:"allocation"`
 }
 
 type RuntimeCatalog interface {
@@ -333,7 +338,8 @@ type RuntimeCatalog interface {
 	Ping(context.Context) error
 	WriterID(context.Context) (string, error)
 	LookupReservation(ctx context.Context, lifecycle string) (*SlotReservation, error)
-	ReserveIdleSlot(ctx context.Context, nodeID, tier, lifecycle string, cold bool) (*SlotReservation, error)
+	ReserveIdleSlot(ctx context.Context, nodeID, tier, lifecycle string) (*SlotReservation, error)
+	ReserveColdAlternative(ctx context.Context, node, tier, lifecycle, expected string) (*SlotReservation, error)
 	ReservePreferredIdleSlot(ctx context.Context, nodeID, tier, lifecycle, preferredID string) (*SlotReservation, error)
 	ExpectColdCarrier(ctx context.Context, lifecycle, node, tier, slotID string, ttl time.Duration) error
 	ColdRequests(ctx context.Context, node string) (int, error)

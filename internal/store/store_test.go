@@ -355,7 +355,7 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 	if n, err := catalog.CountIdleSlots(ctx, slot.NodeID, slot.Tier); err != nil || n != 0 {
 		t.Fatalf("counted capacity from old writer: %d %v", n, err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life, false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("claimed from old pool: %v", err)
 	}
 	if ok, err := catalog.RegisterColdCarrier(ctx, slot, life, "former"); err != nil || ok {
@@ -364,7 +364,7 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 	if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life, false); err != nil {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life); err != nil {
 		t.Fatal(err)
 	}
 	stale, err := json.Marshal(map[string]any{"slot": slot, "writer": "former", "cold": false})
@@ -381,7 +381,7 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 				t.Fatalf("replayed old reservation: %v %v", r, err)
 			}
 		case "claim":
-			if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life, false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+			if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 				t.Fatalf("claimed old reservation: %v", err)
 			}
 		case "return unused":
@@ -472,8 +472,8 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		if err := cat.RegisterIdleSlot(ctx, slot); err != nil {
 			t.Fatal(err)
 		}
-		first, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, life, true)
-		if err != nil || !first.Cold {
+		first, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, life)
+		if err != nil || first.Allocation != store.AllocationWarm {
 			t.Fatal(first, err)
 		}
 		if err := cat.RegisterIdleSlot(ctx, slot); err != nil {
@@ -482,14 +482,14 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		if count, err := cat.CountIdleSlots(ctx, node, slot.Tier); err != nil || count != 0 {
 			t.Fatal(count, err)
 		}
-		second, err := cat.ReserveIdleSlot(ctx, "other-"+node, slot.Tier, life, false)
+		second, err := cat.ReserveIdleSlot(ctx, "other-"+node, slot.Tier, life)
 		if err != nil || *second != *first {
 			t.Fatal(second, err)
 		}
 		if err := cat.FinishReservation(ctx, life, true); err != nil {
 			t.Fatal(err)
 		}
-		next, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, "next-"+life, false)
+		next, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, "next-"+life)
 		if err != nil || next.Slot != slot {
 			t.Fatal(next, err)
 		}
@@ -541,11 +541,11 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		if _, err := cat.RegisterColdCarrier(ctx, slot, life, writer); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cat.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "other-"+life, false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+		if _, err := cat.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "other-"+life); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 			t.Fatalf("competing lifecycle claimed a dedicated Carrier: %v", err)
 		}
-		r, err := cat.ReserveIdleSlot(ctx, "node-b", slot.Tier, life, false)
-		if err != nil || r.Slot != slot || !r.Cold {
+		r, err := cat.ReserveIdleSlot(ctx, "node-b", slot.Tier, life)
+		if err != nil || r.Slot != slot || r.Allocation != store.AllocationDedicated {
 			t.Fatalf("could not replay the dedicated reservation: %+v %v", r, err)
 		}
 		checkDemand(slot.NodeID, 1)
@@ -705,7 +705,7 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	if err := rdb.SAdd(ctx, poolKey, stale...).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cat.ReserveIdleSlot(ctx, nodeID, tier, "", false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := cat.ReserveIdleSlot(ctx, nodeID, tier, ""); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("stale pool members produced reservation: %v", err)
 	}
 	if count, err := cat.CountIdleSlots(ctx, nodeID, tier); err != nil || count != 0 {
@@ -714,7 +714,7 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	if err := cat.RegisterIdleSlot(ctx, valid); err != nil {
 		t.Fatal(err)
 	}
-	reservation, err := cat.ReserveIdleSlot(ctx, nodeID, tier, "", false)
+	reservation, err := cat.ReserveIdleSlot(ctx, nodeID, tier, "")
 	if err != nil {
 		t.Fatalf("reserve with stale pool members: %v", err)
 	}

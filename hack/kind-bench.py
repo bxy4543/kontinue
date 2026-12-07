@@ -247,7 +247,7 @@ def bench_warm_clone(tpl_id: str, count: int, target_idle: int):
                     create_lats.append(c_ms)
                     ready_lats.append(r_ms)
                     nodes[sbx.get("currentNodeId", "?")] += 1
-                    if sbx.get("poolAllocation") == "COLD_FALLBACK":
+                    if sbx.get("poolAllocation") in ("COLD_FALLBACK", "COLD_REASSIGNED"):
                         cold.append(c_ms)
                     else:
                         warm.append(c_ms)
@@ -496,7 +496,11 @@ def bench_cold_fallback(tpl_id: str, count: int, conc: int):
 
     trace_info = bo.startup_trace_timings(samples) if os.environ.get("KONTINUE_TRACE_TOKEN") else {}
     qps = len(samples) / (wall_ms / 1000.0) if wall_ms else 0.0
-    cold_pct = 100.0 * sum(s["pool"] == "COLD_FALLBACK" for s in samples) / max(1, len(samples))
+    cold_pct = (
+        100.0
+        * sum(s["pool"] in ("COLD_FALLBACK", "COLD_REASSIGNED") for s in samples)
+        / max(1, len(samples))
+    )
     print(f"  Wall={wall_ms:.1f}ms QPS={qps:.2f} ColdHit={cold_pct:.0f}% ({len(samples)}/{count})")
     print(f"  Cold Create API   : {bo.fmt_stats(create_lats)}")
     print(f"  Cold First Command: {bo.fmt_stats(ready_lats)}")

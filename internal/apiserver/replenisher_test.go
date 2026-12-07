@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,7 +250,7 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 	if err := catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{NodeID: "idle", SlotID: slotID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, "idle", protocol.DefaultCarrierTier, "claimed", false); err != nil {
+	if _, err := catalog.ReserveIdleSlot(ctx, "idle", protocol.DefaultCarrierTier, "claimed"); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -263,4 +265,58 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 	}
 	t.Fatal("pool event did not replace claimed slot")
 
+}
+
+func TestAlternativeRechecksEligibilityAndFence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var cordoned atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(corev1.Node{Spec: corev1.NodeSpec{Unschedulable: cordoned.Load()}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}})
+	}))
+	defer api.Close()
+	kube, err := kubernetes.NewForConfig(&rest.Config{Host: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := store.NewMemoryRuntimeCatalog()
+	pool := NewCarrierPoolReplenisher(kube, cat, ReplenisherConfig{})
+	if err := cat.ExpectColdCarrier(ctx, "life", "node", "tier", "original", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.RegisterIdleSlot(ctx, protocol.CarrierSlot{NodeID: "node", Tier: "tier", SlotID: "spare"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.awaitReservation(ctx, "node", "tier", "life", func(ctx context.Context, ready func(context.Context) error) error {
+		if err := ready(ctx); err != nil {
+			return err
+		}
+		return store.ErrStaleExecutionFence
+	})
+	if !errors.Is(err, store.ErrStaleExecutionFence) {
+		t.Fatal(err)
+	}
+	writer, _ := cat.WriterID(ctx)
+	calls := 0
+	winner, err := pool.awaitReservation(ctx, "node", "tier", "life", func(ctx context.Context, ready func(context.Context) error) error {
+		calls++
+		if calls == 2 {
+			_, err := cat.RegisterColdCarrier(ctx, protocol.CarrierSlot{NodeID: "node", Tier: "tier", SlotID: "original"}, "life", writer)
+			if err != nil {
+				return err
+			}
+		}
+		if err := ready(ctx); err != nil {
+			return err
+		}
+		cordoned.Store(true)
+		return nil
+	})
+	if err != nil || winner.Slot.SlotID != "original" || calls != 2 {
+		t.Fatal(winner, err, calls)
+	}
+	if n, err := cat.CountIdleSlots(ctx, "node", "tier"); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
 }

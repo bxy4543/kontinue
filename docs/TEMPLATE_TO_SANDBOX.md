@@ -78,6 +78,8 @@ The idle target controls capacity. Each node admits at most four starting spares
 
 A cold intent records the node, tier and expected Pod before submission. All API replicas count it until the assignment is persisted or cancelled. The index expires abandoned intents using Redis time. Starting dedicated Pods and persisted sandbox or template activations also select the lower limit.
 
+The create response reports `poolAllocation`. `WARM_POOL` claims an idle slot directly. `COLD_FALLBACK` uses the dedicated Pod. `COLD_REASSIGNED` means the request entered cold provisioning and claimed a newly available shared slot on the same node and tier. Before switching, the API reacquires the lifecycle lock, checks the execution and checks node eligibility again. Redis verifies the exact pending intent and records one winner atomically. A late dedicated Pod may enter the pool only after its placeholder is ready. A network-only slot is never shared.
+
 `CreateSandbox` loads the golden snapshot, allocates a sandbox id, sets `ExecutionID` to 1, and mints an access token. `SelectAndClaimSlot` then:
 
 | Check | Behavior |

@@ -408,22 +408,48 @@ func (r *CarrierPoolReplenisher) AllocateColdCarrierSlot(ctx context.Context, no
 
 	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	ready := func(ctx context.Context) error {
-		return r.waitForCarrier(ctx, node.NodeID, lifecycleID)
-	}
-	if wait != nil {
-		retErr = wait(waitCtx, ready)
-	} else {
-		retErr = ready(waitCtx)
-	}
-	if retErr != nil {
-		return nil, retErr
-	}
-	slot, retErr := r.reservedCarrier(waitCtx, lifecycleID)
+	slot, retErr := r.awaitReservation(waitCtx, node.NodeID, tier, lifecycleID, wait)
 	if retErr == nil {
 		span.SetAttributes(attribute.String(telemetry.AttrSlotID, slot.Slot.SlotID))
 	}
 	return slot, retErr
+}
+
+// The wait callback drops the lifecycle lock, then reacquires it and checks
+// the execution fence. Only read while unlocked. A lost race rejoins the
+// same wait with its original deadline and never submits another Pod.
+func (r *CarrierPoolReplenisher) awaitReservation(ctx context.Context, node, tier, life string, wait placementWait) (*store.SlotReservation, error) {
+	var expected string
+	ready := func(ctx context.Context) error {
+		var err error
+		expected, err = r.waitForCarrier(ctx, node, tier, life)
+		return err
+	}
+	for {
+		var err error
+		if wait == nil {
+			err = ready(ctx)
+		} else {
+			err = wait(ctx, ready)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if expected == "" {
+			return r.reservedCarrier(ctx, life)
+		}
+		// Cordon blocks a fresh claim, but cannot revoke a submitted Pod.
+		available, err := r.NodeAvailable(ctx, node)
+		if err != nil {
+			return nil, err
+		}
+		if available {
+			slot, err := r.catalog.ReserveColdAlternative(ctx, node, tier, life, expected)
+			if !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+				return slot, err
+			}
+		}
+	}
 }
 
 func (r *CarrierPoolReplenisher) reservedCarrier(ctx context.Context, life string) (*store.SlotReservation, error) {
@@ -435,7 +461,7 @@ func (r *CarrierPoolReplenisher) reservedCarrier(ctx context.Context, life strin
 }
 
 // Read-only so cancellation or deletion can win while no lifecycle lock is held.
-func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, life string) (retErr error) {
+func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, tier, life string) (expected string, retErr error) {
 	ctx, span := telemetry.StartSpan(ctx, "kontinue-apiserver", "replenisher.wait_slot_ready", attribute.String(telemetry.AttrNodeID, nodeID))
 	defer func() { telemetry.EndSpan(span, retErr) }()
 	ticker := time.NewTicker(20 * time.Millisecond)
@@ -443,13 +469,24 @@ func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, lif
 	for {
 		slot, err := r.catalog.ExpectedColdCarrier(ctx, life)
 		if err != nil || slot == "" {
-			// Discovery consumes the expectation and records the reservation
-			// atomically. Deletion can also clear it.
-			return err
+			return "", err
+		}
+		idle, err := r.catalog.CountIdleSlots(ctx, nodeID, tier)
+		if err != nil {
+			return "", err
+		}
+		if idle > 0 {
+			eligible, err := r.NodeAvailable(ctx, nodeID)
+			if err != nil {
+				return "", err
+			}
+			if eligible {
+				return slot, nil
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		case <-ticker.C:
 		}
 	}

@@ -127,7 +127,7 @@ func (c *MemoryRuntimeCatalog) RegisterColdCarrier(_ context.Context, slot proto
 	expected := c.expectedCold[life]
 	if _, reserved := c.reservations[life]; life != "" && expected.slotID == slot.SlotID && expected.node == slot.NodeID && expected.tier == slot.Tier && time.Now().Before(expected.expires) && !reserved {
 		c.usedSlots[slot.SlotID] = life
-		c.reservations[life] = SlotReservation{Slot: slot, Cold: true, Writer: memoryWriter}
+		c.reservations[life] = SlotReservation{Slot: slot, Allocation: AllocationDedicated, Writer: memoryWriter}
 		expected.slotID = ""
 		c.expectedCold[life] = expected
 		for i, idle := range c.idlePools[k] {
@@ -171,7 +171,7 @@ func (c *MemoryRuntimeCatalog) RemoveIdleSlot(_ context.Context, slot protocol.C
 }
 
 func (c *MemoryRuntimeCatalog) ClaimIdleSlot(ctx context.Context, nodeID, tier string) (*protocol.CarrierSlot, error) {
-	r, err := c.ReserveIdleSlot(ctx, nodeID, tier, "", false)
+	r, err := c.ReserveIdleSlot(ctx, nodeID, tier, "")
 	if err != nil {
 		return nil, err
 	}
@@ -205,12 +205,22 @@ func (c *MemoryRuntimeCatalog) LookupReservation(_ context.Context, life string)
 }
 
 func (c *MemoryRuntimeCatalog) ReservePreferredIdleSlot(ctx context.Context, nodeID, tier, life, preferredID string) (*SlotReservation, error) {
-	return c.reserveIdleSlot(ctx, nodeID, tier, life, false, preferredID)
+	return c.reserveIdleSlot(ctx, nodeID, tier, life, "", preferredID)
 }
-func (c *MemoryRuntimeCatalog) ReserveIdleSlot(ctx context.Context, nodeID, tier, life string, cold bool) (*SlotReservation, error) {
-	return c.reserveIdleSlot(ctx, nodeID, tier, life, cold, "")
+func (c *MemoryRuntimeCatalog) ReserveIdleSlot(ctx context.Context, nodeID, tier, life string) (*SlotReservation, error) {
+	return c.reserveIdleSlot(ctx, nodeID, tier, life, "", "")
 }
-func (c *MemoryRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier, life string, cold bool, preferredID string) (*SlotReservation, error) {
+
+// ReserveColdAlternative must never turn cancellation or a replaced intent
+// into a new allocation. An existing winner is always replayed.
+func (c *MemoryRuntimeCatalog) ReserveColdAlternative(ctx context.Context, node, tier, life, expected string) (*SlotReservation, error) {
+	if life == "" || expected == "" {
+		return nil, ErrNoIdleCarrierSlot
+	}
+	return c.reserveIdleSlot(ctx, node, tier, life, expected, "")
+}
+
+func (c *MemoryRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier, life, expected, preferredID string) (*SlotReservation, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r, ok := c.reservations[life]; ok {
@@ -220,6 +230,10 @@ func (c *MemoryRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier
 		tier = protocol.DefaultCarrierTier
 	}
 	k := protocol.IdlePoolKey(nodeID, tier)
+	intent := c.expectedCold[life]
+	if expected != "" && (intent.slotID != expected || intent.node != nodeID || intent.tier != tier || !time.Now().Before(intent.expires)) {
+		return nil, ErrNoIdleCarrierSlot
+	}
 	list := c.idlePools[k]
 	if len(list) == 0 {
 		return nil, ErrNoIdleCarrierSlot
@@ -237,7 +251,13 @@ func (c *MemoryRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier
 	c.idlePools[k] = list[:last]
 	c.poolChanged(slot.NodeID)
 	c.usedSlots[slot.SlotID] = life
-	r := SlotReservation{Slot: slot, Cold: cold, Writer: memoryWriter}
+	allocation := AllocationWarm
+	if expected != "" {
+		intent.slotID = ""
+		c.expectedCold[life] = intent
+		allocation = AllocationAlternative
+	}
+	r := SlotReservation{Slot: slot, Allocation: allocation, Writer: memoryWriter}
 	if life != "" {
 		c.reservations[life] = r
 	}

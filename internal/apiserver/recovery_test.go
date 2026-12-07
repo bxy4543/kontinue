@@ -567,7 +567,7 @@ func TestDeleteReturnsUnassignedReservationWithoutReleaseRPC(t *testing.T) {
 	if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life", false); err != nil {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life"); err != nil {
 		t.Fatal(err)
 	}
 	box := &store.SandboxRecord{
@@ -586,7 +586,7 @@ func TestDeleteReturnsUnassignedReservationWithoutReleaseRPC(t *testing.T) {
 	if _, err := meta.GetSandbox(ctx, box.SandboxID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("pending sandbox survived cancellation: %v", err)
 	}
-	reclaimed, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "retry", false)
+	reclaimed, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "retry")
 	if err != nil || reclaimed.Slot.SlotID != slot.SlotID {
 		t.Fatalf("pending reservation was not returned to the pool: slot=%+v err=%v", reclaimed, err)
 	}
@@ -625,7 +625,7 @@ func TestDeleteReleasesAssignedPlacement(t *testing.T) {
 	if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life", false); err != nil {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "life"); err != nil {
 		t.Fatal(err)
 	}
 	box := &store.SandboxRecord{
@@ -663,7 +663,7 @@ func TestDeleteReleasesAssignedPlacement(t *testing.T) {
 	if node.releases.Load() != 1 {
 		t.Fatalf("started placement release count=%d", node.releases.Load())
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "retry", false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "retry"); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("hydrated slot was returned to the idle pool: %v", err)
 	}
 }
@@ -685,7 +685,7 @@ func TestFailedSandboxSweepConfirmsReleaseWithWorker(t *testing.T) {
 	if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "failed-life", false); err != nil {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "failed-life"); err != nil {
 		t.Fatal(err)
 	}
 	box := &store.SandboxRecord{
@@ -706,7 +706,7 @@ func TestFailedSandboxSweepConfirmsReleaseWithWorker(t *testing.T) {
 	if err != nil || got.State != store.SandboxStateFailed || got.CurrentSlotID != "" || got.PendingPlacement != nil {
 		t.Fatalf("failed assignment did not converge: got=%+v err=%v", got, err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "retry", false); !errors.Is(err, store.ErrNoIdleCarrierSlot) || node.releases.Load() != 1 {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "retry"); !errors.Is(err, store.ErrNoIdleCarrierSlot) || node.releases.Load() != 1 {
 		t.Fatalf("assigned slot must be released by the worker, releases=%d reserve=%v", node.releases.Load(), err)
 	}
 }
