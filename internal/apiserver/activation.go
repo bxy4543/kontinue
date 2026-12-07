@@ -240,6 +240,7 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 			if err = s.cfg.Meta.SaveSandbox(ctx, sb); err != nil {
 				return nil, err
 			}
+			s.recordAllocation(sb.PoolAllocation)
 		}
 	}
 	if err := s.cfg.Catalog.FinishReservation(ctx, sb.LifecycleID, false); err != nil {

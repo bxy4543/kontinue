@@ -95,6 +95,7 @@ func main() {
 	runtimeapi.RegisterImageServiceServer(grpcSrv, proxy)
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+protocol.PathCarrierMetrics, proxy.CarrierMetrics)
 	mux.Handle("/v1/shim/", mapper.HTTPHandler())
 	mux.HandleFunc(protocol.PathDebugTraces, prov.Recorder().Handler())
 	httpSrv := &http.Server{Handler: mux}

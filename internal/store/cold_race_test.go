@@ -29,6 +29,19 @@ func TestColdAlternative(t *testing.T) {
 
 func checkColdAlternative(t *testing.T, c store.RuntimeCatalog) {
 	ctx := t.Context()
+	timerNode := rand.Text()
+	for _, below := range []bool{true, true} {
+		d, err := c.ObserveDeficit(ctx, timerNode, below)
+		if err != nil || d >= 0 {
+			t.Fatal(d, err)
+		}
+	}
+	if d, err := c.ObserveDeficit(ctx, timerNode, false); err != nil || d < 0 {
+		t.Fatal(d, err)
+	}
+	if d, err := c.ObserveDeficit(ctx, timerNode, false); err != nil || d >= 0 {
+		t.Fatal("duplicate refill", d, err)
+	}
 	writer, err := c.WriterID(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +76,11 @@ func checkColdAlternative(t *testing.T, c store.RuntimeCatalog) {
 		// Force each ordering once, then race discovery against the locked claim.
 		start := make(chan struct{})
 		done := make(chan error, 1)
-		go func() { <-start; _, err := c.RegisterColdCarrier(ctx, dedicated, life, writer); done <- err }()
+		go func() {
+			<-start
+			_, err := c.RegisterColdCarrier(ctx, dedicated, life, writer)
+			done <- err
+		}()
 		if i != 1 {
 			close(start)
 		}

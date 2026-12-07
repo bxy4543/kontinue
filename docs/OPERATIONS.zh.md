@@ -58,6 +58,18 @@ API、网关和工作节点通过 `GET /debug/traces` 提供运维链路查询�
 
 轮换时同时发布新旧令牌，在每个服务实例上验证读取，切换链路查询客户端，然后移除旧令牌。在运行 `ktctl trace` 的机器上设置 `KONTINUE_TRACE_TOKEN`。运维访问可走 Kubernetes 端口转发或 HTTPS Ingress。
 
+## Carrier 容量与延迟
+
+使用上节的运维令牌抓取各 API 和节点服务的 `GET /debug/carrier-metrics`。CRI shim 仅在本地管理套接字提供相同路径。三个端点均返回 Prometheus 文本，请避免向租户暴露。
+
+- API 按节点提供默认 tier 的空闲数 `kontinue_carrier_idle`、全部 tier 正在启动的备用 Pod 数 `kontinue_carrier_spares_starting` 和前台冷请求数 `kontinue_carrier_cold_requests`。多个副本读取同一份状态，按节点取最大值。冷请求包含预留成功到分配持久化之间的短暂交接，遗留意图在 45 秒后过期。
+- 按分配方式汇总各 API 副本的 `kontinue_carrier_allocations_total` 增量。[分配路径](TEMPLATE_TO_SANDBOX.zh.md)说明了三种取值。计数发生在分配落库后、激活之前，进程恰好在此时退出可能漏计。
+- `kontinue_carrier_refill_seconds` 记录补池主副本首次观察到缺口至再次观察到容量达标的时间。Redis 保存起点，主副本切换后仍可继续计时，最长保留一天。两次观察之间的短暂缺口可能漏计。
+- 节点直方图 `kontinue_carrier_submit_to_publication_seconds` 记录提交 Pod 到首次发布槽位的耗时。请同步 API 和节点时钟。节点进程启动前已提交的 Pod 和负时间差不计入。
+- shim 的 `kontinue_carrier_run_pod_sandbox_seconds` 和 `kontinue_carrier_run_pod_sandbox_failure_seconds` 分别记录 Carrier 的上游 CRI 调用成功和失败耗时。在 Kind 节点内可运行 `curl --unix-socket /run/kontinue/cri-shim-admin.sock http://localhost/debug/carrier-metrics`。
+
+计算分位数时，先按 `le` 汇总各桶速率，再使用 `histogram_quantile`。进程重启会重置本地计数。请允许 Redis 在 `kt:pool:changed` 上发布和订阅消息，通知丢失时由周期巡检补偿。部署时同步更新 API、节点服务、Redis 目录格式和宿主机 shim。
+
 ## 文件签名 URL 的密钥轮换
 
 所有 API 副本须使用同一组签名密钥。设置 `KONTINUE_FILE_URL_KEYS_FILE` 指向挂载的 Secret 目录中的 JSON 字符串数组。第一把密钥为新 URL 签名，所有密钥都可用于验证上传与下载。文件缺失或无效时，签名文件传输、链接创建和就绪检查都会返回 HTTP 503。

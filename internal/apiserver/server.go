@@ -47,6 +47,7 @@ type ServerConfig struct {
 
 // Server implements kontinue-apiserver's synchronous REST lifecycle API, idle evictor, and snapshot GC.
 type Server struct {
+	allocations      sync.Map
 	activationOffers workerOffers
 	forkWorkers      *semaphore.Weighted
 	cfg              ServerConfig
@@ -119,6 +120,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/metrics", s.metrics)
 	s.mux.Handle("/v1/dashboard", s.tenantHandler(http.HandlerFunc(s.handleDashboard)))
 	s.mux.HandleFunc("POST /internal/gateway/sandboxes/{id}/{action}", s.gatewayAction)
+	s.mux.HandleFunc(protocol.PathCarrierMetrics, s.cfg.TraceCredentials.Protect(s.carrierMetrics))
 	s.mux.HandleFunc(protocol.PathDebugTraces, s.cfg.TraceCredentials.Handler(s.cfg.Recorder))
 	s.mux.Handle("/v1/templates", s.tenantHandler(http.HandlerFunc(s.handleTemplates)))
 	s.mux.Handle("/v1/templates/", s.tenantHandler(http.HandlerFunc(s.handleTemplateByID)))

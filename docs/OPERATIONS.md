@@ -58,6 +58,18 @@ The API, gateway and worker expose `GET /debug/traces` to operators. Configure a
 
 To rotate, publish both tokens, test a read on every service instance, switch trace clients, then remove the retired token. Set `KONTINUE_TRACE_TOKEN` on the machine running `ktctl trace`. Use a protected transport such as a Kubernetes port-forward or HTTPS ingress for operator access.
 
+## Carrier capacity and latency
+
+Scrape `GET /debug/carrier-metrics` on each API and worker using the operator token described above. The CRI shim serves the same path only on its local admin socket. These endpoints return Prometheus text. Keep them off tenant ingress.
+
+- API gauges `kontinue_carrier_idle` (default tier), `kontinue_carrier_spares_starting` (all tiers) and `kontinue_carrier_cold_requests` describe shared state by node. Take the maximum across replicas. Cold demand includes the brief handoff between reservation and durable placement, and abandoned intents expire after 45 seconds.
+- Sum increases in `kontinue_carrier_allocations_total` across API replicas by allocation. See [allocation paths](TEMPLATE_TO_SANDBOX.md). The counter advances after the placement is saved, before activation, and may miss a crash at that boundary.
+- `kontinue_carrier_refill_seconds` measures the interval from the leader first observing a deficit to observing the target again. Redis holds the start across leader changes for up to a day. Short dips between observations can be missed.
+- Worker histogram `kontinue_carrier_submit_to_publication_seconds` measures submission to first publication. Keep API and worker clocks synchronized. Discovery skips preexisting Pods after worker restart and negative intervals.
+- Shim histograms `kontinue_carrier_run_pod_sandbox_seconds` and `kontinue_carrier_run_pod_sandbox_failure_seconds` separate successful and failed upstream CRI calls for Carrier Pods. On Kind, query with `curl --unix-socket /run/kontinue/cri-shim-admin.sock http://localhost/debug/carrier-metrics`.
+
+For latency percentiles, sum bucket rates by `le` before applying `histogram_quantile`. Restarting a process resets its counters. Allow Redis publish and subscribe on `kt:pool:changed` for timely refill. A missed notification is repaired by the periodic sweep. Deploy API and workers together with the current Redis catalog format and install the matching host shim.
+
 ## Signed file URL key rotation
 
 Give every API replica the same signing keys. Set `KONTINUE_FILE_URL_KEYS_FILE` to a JSON array of secret strings in a mounted Secret directory. The first entry signs new URLs and all entries verify downloads and uploads. A missing or invalid file makes signed transfers, link creation and readiness return HTTP 503.

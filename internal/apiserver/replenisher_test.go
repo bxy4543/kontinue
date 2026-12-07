@@ -183,6 +183,7 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 		Namespace:         "pool",
 		MinIdlePerNode:    5,
 		ActiveRefillLimit: 2,
+		IdleRefillLimit:   4,
 		Leader:            meta,
 	}
 	pool := NewCarrierPoolReplenisher(kube, catalog, cfg)

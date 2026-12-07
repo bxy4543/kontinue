@@ -36,12 +36,13 @@ const (
 	GVisorAnnotationRestoreDirect   = "dev.gvisor.internal.restore.direct"
 
 	// Kubernetes labels for Carrier Pods and Node pools.
-	LabelRole            = "kontinue.sh/role"
-	LabelCarrierTier     = "kontinue.sh/tier"
-	LabelColdLifecycle   = "kontinue.sh/cold-lifecycle"
-	LabelColdNetworkOnly = "kontinue.sh/cold-network-only"
-	LabelCPUProfile      = "kontinue.sh/cpu-profile"
-	LabelMemoryCkptReady = "kontinue.sh/memory-ckpt-ready"
+	LabelRole             = "kontinue.sh/role"
+	LabelCarrierTier      = "kontinue.sh/tier"
+	LabelCarrierSubmitted = "kontinue.sh/submitted-ms"
+	LabelColdLifecycle    = "kontinue.sh/cold-lifecycle"
+	LabelColdNetworkOnly  = "kontinue.sh/cold-network-only"
+	LabelCPUProfile       = "kontinue.sh/cpu-profile"
+	LabelMemoryCkptReady  = "kontinue.sh/memory-ckpt-ready"
 
 	RoleCarrierPod    = "carrier-pod"
 	RoleWarmupBuilder = "template-builder"
@@ -89,7 +90,8 @@ const (
 	PathFilesRename      = "/v1/files/rename"
 
 	// Self-diagnosis flight recorder endpoint exposed on every service.
-	PathDebugTraces = "/debug/traces"
+	PathCarrierMetrics = "/debug/carrier-metrics"
+	PathDebugTraces    = "/debug/traces"
 
 	// Redis Key Prefixes (kt:*).
 	RedisPrefixRoute       = "kt:route:"

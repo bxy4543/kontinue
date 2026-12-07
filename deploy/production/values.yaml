@@ -30,8 +30,8 @@ secrets:
   gatewayTLS: kontinue-gateway-tls
 
 apiserver:
-  idleRefillLimit: 4
-  activeRefillLimit: 2
+  idleRefillLimit: 2
+  activeRefillLimit: 1
   replicas: 2
   resources:
     requests: {cpu: 100m, memory: 128Mi}

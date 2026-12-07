@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/redis/go-redis/v9"
@@ -81,4 +82,41 @@ func (c *MemoryRuntimeCatalog) PublishedSlots(_ context.Context, ids []string) (
 		}
 	}
 	return done, nil
+}
+
+// The refill leader can change on every sweep. Keep the start time on the
+// shared writer and report each completed deficit interval only once.
+var observeDeficit = redis.NewScript(`
+local t=redis.call("TIME")
+local now=t[1]*1000+math.floor(t[2]/1000)
+if ARGV[1]=="1" then
+    redis.call("SET",KEYS[1],now,"NX","EX",86400)
+    return -1
+end
+local start=redis.call("GET",KEYS[1])
+if not start then return -1 end
+redis.call("DEL",KEYS[1])
+return now-tonumber(start)
+`)
+
+func (c *RedisRuntimeCatalog) ObserveDeficit(ctx context.Context, node string, below bool) (time.Duration, error) {
+	ms, err := observeDeficit.Run(ctx, c.rdb, []string{"kt:pool:deficit:" + node}, below).Int64()
+	return time.Duration(ms) * time.Millisecond, err
+}
+
+func (c *MemoryRuntimeCatalog) ObserveDeficit(_ context.Context, node string, below bool) (time.Duration, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	start, ok := c.deficits[node]
+	if below {
+		if !ok {
+			c.deficits[node] = time.Now()
+		}
+		return -1, nil
+	}
+	if !ok {
+		return -1, nil
+	}
+	delete(c.deficits, node)
+	return time.Since(start), nil
 }

@@ -2,9 +2,13 @@ package apiserver
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
+	"sync/atomic"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
+	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
@@ -33,4 +37,47 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(w, "kontinue_volumes %d\n", count)
 	}
+}
+
+func (s *Server) recordAllocation(kind string) {
+	counter, _ := s.allocations.LoadOrStore(kind, new(atomic.Uint64))
+	counter.(*atomic.Uint64).Add(1)
+}
+
+// Node gauges describe shared state. Counters and histograms are local to
+// each API replica. Never expose cluster-wide capacity on tenant endpoints.
+func (s *Server) carrierMetrics(w http.ResponseWriter, req *http.Request) {
+	r := s.cfg.Replenisher
+	if r == nil || r.kube == nil {
+		http.NotFound(w, req)
+		return
+	}
+	ctx := req.Context()
+	nodes, err := r.catalog.ListHealthyNodes(ctx)
+	if err != nil {
+		http.Error(w, "catalog unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var out strings.Builder
+	for _, node := range nodes {
+		state, err := r.poolState(ctx, node.NodeID, protocol.DefaultCarrierTier)
+		if err != nil {
+			http.Error(w, "pool unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintf(&out, "kontinue_carrier_cold_requests{node=%q} %d\n", node.NodeID, state.requests)
+		fmt.Fprintf(&out, "kontinue_carrier_spares_starting{node=%q} %d\n", node.NodeID, state.starting)
+		fmt.Fprintf(&out, "kontinue_carrier_idle{node=%q} %d\n", node.NodeID, state.idle)
+	}
+	fmt.Fprintln(&out, "# TYPE kontinue_carrier_allocations_total counter")
+	for _, kind := range []string{store.AllocationWarm, store.AllocationDedicated, store.AllocationAlternative} {
+		var n uint64
+		if v, ok := s.allocations.Load(kind); ok {
+			n = v.(*atomic.Uint64).Load()
+		}
+		fmt.Fprintf(&out, "kontinue_carrier_allocations_total{allocation=%q} %d\n", kind, n)
+	}
+	r.refillTime.Write(&out, "kontinue_carrier_refill_seconds")
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	io.WriteString(w, out.String())
 }

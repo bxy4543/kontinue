@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
+	"github.com/kontinue-sh/kontinue/pkg/telemetry"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -35,11 +38,14 @@ type CarrierPodWatcher struct {
 	catalog store.RuntimeCatalog
 	cfg     WatcherConfig
 
-	mu     sync.Mutex
-	seen   map[string]protocol.CarrierSlot
-	writer string
-	wake   chan struct{}
-	syncs  singleflight.Group
+	mu        sync.Mutex
+	seen      map[string]protocol.CarrierSlot
+	writer    string
+	wake      chan struct{}
+	syncs     singleflight.Group
+	started   time.Time
+	measured  map[string]bool
+	readyTime telemetry.DurationHistogram
 }
 
 func NewCarrierPodWatcher(rt runtimeapi.RuntimeServiceClient, catalog store.RuntimeCatalog, cfg WatcherConfig) *CarrierPodWatcher {
@@ -48,6 +54,7 @@ func NewCarrierPodWatcher(rt runtimeapi.RuntimeServiceClient, catalog store.Runt
 	}
 	return &CarrierPodWatcher{
 		rt:      rt,
+		started: time.Now(), measured: make(map[string]bool),
 		catalog: catalog,
 		cfg:     cfg,
 		seen:    make(map[string]protocol.CarrierSlot),
@@ -157,6 +164,11 @@ func (w *CarrierPodWatcher) syncOnce(ctx context.Context) {
 
 	stale := make(map[string]protocol.CarrierSlot)
 	w.mu.Lock()
+	for id := range w.measured {
+		if !activeIDs[id] {
+			delete(w.measured, id)
+		}
+	}
 	for id, slot := range w.seen {
 		if !activeIDs[id] {
 			stale[id] = slot
@@ -218,6 +230,7 @@ func (w *CarrierPodWatcher) registerCarrier(ctx context.Context, sb *runtimeapi.
 		if expected == slot.SlotID {
 			slot.NetworkReadyOnly = true
 			if published, err := w.catalog.RegisterColdCarrier(ctx, slot, life, writer); err == nil && published {
+				w.observePublication(sb)
 				slog.Info("registered idle Carrier", "slot_id", slot.SlotID, "namespace", slot.PodNamespace, "pod_name", slot.PodName, "pod_uid", slot.PodUID, "network_only", true)
 			}
 			// Keep it discoverable. If the reservation is cancelled before
@@ -233,6 +246,7 @@ func (w *CarrierPodWatcher) registerCarrier(ctx context.Context, sb *runtimeapi.
 				w.mu.Lock()
 				w.seen[sb.Id] = prepared
 				w.mu.Unlock()
+				w.observePublication(sb)
 			}
 			return
 		}
@@ -278,6 +292,7 @@ func (w *CarrierPodWatcher) registerCarrier(ctx context.Context, sb *runtimeapi.
 		w.mu.Lock()
 		w.seen[sb.Id] = slot
 		w.mu.Unlock()
+		w.observePublication(sb)
 		slog.Info("registered idle Carrier", "slot_id", slot.SlotID, "namespace", slot.PodNamespace, "pod_name", slot.PodName, "pod_ip", slot.PodIP, "netns", slot.NetNSPath, "network_only", false)
 	}
 }
@@ -310,4 +325,29 @@ func extractNetNSPath(info map[string]string) string {
 		return fmt.Sprintf("/proc/%d/ns/net", parsed.PID)
 	}
 	return ""
+}
+
+// Only time first publication. Redis failover and cancellation can cause a
+// second discovery, and inventory at worker startup includes old live Pods.
+func (w *CarrierPodWatcher) observePublication(sb *runtimeapi.PodSandbox) {
+	ms, err := strconv.ParseInt(sb.Labels[protocol.LabelCarrierSubmitted], 10, 64)
+	if err != nil {
+		return
+	}
+	submitted := time.UnixMilli(ms)
+	if submitted.Before(w.started) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.measured[sb.Id] {
+		return
+	}
+	w.measured[sb.Id] = true
+	w.readyTime.Observe(time.Since(submitted))
+}
+
+func (w *CarrierPodWatcher) CarrierMetrics(out http.ResponseWriter, _ *http.Request) {
+	out.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	w.readyTime.Write(out, "kontinue_carrier_submit_to_publication_seconds")
 }

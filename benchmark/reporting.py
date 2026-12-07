@@ -91,7 +91,15 @@ def cluster_metadata(context):
         "pool_flags": [
             f
             for f in flags
-            if f.startswith(("--min-idle-slots=", "--idle-burst-buffer=", "--cold-burst-extra="))
+            if f.startswith(
+                (
+                    "--min-idle-slots=",
+                    "--idle-burst-buffer=",
+                    "--cold-burst-extra=",
+                    "--idle-refill-limit=",
+                    "--active-refill-limit=",
+                )
+            )
         ],
     }
 

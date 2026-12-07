@@ -324,7 +324,9 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc(protocol.PathDebugTraces, telemetry.OperatorCredentialsFromEnv().Handler(prov.Recorder(), arenaMgr.PageServerTraces))
+	operator := telemetry.OperatorCredentialsFromEnv()
+	mux.HandleFunc(protocol.PathCarrierMetrics, operator.Protect(watcher.CarrierMetrics))
+	mux.HandleFunc(protocol.PathDebugTraces, operator.Handler(prov.Recorder(), arenaMgr.PageServerTraces))
 	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
 	// Periodic node heartbeat reporting L1 pins and CPU compatibility fingerprint.

@@ -67,10 +67,11 @@ while true do
         end
         redis.call("DEL", metaKey)
         redis.call("SET", "kt:carrier:used:" .. slotId, ARGV[2], "EX", 86400)
-        redis.call("PUBLISH","` + poolEvents + `",slot.nodeId)
         if ARGV[3]~="" then redis.call("HDEL",KEYS[3],"slot") end
         local reservation = cjson.encode({slot=slot,allocation=allocation,writer=writer})
         if ARGV[2] ~= "" then redis.call("SET", KEYS[2], reservation) end
+        -- A denied notification must not interrupt or invalidate the claim.
+        redis.pcall("PUBLISH","` + poolEvents + `",slot.nodeId)
         return reservation
     end
 end
@@ -181,7 +182,7 @@ end
 if ARGV[4]=="1" then return 0 end
 redis.call("SET",KEYS[2],ARGV[1],"EX",86400)
 if redis.call("SADD",KEYS[3],ARGV[2])==1 then
-    redis.call("PUBLISH","` + poolEvents + `",slot.nodeId)
+    redis.pcall("PUBLISH","` + poolEvents + `",slot.nodeId)
 end
 return 1
 `)

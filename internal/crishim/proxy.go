@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/kontinue-sh/kontinue/pkg/telemetry"
@@ -120,6 +121,8 @@ type Proxy struct {
 	upstreamImage   runtimeapi.ImageServiceClient
 	nodeCtrl        *protocol.NodeControlClient
 	mapper          *Mapper
+	sandboxStart    telemetry.DurationHistogram
+	sandboxFailure  telemetry.DurationHistogram
 }
 
 func NewProxy(upstreamConn *grpc.ClientConn, nodeCtrl *protocol.NodeControlClient, mapper *Mapper) *Proxy {
@@ -249,7 +252,23 @@ func (p *Proxy) Version(ctx context.Context, r *runtimeapi.VersionRequest) (*run
 	return p.upstreamRuntime.Version(ctx, r)
 }
 func (p *Proxy) RunPodSandbox(ctx context.Context, r *runtimeapi.RunPodSandboxRequest) (*runtimeapi.RunPodSandboxResponse, error) {
-	return p.upstreamRuntime.RunPodSandbox(ctx, r)
+	if r.GetConfig().GetLabels()[protocol.LabelRole] != protocol.RoleCarrierPod {
+		return p.upstreamRuntime.RunPodSandbox(ctx, r)
+	}
+	start := time.Now()
+	resp, err := p.upstreamRuntime.RunPodSandbox(ctx, r)
+	if err != nil {
+		p.sandboxFailure.Observe(time.Since(start))
+	} else {
+		p.sandboxStart.Observe(time.Since(start))
+	}
+	return resp, err
+}
+
+func (p *Proxy) CarrierMetrics(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	p.sandboxStart.Write(w, "kontinue_carrier_run_pod_sandbox_seconds")
+	p.sandboxFailure.Write(w, "kontinue_carrier_run_pod_sandbox_failure_seconds")
 }
 func (p *Proxy) StopPodSandbox(ctx context.Context, r *runtimeapi.StopPodSandboxRequest) (*runtimeapi.StopPodSandboxResponse, error) {
 	p.mapper.RemoveBySandbox(r.PodSandboxId)

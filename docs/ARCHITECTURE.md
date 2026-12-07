@@ -118,6 +118,8 @@ On a template or snapshot create, one PostgreSQL transaction reads the source me
 
 On a cold activation, the API persists the execution intent and starts or reuses its Carrier under the lifecycle lock. It gives the PostgreSQL connection back while it waits for readiness. The worker can reserve the Carrier for the expected lifecycle. The API reacquires the lock and verifies the record before proceeding. Deletion can cancel the expectation or release the unused reservation while activation waits.
 
+While the dedicated Pod starts, a spare can become available on the same node and tier. The API rechecks the lifecycle fence and node eligibility before attempting the switch. Redis checks the exact outstanding Pod and atomically chooses one reservation. The losing dedicated Pod follows the same publication checks as a cancelled Pod. See [Carrier pool limits and allocation paths](TEMPLATE_TO_SANDBOX.md).
+
 A dedicated Carrier can start a standalone guest once CRI confirms its Pod identity and CNI network. That reservation belongs to one lifecycle. The worker can admit a cancelled Pod to the shared pool after its placeholder starts and normal checks pass. If the guest takes a native checkpoint, the worker binds the running placeholder's CRI ID to the guest before kubelet invokes the shim.
 
 Checkpoint sends `PrepareCheckpoint` to `kontinued`, then `POST https://<node-ip>:10250/checkpoint/{ns}/{carrier-pod}/sandbox`. The API writes the snapshot row to PostgreSQL after the node confirms capture and upload. A PostgreSQL advisory lock serializes lifecycle operations on the same sandbox. Each fork starts above the execution generation retained in its parent’s guest memory.
