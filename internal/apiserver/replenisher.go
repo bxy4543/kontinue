@@ -235,13 +235,14 @@ func (r *CarrierPoolReplenisher) tryRefill(ctx context.Context) (func(), bool) {
 func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier string, count int, watermarks bool) {
 	pods, err := r.kube.CoreV1().Pods(r.cfg.Namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: "spec.nodeName=" + node,
-		LabelSelector: protocol.LabelRole + "=" + protocol.RoleCarrierPod + ",!" + protocol.LabelColdLifecycle,
+		LabelSelector: protocol.LabelRole + "=" + protocol.RoleCarrierPod,
 	})
 	if err != nil {
 		return
 	}
 	var ids []string
 	tiers := map[string]string{}
+	dedicated := map[string]bool{}
 	for _, pod := range pods.Items {
 		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
 			continue
@@ -261,6 +262,7 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 		id := "slot-" + pod.Name
 		ids = append(ids, id)
 		tiers[id] = pod.Labels[protocol.LabelCarrierTier]
+		dedicated[id] = pod.Labels[protocol.LabelColdLifecycle] != ""
 	}
 	published, err := r.catalog.PublishedSlots(ctx, ids)
 	if err != nil {
@@ -275,9 +277,18 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 		}
 		count = r.TargetIdlePerNode() - idle
 	}
+	requests, err := r.catalog.ColdRequests(ctx, node)
+	if err != nil {
+		return
+	}
+	foreground := requests > 0
 	starting := 0
 	for _, id := range ids {
 		if !published[id] {
+			if dedicated[id] {
+				foreground = true
+				continue
+			}
 			starting++
 			if watermarks && tiers[id] == tier {
 				count--
@@ -285,14 +296,14 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 		}
 	}
 	limit := r.cfg.IdleRefillLimit
-	if r.cfg.Leader != nil {
-		active, err := r.cfg.Leader.NodeActivating(ctx, node)
+	if !foreground && r.cfg.Leader != nil {
+		foreground, err = r.cfg.Leader.NodeActivating(ctx, node)
 		if err != nil {
 			return
 		}
-		if active {
-			limit = min(limit, r.cfg.ActiveRefillLimit)
-		}
+	}
+	if foreground {
+		limit = min(limit, r.cfg.ActiveRefillLimit)
 	}
 	var creates errgroup.Group
 	for range min(count, limit-starting) {
@@ -475,7 +486,7 @@ func (r *CarrierPoolReplenisher) createDirectBoundPod(ctx context.Context, nodeI
 		pod.Labels[protocol.LabelColdLifecycle] = life
 		pod.Labels[protocol.LabelColdNetworkOnly] = "true"
 		// Keep this request's capacity out of the shared idle pool while it waits.
-		if err := r.catalog.ExpectColdCarrier(ctx, life, "slot-"+pod.Name, 45*time.Second); err != nil {
+		if err := r.catalog.ExpectColdCarrier(ctx, life, nodeID, pod.Labels[protocol.LabelCarrierTier], "slot-"+pod.Name, 45*time.Second); err != nil {
 			retErr = err
 			return nil, err
 		}

@@ -147,7 +147,7 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(node)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/pool/pods":
 			query := r.URL.Query()
-			if query.Get("labelSelector") != protocol.LabelRole+"="+protocol.RoleCarrierPod+",!"+protocol.LabelColdLifecycle {
+			if query.Get("labelSelector") != protocol.LabelRole+"="+protocol.RoleCarrierPod {
 				t.Errorf("unexpected spare Pod selector %s", query.Get("labelSelector"))
 			}
 			node := strings.TrimPrefix(query.Get("fieldSelector"), "spec.nodeName=")
@@ -191,6 +191,14 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 		if created["busy"] != wantBusy || created["idle"] != wantIdle {
 			t.Fatalf("Pod creates = %v; want busy=%d idle=%d", created, wantBusy, wantIdle)
 		}
+	}
+	if err := catalog.ExpectColdCarrier(ctx, "waiting", "idle", "default", "not-created-yet", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	pool.reconcilePoolWatermarks(ctx)
+	check(1, 2)
+	if err := catalog.FinishReservation(ctx, "waiting", true); err != nil {
+		t.Fatal(err)
 	}
 	pool.reconcilePoolWatermarks(ctx)
 	check(1, 4)

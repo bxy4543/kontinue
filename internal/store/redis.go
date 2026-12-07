@@ -155,17 +155,21 @@ local writer = writerID()
 if writer ~= ARGV[5] then return 0 end
 openPool(KEYS[3], writer)
 if redis.call("EXISTS",KEYS[1])==1 then return 0 end
-if ARGV[3]~="" and redis.call("GET",KEYS[4])==ARGV[2] and not reservation(KEYS[5],writer) then
-    redis.call("DEL",KEYS[2],KEYS[4])
+local slot=cjson.decode(ARGV[1])
+if ARGV[3]~="" and redis.call("HGET",KEYS[4],"slot")==ARGV[2]
+    and redis.call("HGET",KEYS[4],"node")==slot.nodeId and redis.call("HGET",KEYS[4],"tier")==slot.tier
+    and not reservation(KEYS[5],writer) then
+    redis.call("DEL",KEYS[2])
+    redis.call("HDEL",KEYS[4],"slot")
     redis.call("SREM",KEYS[3],ARGV[2])
     redis.call("SET",KEYS[1],ARGV[3],"EX",86400)
-    redis.call("SET",KEYS[5],cjson.encode({slot=cjson.decode(ARGV[1]),cold=true,writer=writer}))
+    redis.call("SET",KEYS[5],cjson.encode({slot=slot,cold=true,writer=writer}))
     return 1
 end
 if ARGV[4]=="1" then return 0 end
 redis.call("SET",KEYS[2],ARGV[1],"EX",86400)
 if redis.call("SADD",KEYS[3],ARGV[2])==1 then
-    redis.call("PUBLISH","` + poolEvents + `",cjson.decode(ARGV[1]).nodeId)
+    redis.call("PUBLISH","` + poolEvents + `",slot.nodeId)
 end
 return 1
 `)
@@ -179,12 +183,37 @@ func (c *RedisRuntimeCatalog) RegisterIdleSlot(ctx context.Context, slot protoco
 	return err
 }
 
-func (c *RedisRuntimeCatalog) ExpectColdCarrier(ctx context.Context, life, slotID string, ttl time.Duration) error {
-	return c.rdb.Set(ctx, "kt:cold:expected:"+life, slotID, ttl).Err()
+// Keep the node visible to all refill leaders from before Pod creation
+// through the durable placement handoff. Only the slot field is consumed
+// by discovery. Redis time bounds abandoned intents even after API failure.
+var luaExpectCold = redis.NewScript(`
+local old=redis.call("HGET",KEYS[1],"node")
+if old then redis.call("ZREM","kt:cold:node:"..old,ARGV[1]) end
+local now=redis.call("TIME")
+local deadline=now[1]*1000+math.floor(now[2]/1000)+tonumber(ARGV[5])
+redis.call("HSET",KEYS[1],"slot",ARGV[4],"node",ARGV[2],"tier",ARGV[3])
+redis.call("PEXPIRE",KEYS[1],ARGV[5])
+redis.call("ZADD",KEYS[2],deadline,ARGV[1])
+if redis.call("PTTL",KEYS[2])<tonumber(ARGV[5]) then redis.call("PEXPIRE",KEYS[2],ARGV[5]) end
+return 1
+`)
+
+func (c *RedisRuntimeCatalog) ExpectColdCarrier(ctx context.Context, life, node, tier, slotID string, ttl time.Duration) error {
+	return luaExpectCold.Run(ctx, c.rdb, []string{"kt:cold:intent:" + life, "kt:cold:node:" + node}, life, node, tier, slotID, ttl.Milliseconds()).Err()
+}
+
+var luaColdRequests = redis.NewScript(`
+local now=redis.call("TIME")
+redis.call("ZREMRANGEBYSCORE",KEYS[1],"-inf",now[1]*1000+math.floor(now[2]/1000))
+return redis.call("ZCARD",KEYS[1])
+`)
+
+func (c *RedisRuntimeCatalog) ColdRequests(ctx context.Context, node string) (int, error) {
+	return luaColdRequests.Run(ctx, c.rdb, []string{"kt:cold:node:" + node}).Int()
 }
 
 func (c *RedisRuntimeCatalog) ExpectedColdCarrier(ctx context.Context, life string) (string, error) {
-	slot, err := c.rdb.Get(ctx, "kt:cold:expected:"+life).Result()
+	slot, err := c.rdb.HGet(ctx, "kt:cold:intent:"+life, "slot").Result()
 	if errors.Is(err, redis.Nil) {
 		return "", nil
 	}
@@ -200,7 +229,7 @@ func (c *RedisRuntimeCatalog) RegisterColdCarrier(ctx context.Context, slot prot
 		return false, err
 	}
 	result, err := luaRegisterIdleSlot.Run(ctx, c.rdb, []string{"kt:carrier:used:" + slot.SlotID, protocol.CarrierMetaKey(slot.SlotID),
-		protocol.IdlePoolKey(slot.NodeID, slot.Tier), "kt:cold:expected:" + life, "kt:placement:" + life}, raw, slot.SlotID, life, slot.NetworkReadyOnly, writer).Int()
+		protocol.IdlePoolKey(slot.NodeID, slot.Tier), "kt:cold:intent:" + life, "kt:placement:" + life}, raw, slot.SlotID, life, slot.NetworkReadyOnly, writer).Int()
 	return result == 1, err
 }
 
@@ -278,6 +307,8 @@ func (c *RedisRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier,
 }
 
 var luaFinishReservation = redis.NewScript(luaWriterPool + `
+local node=redis.call("HGET",KEYS[2],"node")
+if node then redis.call("ZREM","kt:cold:node:"..node,ARGV[1]) end
 redis.call("DEL",KEYS[2])
 local raw=redis.call("GET",KEYS[1])
 if not raw then return 1 end
@@ -300,7 +331,7 @@ return 1
 `)
 
 func (c *RedisRuntimeCatalog) FinishReservation(ctx context.Context, life string, returnUnused bool) error {
-	return luaFinishReservation.Run(ctx, c.rdb, []string{"kt:placement:" + life, "kt:cold:expected:" + life}, life, returnUnused, protocol.RedisPrefixCarrierMeta, protocol.RedisPrefixIdlePool).Err()
+	return luaFinishReservation.Run(ctx, c.rdb, []string{"kt:placement:" + life, "kt:cold:intent:" + life}, life, returnUnused, protocol.RedisPrefixCarrierMeta, protocol.RedisPrefixIdlePool).Err()
 }
 
 var luaCountIdleSlots = redis.NewScript(luaWriterID + `

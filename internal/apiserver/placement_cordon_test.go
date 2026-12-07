@@ -108,7 +108,7 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 	if _, err := pool.reservedCarrier(ctx, "unassigned"); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("used a shared warm slot on a cordoned node: %v", err)
 	}
-	if err := cat.ExpectColdCarrier(ctx, "pending", "slot-p", time.Minute); err != nil {
+	if err := cat.ExpectColdCarrier(ctx, "pending", "origin", protocol.DefaultCarrierTier, "slot-p", time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	writer, err := cat.WriterID(ctx)

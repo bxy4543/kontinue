@@ -76,6 +76,8 @@ Tenant secrets such as `OPENAI_API_KEY` are not in `pages.img`. `POST /internal/
 
 The idle target controls capacity. Each node admits at most four starting spares across tiers (`--idle-refill-limit`), reduced to two during foreground activation (`--active-refill-limit`). Lowering the limit pauses new admissions while existing starts finish. A successful Pod create still occupies a permit. Publication or claim in the catalog releases it, with settled Ready Pods, deletion and terminal states handled during reconciliation. Redis notifications on publication and claim trigger a batched check. A five-second sweep repairs missed events and reconstructs the count after a leader change. Dedicated cold requests bypass the spare budget. The Helm settings are `apiserver.idleRefillLimit` and `apiserver.activeRefillLimit`. Optional extra spares per cold request default to zero.
 
+A cold intent records the node, tier and expected Pod before submission. All API replicas count it until the assignment is persisted or cancelled. The index expires abandoned intents using Redis time. Starting dedicated Pods and persisted sandbox or template activations also select the lower limit.
+
 `CreateSandbox` loads the golden snapshot, allocates a sandbox id, sets `ExecutionID` to 1, and mints an access token. `SelectAndClaimSlot` then:
 
 | Check | Behavior |

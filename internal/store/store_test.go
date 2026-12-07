@@ -521,9 +521,23 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		}
 		life := fmt.Sprintf("cold-%d", time.Now().UnixNano())
 		slot := protocol.CarrierSlot{SlotID: "slot-" + life, NodeID: "node-a", Tier: life}
-		if err := cat.ExpectColdCarrier(ctx, life, slot.SlotID, time.Minute); err != nil {
+		checkDemand := func(node string, want int) {
+			t.Helper()
+			n, err := cat.ColdRequests(ctx, node)
+			if err != nil || n != want {
+				t.Fatalf("cold requests on %s = %d, %v, want %d", node, n, err, want)
+			}
+		}
+		slot.NodeID = rand.Text()
+		if err := cat.ExpectColdCarrier(ctx, life, "old-"+slot.NodeID, slot.Tier, "old", time.Minute); err != nil {
 			t.Fatal(err)
 		}
+		checkDemand("old-"+slot.NodeID, 1)
+		if err := cat.ExpectColdCarrier(ctx, life, slot.NodeID, slot.Tier, slot.SlotID, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		checkDemand("old-"+slot.NodeID, 0)
+		checkDemand(slot.NodeID, 1)
 		if _, err := cat.RegisterColdCarrier(ctx, slot, life, writer); err != nil {
 			t.Fatal(err)
 		}
@@ -534,9 +548,16 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		if err != nil || r.Slot != slot || !r.Cold {
 			t.Fatalf("could not replay the dedicated reservation: %+v %v", r, err)
 		}
+		checkDemand(slot.NodeID, 1)
 		if err := cat.FinishReservation(ctx, life, false); err != nil {
 			t.Fatal(err)
 		}
+		checkDemand(slot.NodeID, 0)
+		if err := cat.ExpectColdCarrier(ctx, "expire-"+life, slot.NodeID, slot.Tier, "abandoned", 5*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+		checkDemand(slot.NodeID, 0)
 		if _, err := cat.RegisterColdCarrier(ctx, slot, life, writer); err != nil {
 			t.Fatal(err)
 		}
@@ -546,7 +567,7 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 
 		cancelled := "cancelled-" + life
 		slot.SlotID = "slot-" + cancelled
-		if err := cat.ExpectColdCarrier(ctx, cancelled, slot.SlotID, time.Minute); err != nil {
+		if err := cat.ExpectColdCarrier(ctx, cancelled, slot.NodeID, slot.Tier, slot.SlotID, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if err := cat.FinishReservation(ctx, cancelled, true); err != nil {
@@ -566,7 +587,7 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		if published, err := cat.RegisterColdCarrier(ctx, slot, early, writer); err != nil || published {
 			t.Fatalf("published a network-only Carrier without a matching expectation: %t %v", published, err)
 		}
-		if err := cat.ExpectColdCarrier(ctx, early, slot.SlotID, time.Minute); err != nil {
+		if err := cat.ExpectColdCarrier(ctx, early, slot.NodeID, slot.Tier, slot.SlotID, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if published, err := cat.RegisterColdCarrier(ctx, slot, early, writer); err != nil || !published {

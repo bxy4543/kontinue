@@ -335,7 +335,8 @@ type RuntimeCatalog interface {
 	LookupReservation(ctx context.Context, lifecycle string) (*SlotReservation, error)
 	ReserveIdleSlot(ctx context.Context, nodeID, tier, lifecycle string, cold bool) (*SlotReservation, error)
 	ReservePreferredIdleSlot(ctx context.Context, nodeID, tier, lifecycle, preferredID string) (*SlotReservation, error)
-	ExpectColdCarrier(ctx context.Context, lifecycle, slotID string, ttl time.Duration) error
+	ExpectColdCarrier(ctx context.Context, lifecycle, node, tier, slotID string, ttl time.Duration) error
+	ColdRequests(ctx context.Context, node string) (int, error)
 	ExpectedColdCarrier(ctx context.Context, lifecycle string) (string, error)
 	FinishReservation(ctx context.Context, lifecycle string, returnUnused bool) error
 	BeginNodeRecovery(context.Context, string) error

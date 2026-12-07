@@ -224,8 +224,12 @@ def reject(operation, predicate, table="kt_sandboxes"):
         sql(f"DROP TRIGGER IF EXISTS {trigger} ON {table}; DROP FUNCTION IF EXISTS {trigger}();")
 
 
+def redis_command(*args):
+    return kube("exec", "deploy/kontinue-redis", "--", "redis-cli", "--raw", *args)
+
+
 def redis_get(key):
-    return kube("exec", "deploy/kontinue-redis", "--", "redis-cli", "--raw", "GET", key)
+    return redis_command("GET", key)
 
 
 def create():
@@ -376,7 +380,7 @@ def cold_placement():
             rec["tier"] == tier and rec["state"] == "CREATING" and not rec.get("pendingPlacement")
         )
         life = rec["lifecycleId"]
-        slot = redis_get("kt:cold:expected:" + life)
+        slot = redis_command("HGET", "kt:cold:intent:" + life, "slot")
         pods = json.loads(
             kube(
                 "-n",
@@ -405,7 +409,7 @@ def cold_placement():
 
             until(delete_during_wait, timeout=4)
             assert deleted.result(timeout=4)[0] == 409
-            assert not redis_get("kt:cold:expected:" + old_life)
+            assert redis_command("EXISTS", "kt:cold:intent:" + old_life) == "0"
             assert not redis_get("kt:placement:" + old_life)
             assert not redis_get("kt:route:" + sandbox)
 

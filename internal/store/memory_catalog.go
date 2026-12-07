@@ -32,8 +32,9 @@ type nodeEntry struct {
 }
 
 type coldCarrierExpectation struct {
-	slotID  string
-	expires time.Time
+	node, tier string
+	slotID     string
+	expires    time.Time
 }
 
 type idempEntry struct {
@@ -74,7 +75,7 @@ func (c *MemoryRuntimeCatalog) RegisterIdleSlot(ctx context.Context, slot protoc
 	return err
 }
 
-func (c *MemoryRuntimeCatalog) ExpectColdCarrier(_ context.Context, life, slotID string, ttl time.Duration) error {
+func (c *MemoryRuntimeCatalog) ExpectColdCarrier(_ context.Context, life, node, tier, slotID string, ttl time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -83,8 +84,21 @@ func (c *MemoryRuntimeCatalog) ExpectColdCarrier(_ context.Context, life, slotID
 			delete(c.expectedCold, key)
 		}
 	}
-	c.expectedCold[life] = coldCarrierExpectation{slotID: slotID, expires: now.Add(ttl)}
+	c.expectedCold[life] = coldCarrierExpectation{node: node, tier: tier, slotID: slotID, expires: now.Add(ttl)}
 	return nil
+}
+
+func (c *MemoryRuntimeCatalog) ColdRequests(_ context.Context, node string) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	n := 0
+	for _, v := range c.expectedCold {
+		if v.node == node && now.Before(v.expires) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (c *MemoryRuntimeCatalog) ExpectedColdCarrier(_ context.Context, life string) (string, error) {
@@ -111,10 +125,11 @@ func (c *MemoryRuntimeCatalog) RegisterColdCarrier(_ context.Context, slot proto
 		return false, nil
 	}
 	expected := c.expectedCold[life]
-	if _, reserved := c.reservations[life]; life != "" && expected.slotID == slot.SlotID && time.Now().Before(expected.expires) && !reserved {
+	if _, reserved := c.reservations[life]; life != "" && expected.slotID == slot.SlotID && expected.node == slot.NodeID && expected.tier == slot.Tier && time.Now().Before(expected.expires) && !reserved {
 		c.usedSlots[slot.SlotID] = life
 		c.reservations[life] = SlotReservation{Slot: slot, Cold: true, Writer: memoryWriter}
-		delete(c.expectedCold, life)
+		expected.slotID = ""
+		c.expectedCold[life] = expected
 		for i, idle := range c.idlePools[k] {
 			if idle.SlotID == slot.SlotID {
 				c.idlePools[k] = slices.Delete(c.idlePools[k], i, i+1)
