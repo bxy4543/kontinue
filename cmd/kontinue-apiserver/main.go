@@ -41,8 +41,9 @@ func main() {
 		forkParallelism = flag.Int("fork-parallelism", apiserver.DefaultForkParallelism, "Concurrent branch activations across fork requests per API replica")
 		minIdleSlots    = flag.Int("min-idle-slots", 4, "Minimum pre-warmed Carrier Pods maintained per node")
 		idleBurstBuffer = flag.Int("idle-burst-buffer", 2, "Extra idle Carrier Pods above min-idle maintained asynchronously")
+		idleLimit       = flag.Int("idle-refill-limit", apiserver.DefaultIdleRefillLimit, "Maximum starting spare Carrier Pods per node")
 		refillLimit     = flag.Int("active-refill-limit", apiserver.DefaultActiveRefillLimit, "Maximum starting spare Carrier Pods per node during foreground activation")
-		coldBurstExtra  = flag.Int("cold-burst-extra", 1, "Extra Carrier Pods created on each cold allocate")
+		coldBurstExtra  = flag.Int("cold-burst-extra", 0, "Extra Carrier Pods created on each cold allocate")
 		kubeletInsec    = flag.Bool("kubelet-insecure-tls", false, "Skip Kubelet :10250 TLS cert verification in dev/Kind clusters")
 		kubeletCA       = flag.String("kubelet-ca-file", os.Getenv("KUBELET_CA_FILE"), "Trusted PEM CA bundle for kubelet serving certificates")
 		casURL          = config.EnvString(flag.CommandLine, "cas-url", "CAS HTTP base URL for physical snapshot GC", "CAS_HTTP_URL")
@@ -54,8 +55,8 @@ func main() {
 		slog.Error("configure HTTPS listener", "error", err)
 		os.Exit(1)
 	}
-	if *refillLimit < 1 {
-		slog.Error("active-refill-limit must be positive")
+	if *refillLimit < 1 || *idleLimit < *refillLimit {
+		slog.Error("require 1 <= active-refill-limit <= idle-refill-limit")
 		os.Exit(1)
 	}
 	if *maxForkChildren < 1 || *forkParallelism < 1 {
@@ -156,6 +157,7 @@ func main() {
 		IdleBurstBuffer:   *idleBurstBuffer,
 		ColdBurstExtra:    *coldBurstExtra,
 		ActiveRefillLimit: *refillLimit,
+		IdleRefillLimit:   *idleLimit,
 	})
 	replenisher.Start(ctx)
 

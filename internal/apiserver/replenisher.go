@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ import (
 )
 
 const DefaultActiveRefillLimit = 2
+const DefaultIdleRefillLimit = 4
 
 // DefaultCarrierImage is shared by the server flag and the Carrier pool.
 const DefaultCarrierImage = "ghcr.io/lingdie/kontinue/carrier:dev"
@@ -39,6 +41,7 @@ type ReplenisherConfig struct {
 	MinIdlePerNode int
 	// ActiveRefillLimit bounds spare Pods starting across all tiers on a node with a foreground activation.
 	ActiveRefillLimit int
+	IdleRefillLimit   int
 	// IdleBurstBuffer is extra idle capacity above MinIdlePerNode used as the
 	// asynchronous top-up target (TargetIdle = MinIdle + IdleBurstBuffer).
 	IdleBurstBuffer int
@@ -71,6 +74,9 @@ func NewCarrierPoolReplenisher(kube kubernetes.Interface, catalog store.RuntimeC
 	}
 	if cfg.MinIdlePerNode <= 0 {
 		cfg.MinIdlePerNode = 4
+	}
+	if cfg.IdleRefillLimit <= 0 {
+		cfg.IdleRefillLimit = DefaultIdleRefillLimit
 	}
 	if cfg.ActiveRefillLimit <= 0 {
 		cfg.ActiveRefillLimit = DefaultActiveRefillLimit
@@ -134,18 +140,54 @@ func (r *CarrierPoolReplenisher) Start(ctx context.Context) {
 	if r == nil || r.kube == nil {
 		return
 	}
+	// Coalesce bursts per node. A bounded queue keeps Redis delivery independent
+	// of Kubernetes latency. The full sweep covers dropped or contended hints.
+	changed := make(chan string, 1024)
+	go r.catalog.WatchPool(ctx, func(node string) {
+		select {
+		case changed <- node:
+		default:
+		}
+	})
 	go func() {
-		ticker := time.NewTicker(r.cfg.PollInterval)
-		defer ticker.Stop()
+		sweep := time.NewTicker(r.cfg.PollInterval)
+		defer sweep.Stop()
+		flush := time.NewTicker(50 * time.Millisecond)
+		defer flush.Stop()
+		pending := map[string]bool{}
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case node := <-changed:
+				pending[node] = true
+			case <-sweep.C:
 				r.reconcilePoolWatermarks(ctx)
+			case <-flush.C:
+				if len(pending) == 0 {
+					continue
+				}
+				release, ok := r.tryRefill(ctx)
+				if !ok {
+					continue
+				}
+				for node := range pending {
+					if _, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil {
+						r.topUp(ctx, node)
+					}
+					delete(pending, node)
+				}
+				release()
 			}
 		}
 	}()
+}
+
+func (r *CarrierPoolReplenisher) topUp(ctx context.Context, node string) {
+	idle, err := r.catalog.CountIdleSlots(ctx, node, protocol.DefaultCarrierTier)
+	if err == nil && idle < r.TargetIdlePerNode() {
+		r.createSpares(ctx, node, protocol.DefaultCarrierTier, r.TargetIdlePerNode()-idle, true)
+	}
 }
 
 func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
@@ -161,14 +203,10 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 	var wg sync.WaitGroup
 	nodeScans := make(chan struct{}, 16)
 	for _, n := range nodes {
-		idle, err := r.catalog.CountIdleSlots(ctx, n.NodeID, protocol.DefaultCarrierTier)
-		if err != nil || idle >= r.TargetIdlePerNode() {
-			continue
-		}
 		nodeScans <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-nodeScans }()
-			r.createSpares(ctx, n.NodeID, protocol.DefaultCarrierTier, r.TargetIdlePerNode()-idle, true)
+			r.topUp(ctx, n.NodeID)
 		})
 	}
 	wg.Wait()
@@ -202,55 +240,66 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 	if err != nil {
 		return
 	}
-	starting := 0
+	var ids []string
+	tiers := map[string]string{}
 	for _, pod := range pods.Items {
 		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
 			continue
 		}
-		ready := false
+		// Long-running occupied Pods can outlive the catalog ownership TTL.
+		// Give discovery a sweep after Ready before trusting Kubernetes alone.
+		settled := false
 		for _, condition := range pod.Status.Conditions {
-			if condition.Type == corev1.PodReady {
-				ready = condition.Status == corev1.ConditionTrue
+			if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue && time.Since(condition.LastTransitionTime.Time) >= r.cfg.PollInterval {
+				settled = true
 				break
 			}
 		}
-		if !ready {
+		if settled {
+			continue
+		}
+		id := "slot-" + pod.Name
+		ids = append(ids, id)
+		tiers[id] = pod.Labels[protocol.LabelCarrierTier]
+	}
+	published, err := r.catalog.PublishedSlots(ctx, ids)
+	if err != nil {
+		return
+	}
+	// Read idle after publication so a slot moving from starting to idle
+	// cannot be omitted from both counts.
+	if watermarks {
+		idle, err := r.catalog.CountIdleSlots(ctx, node, tier)
+		if err != nil {
+			return
+		}
+		count = r.TargetIdlePerNode() - idle
+	}
+	starting := 0
+	for _, id := range ids {
+		if !published[id] {
 			starting++
-			if watermarks && pod.Labels[protocol.LabelCarrierTier] == tier {
+			if watermarks && tiers[id] == tier {
 				count--
 			}
 		}
 	}
-	for count > 0 && ctx.Err() == nil {
-		// Recheck between small batches: an idle node can start serving a burst
-		// while Kubernetes is accepting Pod creates from this same sweep.
-		batch := min(count, r.cfg.ActiveRefillLimit)
-		if r.cfg.Leader != nil {
-			active, err := r.cfg.Leader.NodeActivating(ctx, node)
-			if err != nil {
-				return
-			}
-			if active {
-				batch = min(batch, r.cfg.ActiveRefillLimit-starting)
-			}
-		}
-		if batch <= 0 {
+	limit := r.cfg.IdleRefillLimit
+	if r.cfg.Leader != nil {
+		active, err := r.cfg.Leader.NodeActivating(ctx, node)
+		if err != nil {
 			return
 		}
-		var creates errgroup.Group
-		for range batch {
-			creates.Go(func() error {
-				_, err := r.createDirectBoundPod(ctx, node, tier, "")
-				return err
-			})
+		if active {
+			limit = min(limit, r.cfg.ActiveRefillLimit)
 		}
-		// A node may have been cordoned, or a create may have an ambiguous
-		// result. Rebuild the count from Kubernetes on the next sweep.
-		if err := creates.Wait(); err != nil {
-			return
-		}
-		starting += batch
-		count -= batch
+	}
+	var creates errgroup.Group
+	for range min(count, limit-starting) {
+		creates.Go(func() error { _, err := r.createDirectBoundPod(ctx, node, tier, ""); return err })
+	}
+	if err := creates.Wait(); err != nil && ctx.Err() == nil {
+		slog.Warn("create spare Carrier", "node_id", node, "error", err)
 	}
 }
 

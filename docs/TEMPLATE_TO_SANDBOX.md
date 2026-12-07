@@ -74,7 +74,7 @@ Tenant secrets such as `OPENAI_API_KEY` are not in `pages.img`. `POST /internal/
 
 `CarrierPoolReplenisher` keeps light Carrier Pods on sandbox nodes. Each pod already has a Kubelet `podUID`, a CNI `eth0`, a Pod IP, and a `NetNSPath`. `CarrierPodWatcher` inserts ready pods into `kt:pool:idle:{node}:{tier}`.
 
-During a foreground activation, `--active-refill-limit` (default 2) caps how many spare Carriers the replenisher admits per node across tiers. Each spare occupies a slot until its Pod is Ready. The next pool sweep can fill the remaining deficit once activations finish. A cold request can still create its own dedicated Carrier.
+The idle target controls capacity. Each node admits at most four starting spares across tiers (`--idle-refill-limit`), reduced to two during foreground activation (`--active-refill-limit`). Lowering the limit pauses new admissions while existing starts finish. A successful Pod create still occupies a permit. Publication or claim in the catalog releases it, with settled Ready Pods, deletion and terminal states handled during reconciliation. Redis notifications on publication and claim trigger a batched check. A five-second sweep repairs missed events and reconstructs the count after a leader change. Dedicated cold requests bypass the spare budget. The Helm settings are `apiserver.idleRefillLimit` and `apiserver.activeRefillLimit`. Optional extra spares per cold request default to zero.
 
 `CreateSandbox` loads the golden snapshot, allocates a sandbox id, sets `ExecutionID` to 1, and mints an access token. `SelectAndClaimSlot` then:
 

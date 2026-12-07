@@ -76,7 +76,7 @@ sequenceDiagram
 
 `CarrierPoolReplenisher` 在沙箱节点上维护轻量级的 Carrier Pod。每个 Pod 均已提前分配 Kubelet `podUID`、CNI `eth0`、Pod IP 以及 `NetNSPath`。`CarrierPodWatcher` 会将就绪的 Pod 写入 `kt:pool:idle:{node}:{tier}`。
 
-节点有前台激活时，补池器通过 `--active-refill-limit`（默认 2）限制该节点正在启动的备用 Carrier 总数，各 tier 共用额度。Pod 进入 Ready 后释放额度；激活结束后，后续巡检可补齐剩余缺口。冷请求仍可立即创建自己专用的 Carrier。
+空闲目标决定池容量。每个节点默认最多同时启动 4 个备用 Carrier（`--idle-refill-limit`），前台激活期间降为 2 个（`--active-refill-limit`），各 tier 共用额度。上限降低时暂停新增，已启动的 Pod 继续执行。Kubernetes 接受创建请求后仍占用额度。槽位发布或被领取后释放额度，巡检也会排除已稳定 Ready、正在删除和已终止的 Pod。Redis 在发布、领取槽位时通知控制面合并检查。每 5 秒巡检一次，处理通知丢失和主副本切换。前台专属 Pod 可直接创建。Helm 对应参数为 `apiserver.idleRefillLimit` 和 `apiserver.activeRefillLimit`。每次冷启动额外创建的备用 Pod 默认为 0。
 
 `CreateSandbox` 加载黄金快照、分配沙箱 ID、将 `ExecutionID` 设为 1 并签发访问令牌。随后 `SelectAndClaimSlot` 执行以下逻辑：
 

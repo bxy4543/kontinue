@@ -28,6 +28,8 @@ spec:
             - "--carrier-image=ghcr.io/lingdie/kontinue/carrier:dev"
             - "--min-idle-slots=12"
             - "--idle-burst-buffer=8"
+            - "--idle-refill-limit=4"
+            - "--active-refill-limit=2"
             - "--cold-burst-extra=0"
           env:
             - name: KONTINUE_TRACE_TOKEN

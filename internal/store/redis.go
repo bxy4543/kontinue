@@ -55,7 +55,9 @@ while true do
     if meta then
         redis.call("DEL", metaKey)
         redis.call("SET", "kt:carrier:used:" .. slotId, ARGV[2], "EX", 86400)
-        local reservation = cjson.encode({slot=cjson.decode(meta),cold=ARGV[3]=="1",writer=writer})
+        local slot=cjson.decode(meta)
+        redis.call("PUBLISH","` + poolEvents + `",slot.nodeId)
+        local reservation = cjson.encode({slot=slot,cold=ARGV[3]=="1",writer=writer})
         if ARGV[2] ~= "" then redis.call("SET", KEYS[2], reservation) end
         return reservation
     end
@@ -162,7 +164,9 @@ if ARGV[3]~="" and redis.call("GET",KEYS[4])==ARGV[2] and not reservation(KEYS[5
 end
 if ARGV[4]=="1" then return 0 end
 redis.call("SET",KEYS[2],ARGV[1],"EX",86400)
-redis.call("SADD",KEYS[3],ARGV[2])
+if redis.call("SADD",KEYS[3],ARGV[2])==1 then
+    redis.call("PUBLISH","` + poolEvents + `",cjson.decode(ARGV[1]).nodeId)
+end
 return 1
 `)
 

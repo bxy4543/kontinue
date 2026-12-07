@@ -327,6 +327,8 @@ type SlotReservation struct {
 }
 
 type RuntimeCatalog interface {
+	WatchPool(ctx context.Context, notify func(string))
+	PublishedSlots(ctx context.Context, ids []string) (map[string]bool, error)
 	Close() error
 	Ping(context.Context) error
 	WriterID(context.Context) (string, error)

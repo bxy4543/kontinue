@@ -193,23 +193,23 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 		}
 	}
 	pool.reconcilePoolWatermarks(ctx)
-	check(1, 5)
+	check(1, 4)
 	// A new leader and an optional cold-burst spare must see the same starting Pods.
 	pool = NewCarrierPoolReplenisher(kube, catalog, cfg)
 	pool.reconcilePoolWatermarks(ctx)
 	pool.createSpares(ctx, "busy", "other-tier", 2, false)
-	check(1, 5)
+	check(1, 4)
 	mu.Lock()
 	pods["busy"][0].Status.Conditions = ready.Status.Conditions
 	mu.Unlock()
 	pool.reconcilePoolWatermarks(ctx)
-	check(2, 5)
+	check(2, 4)
 	sb.State = store.SandboxStateRunning
 	if err := meta.SaveSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
 	pool.reconcilePoolWatermarks(ctx)
-	check(5, 5)
+	check(4, 4)
 
 	sb.State = store.SandboxStateResuming
 	if err := meta.SaveSandbox(ctx, sb); err != nil {
@@ -223,8 +223,36 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 	if err != context.Canceled {
 		t.Fatalf("cold request did not reach its registration wait: %v", err)
 	}
-	check(6, 5)
+	check(5, 4)
 	if slot, err := catalog.ExpectedColdCarrier(ctx, "cold-life"); slot == "" || err != nil {
 		t.Fatalf("missing dedicated cold reservation: %q, %v", slot, err)
 	}
+	// Publishing a spare releases its permit even before PodReady. Claiming
+	// it triggers another check without waiting for the periodic sweep.
+	mu.Lock()
+	slotID := "slot-" + pods["idle"][0].Name
+	mu.Unlock()
+	cfg.PollInterval = time.Hour
+	pool = NewCarrierPoolReplenisher(kube, catalog, cfg)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pool.Start(ctx)
+	if err := catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{NodeID: "idle", SlotID: slotID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.ReserveIdleSlot(ctx, "idle", protocol.DefaultCarrierTier, "claimed", false); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := created["idle"]
+		mu.Unlock()
+		if n == 5 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("pool event did not replace claimed slot")
+
 }

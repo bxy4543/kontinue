@@ -11,6 +11,7 @@ import (
 
 // MemoryRuntimeCatalog implements RuntimeCatalog with identical atomic fencing semantics to Redis Lua scripts.
 type MemoryRuntimeCatalog struct {
+	poolEvents   chan string
 	usedSlots    map[string]string
 	reservations map[string]SlotReservation
 	expectedCold map[string]coldCarrierExpectation
@@ -53,6 +54,7 @@ func (*MemoryRuntimeCatalog) WriterID(ctx context.Context) (string, error) {
 
 func NewMemoryRuntimeCatalog() *MemoryRuntimeCatalog {
 	return &MemoryRuntimeCatalog{
+		poolEvents:   make(chan string, 256),
 		reservations: make(map[string]SlotReservation),
 		expectedCold: make(map[string]coldCarrierExpectation),
 		usedSlots:    make(map[string]string),
@@ -131,6 +133,7 @@ func (c *MemoryRuntimeCatalog) RegisterColdCarrier(_ context.Context, slot proto
 		}
 	}
 	c.idlePools[k] = append(c.idlePools[k], slot)
+	c.poolChanged(slot.NodeID)
 	return true, nil
 }
 
@@ -217,6 +220,7 @@ func (c *MemoryRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier
 	}
 	slot := list[last]
 	c.idlePools[k] = list[:last]
+	c.poolChanged(slot.NodeID)
 	c.usedSlots[slot.SlotID] = life
 	r := SlotReservation{Slot: slot, Cold: cold, Writer: memoryWriter}
 	if life != "" {
