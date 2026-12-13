@@ -99,6 +99,7 @@ type ProcessLogsResponse struct {
 	OutputTruncated bool   `json:"outputTruncated"`
 	Running         bool   `json:"running"`
 	ExitCode        int    `json:"exitCode"`
+	TimedOut        bool   `json:"timedOut,omitempty"`
 }
 
 type FileWriteRequest struct {

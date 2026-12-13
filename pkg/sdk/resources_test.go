@@ -143,3 +143,23 @@ func TestForkRetriesWithStableKeyAndExplicitEmptyVolumes(t *testing.T) {
 		t.Fatalf("keys: %q", keys)
 	}
 }
+
+func TestCommandTimeoutInStreamAndLogs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == protocol.PathProcessExec {
+			io.WriteString(w, `{"pid":1,"exitCode":0}`)
+			return
+		}
+		io.WriteString(w, `{"type":"exit","pid":1,"exitCode":124,"timedOut":true}`)
+	}))
+	defer server.Close()
+	commands := NewClient(server.URL, "").attachSandbox(&Sandbox{SandboxID: "box"}).Commands
+	streamed, err := commands.Run(t.Context(), "sleep 1", CommandRunOptions{OnStdout: func(string) {}})
+	if err == nil || streamed == nil || !streamed.TimedOut || streamed.ExitCode != 124 {
+		t.Fatalf("stream: %+v %v", streamed, err)
+	}
+	logs, err := commands.Wait(t.Context(), 1)
+	if err != nil || !logs.TimedOut || logs.ExitCode != 124 {
+		t.Fatalf("logs: %+v %v", logs, err)
+	}
+}

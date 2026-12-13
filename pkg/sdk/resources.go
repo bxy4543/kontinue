@@ -150,6 +150,7 @@ func (c *Commands) stream(ctx context.Context, initial CommandResult, options Co
 			Type     string `json:"type"`
 			Data     string `json:"data"`
 			ExitCode int    `json:"exitCode"`
+			TimedOut bool   `json:"timedOut"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			return nil, err
@@ -167,6 +168,7 @@ func (c *Commands) stream(ctx context.Context, initial CommandResult, options Co
 			}
 		case "exit":
 			result.ExitCode = event.ExitCode
+			result.TimedOut = event.TimedOut
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -194,7 +196,7 @@ func (c *Commands) Wait(ctx context.Context, pid int) (*CommandResult, error) {
 		if err := c.client.sandboxJSON(ctx, c.sandbox, http.MethodGet, protocol.PathProcessLogs+"?pid="+url.QueryEscape(fmt.Sprint(pid)), nil, &response); err != nil {
 			return nil, err
 		}
-		result := CommandResult{PID: response.PID, Stdout: response.Stdout, Stderr: response.Stderr, ExitCode: response.ExitCode, Running: response.Running}
+		result := CommandResult{PID: response.PID, Stdout: response.Stdout, Stderr: response.Stderr, ExitCode: response.ExitCode, TimedOut: response.TimedOut, Running: response.Running}
 		if !response.Running {
 			return &result, nil
 		}

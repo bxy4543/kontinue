@@ -41,3 +41,15 @@ class HTTPMethodTest(TestCase):
         open_request.side_effect = [HTTPError("", 503, "busy", {}, None), response]
         with self.assertRaises(APIError):
             client.snapshot("box")
+
+    def test_stream_timeout(self):
+        from sdk.python.kontinue import Sandbox
+
+        client = Client()
+        box = Sandbox(client, {"sandboxId": "box", "accessToken": "token"})
+        events = [{"type": "exit", "exitCode": 124, "timedOut": True}]
+        with patch.object(client, "_sandbox_request", return_value={"pid": 1}), \
+             patch.object(client, "_sandbox_stream", return_value=events):
+            result = box.commands.run("sleep 1", on_stdout=lambda _: None, raise_on_error=False)
+        self.assertTrue(result.timed_out)
+        self.assertEqual(result.exit_code, 124)

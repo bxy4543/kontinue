@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -107,10 +107,10 @@ impl KtdService {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(500));
             if let Ok(g) = svc.state.lock() {
-                // Only reap reparented orphan grandchildren when no foreground `exec` is waiting on its child PID,
-                // preventing `waitpid(-1)` from stealing exit status (`ECHILD`) from `wait_with_output()`!
+                // Background waiters register their PIDs. Other waiters and
+                // in-flight spawns need an exclusive window for collecting status.
                 if g.active_fg_waits == 0 && g.in_flight_spawns == 0 {
-                    platform::reap_orphans_once();
+                    platform::reap_unmanaged(|pid| g.process_children.contains_key(&pid));
                 }
             }
         });
@@ -404,6 +404,7 @@ impl KtdService {
             output_truncated: output.map(|v| v.truncated).unwrap_or(false),
             running: info.running,
             exit_code: info.exit_code,
+            timed_out: info.timed_out,
         })
     }
 
@@ -416,7 +417,10 @@ impl KtdService {
                 .ok_or_else(|| (404, format!("process {} not found", pid)))?
         };
         let mut child = child.lock().map_err(|_| (500, "poisoned process lock".to_string()))?;
-        terminate_child_group(&mut child);
+        // The waiter may already have reaped this PID and be draining its pipes.
+        if child.try_wait().map_err(|e| (500, e.to_string()))?.is_none() {
+            terminate_child_group(&mut child);
+        }
         Ok(())
     }
 
@@ -500,17 +504,28 @@ impl KtdService {
             }
         }
 
-        // Always release spawn gate immediately after fork/exec returns.
-        {
-            if let Ok(mut g) = self.state.lock() {
-                g.in_flight_spawns = g.in_flight_spawns.saturating_sub(1);
-                if g.in_flight_spawns == 0 {
-                    self.spawn_cv.notify_all();
-                }
+        // Protect the child from PID 1's orphan reaper until its waiter owns it.
+        if let Ok(mut g) = self.state.lock() {
+            if spawn_res.is_ok() {
+                g.active_fg_waits += 1;
+            }
+            g.in_flight_spawns = g.in_flight_spawns.saturating_sub(1);
+            if g.in_flight_spawns == 0 {
+                self.spawn_cv.notify_all();
             }
         }
 
-        let mut child = spawn_res.map_err(|e| (500, format!("spawn {:?}: {}", req.command[0], e)))?;
+        let child = spawn_res.map_err(|e| (500, format!("spawn {:?}: {}", req.command[0], e)))?;
+        self.supervise_child(req, child, start, started_unix_ms)
+    }
+
+    fn supervise_child(
+        self: &Arc<Self>,
+        req: ExecRequest,
+        mut child: Child,
+        start: Instant,
+        started_unix_ms: i64,
+    ) -> Result<ExecResponse, (u16, String)> {
         let pid = child.id();
 
         let stdin_writer = if !req.stdin.is_empty() {
@@ -534,6 +549,7 @@ impl KtdService {
                         started_at_unix_ms: started_unix_ms,
                         running: true,
                         exit_code: 0,
+                        timed_out: false,
                     },
                 );
                 g.process_outputs.insert(
@@ -576,14 +592,14 @@ impl KtdService {
             if let Ok(mut g) = self.state.lock() {
                 g.process_children.insert(pid, Arc::clone(&child));
             }
+            self.leave_foreground_wait();
             let svc = Arc::clone(self);
             std::thread::spawn(move || {
-                let code = child
-                    .lock()
-                    .ok()
-                    .and_then(|mut child| child.wait().ok())
-                    .and_then(|s| s.code())
-                    .unwrap_or(-1);
+                let (code, timed_out) = poll_child(&child, start, req.timeout_ms)
+                    .unwrap_or_else(|e| {
+                        eprintln!("wait for process {pid}: {e}");
+                        (-1, false)
+                    });
                 if let Some(reader) = stdout_reader {
                     let _ = reader.join();
                 }
@@ -594,6 +610,7 @@ impl KtdService {
                     if let Some(info) = g.procs.get_mut(&pid) {
                         info.running = false;
                         info.exit_code = code;
+                        info.timed_out = timed_out;
                     }
                     g.process_children.remove(&pid);
                 }
@@ -606,10 +623,6 @@ impl KtdService {
                 duration_ms: start.elapsed().as_millis() as i64,
                 timed_out: false,
             });
-        }
-
-        if let Ok(mut g) = self.state.lock() {
-            g.active_fg_waits += 1;
         }
 
         let stdout_reader = child.stdout.take().map(|mut out_pipe| {
@@ -627,26 +640,11 @@ impl KtdService {
             })
         });
 
-        let mut timed_out = false;
-        if req.timeout_ms > 0 {
-            let deadline = Instant::now() + Duration::from_millis(req.timeout_ms as u64);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) => {
-                        if Instant::now() >= deadline {
-                            terminate_child_group(&mut child);
-                            timed_out = true;
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-
-        let wait_res = child.wait();
+        let wait_res = if req.timeout_ms > 0 {
+            poll_child(&Mutex::new(child), start, req.timeout_ms)
+        } else {
+            child.wait().map(|status| (exit_code(status), false))
+        };
         if let Some(writer) = stdin_writer {
             let _ = writer.join();
         }
@@ -656,28 +654,17 @@ impl KtdService {
         let stderr_bytes = stderr_reader
             .and_then(|reader| reader.join().ok())
             .unwrap_or_default();
-        if let Ok(mut g) = self.state.lock() {
-            g.active_fg_waits = g.active_fg_waits.saturating_sub(1);
-        }
-
-        let exit_code = if timed_out {
-            124
-        } else {
-            match wait_res {
-                Ok(st) => st.code().unwrap_or(0),
-                // Graceful fallback if PID-1 reaper already collected the exited child (`ECHILD` = 10).
-                Err(e) if e.raw_os_error() == Some(10) => 0,
-                Err(e) => return Err((500, format!("wait child {}: {}", pid, e))),
-            }
-        };
-
+        self.leave_foreground_wait();
+        let (exit_code, timed_out) = wait_res.as_ref().copied().unwrap_or((-1, false));
         if let Ok(mut g) = self.state.lock() {
             if let Some(info) = g.procs.get_mut(&pid) {
                 info.running = false;
                 info.exit_code = exit_code;
+                info.timed_out = timed_out;
             }
         }
 
+        wait_res.map_err(|e| (500, format!("wait child {pid}: {e}")))?;
         Ok(ExecResponse {
             pid,
             exit_code,
@@ -723,7 +710,7 @@ impl KtdService {
                 stderr_offset = stderr.len();
             }
             if !info.running && stdout_offset >= stdout.len() && stderr_offset >= stderr.len() {
-                write_chunked_json(stream, serde_json::json!({"type":"exit","exitCode":info.exit_code}))?;
+                write_chunked_json(stream, serde_json::json!({"type":"exit","exitCode":info.exit_code,"timedOut":info.timed_out}))?;
                 stream.write_all(b"0\r\n\r\n")?;
                 stream.flush()?;
                 return Ok(());
@@ -746,6 +733,43 @@ impl KtdService {
             }
             thread::sleep(Duration::from_millis(250));
         }
+    }
+}
+
+fn exit_code(status: ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return 128 + signal;
+        }
+    }
+    status.code().unwrap_or(-1)
+}
+
+// Both the waiter and kill_process may inspect the child. Never sleep or
+// perform a blocking wait while holding the handle needed for cancellation.
+fn poll_child(child: &Mutex<Child>, start: Instant, timeout_ms: i64) -> std::io::Result<(i32, bool)> {
+    let timeout = (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms as u64));
+    let mut timed_out = false;
+    let mut interval = Duration::from_millis(5);
+    loop {
+        {
+            let mut child = child.lock().map_err(|_| std::io::Error::other("poisoned process lock"))?;
+            if let Some(status) = child.try_wait()? {
+                return Ok(if timed_out { (124, true) } else { (exit_code(status), false) });
+            }
+            if !timed_out && timeout.is_some_and(|limit| start.elapsed() >= limit) {
+                terminate_child_group(&mut child);
+                timed_out = true;
+            }
+        }
+        let delay = match timeout {
+            Some(limit) if !timed_out => interval.min(limit.saturating_sub(start.elapsed())),
+            _ => interval,
+        };
+        thread::sleep(delay);
+        interval = (interval * 2).min(Duration::from_millis(100));
     }
 }
 
@@ -1477,5 +1501,87 @@ mod tests {
         assert!(result.timed_out);
         assert_eq!(result.exit_code, 124);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    // Exercise the production wait and cancellation paths with local child
+    // processes, independently of the guest's privileged spawn setup.
+    #[cfg(unix)]
+    fn supervise_test_command(script: &str, background: bool, timeout_ms: i64) -> (Arc<KtdService>, ExecResponse) {
+        use std::os::unix::process::CommandExt;
+
+        let svc = KtdService::new(KtdConfig {
+            version: String::new(),
+            sandbox_id: "test".into(),
+            bootstrap_token: String::new(),
+            initial_access_token: String::new(),
+            machine_id_path: String::new(),
+            workload_cgroup_dir: String::new(),
+            control_port: 0,
+        });
+        let req = ExecRequest {
+            command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            background,
+            timeout_ms,
+            ..Default::default()
+        };
+        let child = Command::new(&req.command[0])
+            .args(&req.command[1..])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn().unwrap();
+        svc.enter_foreground_wait();
+        let result = svc.supervise_child(req, child, Instant::now(), 0).unwrap();
+        (svc, result)
+    }
+
+    #[cfg(unix)]
+    fn wait_for_logs(svc: &KtdService, pid: u32) -> ProcessLogsResponse {
+        let start = Instant::now();
+        loop {
+            let logs = svc.process_logs(pid).unwrap();
+            if !logs.running {
+                return logs;
+            }
+            assert!(start.elapsed() < Duration::from_secs(2), "process still running");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn supervise_cancellation_does_not_block_on_waiter() {
+        let (svc, p) = supervise_test_command("sleep 5", true, 0);
+        thread::sleep(Duration::from_millis(80));
+        let start = Instant::now();
+        svc.kill_process(p.pid).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let logs = wait_for_logs(&svc, p.pid);
+        assert_eq!(logs.exit_code, 128 + libc::SIGKILL);
+        assert!(!logs.timed_out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn supervise_timeout_and_natural_exit_are_distinct() {
+        let (svc, p) = supervise_test_command("sleep 5", true, 50);
+        let logs = wait_for_logs(&svc, p.pid);
+        assert_eq!(logs.exit_code, 124);
+        assert!(logs.timed_out);
+        let (svc, p) = supervise_test_command("exit 124", true, 0);
+        let logs = wait_for_logs(&svc, p.pid);
+        assert_eq!(logs.exit_code, 124);
+        assert!(!logs.timed_out);
+        let (_, p) = supervise_test_command("sleep 5", false, 50);
+        assert_eq!(p.exit_code, 124);
+        assert!(p.timed_out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn supervise_reports_signal_exit() {
+        let (_, p) = supervise_test_command("kill -TERM $$", false, 0);
+        assert_eq!(p.exit_code, 128 + libc::SIGTERM);
+        assert!(!p.timed_out);
     }
 }

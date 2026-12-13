@@ -258,6 +258,8 @@ pub struct ProcessInfo {
     pub running: bool,
     #[serde(default)]
     pub exit_code: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,6 +271,8 @@ pub struct ProcessLogsResponse {
     pub output_truncated: bool,
     pub running: bool,
     pub exit_code: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
