@@ -126,9 +126,11 @@ class Client:
         self.timeout = timeout
         self.retries = retries
 
-    def _request(self, method: str, path: str, payload: Any | None = None) -> Any:
+    def _request(self, method: str, path: str, payload: Any | None = None, *, idempotency_key: str | None = None) -> Any:
         body = None if payload is None else json.dumps(payload).encode()
         headers = {"Content-Type": "application/json"}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         if self.tenant_token:
             headers["Authorization"] = f"Bearer {self.tenant_token}"
         return self._request_raw(self.base_url + path, method, body, headers)
@@ -174,7 +176,8 @@ class Client:
             response.close()
 
     def _request_raw(self, url: str, method: str, body: bytes | None, headers: dict[str, str], raw: bool = False) -> Any:
-        for attempt in range(self.retries + 1):
+        retries = max(0, self.retries) if method == "GET" or "Idempotency-Key" in headers else 0
+        for attempt in range(retries + 1):
             request = urllib.request.Request(url, body, headers, method=method)
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
@@ -182,7 +185,7 @@ class Client:
                     return data if raw else json.loads(data) if data else None
             except urllib.error.HTTPError as error:
                 data = error.read()
-                if error.code >= 500 and attempt < self.retries:
+                if error.code >= 500 and attempt < retries:
                     time.sleep(0.1 * 2**attempt)
                     continue
                 try:
@@ -192,8 +195,9 @@ class Client:
                 detail = problem.get("error", data.decode(errors="replace"))
                 raise APIError(error.code, problem.get("code", ""), detail) from error
 
-    def create_sandbox(self, **options: Any) -> dict[str, Any]:
-        return self._request("POST", "/v1/sandboxes", _create_payload(None, options))
+    def create_sandbox(self, *, idempotency_key: str | None = None, **options: Any) -> dict[str, Any]:
+        return self._request("POST", "/v1/sandboxes", _create_payload(None, options),
+                             idempotency_key=idempotency_key or secrets.token_hex(16))
 
     def list_sandboxes(self, *, state: str = "", template_id: str = "", cursor: str = "", limit: int = 100) -> dict[str, Any]:
         query = urllib.parse.urlencode({k: v for k, v in {"state": state, "templateId": template_id, "cursor": cursor, "limit": limit}.items() if v})
@@ -218,7 +222,7 @@ class Client:
         seconds = max(1, math.ceil(timeout_ms / 1000))
         return self._request("POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/timeout", {"idleTimeoutSeconds": seconds})
 
-    def fork(self, sandbox_id: str, *, count: int = 0, env_vars: dict[str, str] | None = None, children: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    def fork(self, sandbox_id: str, *, count: int = 0, env_vars: dict[str, str] | None = None, children: list[dict[str, Any]] | None = None, idempotency_key: str | None = None) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {}
         if count > 0:
             payload["count"] = count
@@ -230,7 +234,8 @@ class Client:
                 if "egress_policy" in child:
                     child["egressPolicy"] = child.pop("egress_policy")
             payload["children"] = configs
-        return self._request("POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork", payload)
+        return self._request("POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork", payload,
+                             idempotency_key=idempotency_key or secrets.token_hex(16))
 
     def signed_file_url(self, sandbox_id: str, path: str, operation: str, expires_in_seconds: int = 300) -> dict[str, Any]:
         return self._request(

@@ -37,3 +37,9 @@ Lifecycle requests use the API endpoint and guest commands and files use the Gat
 The resource SDK sends `X-Kontinue-Sandbox-ID` and `X-Kontinue-Token` to the Gateway for guest operations. File transfer supports text and bytes, directory operations, metadata, signed upload URLs, and signed download URLs. Command callbacks consume the existing NDJSON process log stream.
 
 Interactive PTY sessions use `sandbox.pty.create()` with `sendInput`, `resize`, `wait`, `kill`, and `connect(pid)`. PTY sessions emit natural process exit codes and survive temporary WebSocket disconnects. Browser WebSocket clients authenticate through the `kontinue-auth` WebSocket subprotocol, while Python and Go clients send the sandbox headers directly.
+
+## Retries and fork volumes
+
+Create and fork calls generate a fresh `Idempotency-Key` per operation and reuse it on retries. To retry across calls, pass the same key and options to Go's `CreateSandboxWithKey` or `ForkWithKey`, Python's `create_sandbox` or `fork` with `idempotency_key=`, or TypeScript's `createSandbox(options, key)` or `fork(id, options, key)`. The clients also retry GET requests. Writes without an idempotency key are sent once.
+
+Omit a fork child's `volumes` to inherit the parent's mounts. Pass an empty array (a non-nil empty slice in Go) to detach all mounts, or supply a replacement list.

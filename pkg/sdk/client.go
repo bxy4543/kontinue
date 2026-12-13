@@ -4,6 +4,7 @@ package sdk
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -124,7 +125,7 @@ type ForkChildOptions struct {
 	IdleTimeoutSeconds *int64                 `json:"idleTimeoutSeconds,omitempty"`
 	CPUMillis          *int64                 `json:"cpuMillis,omitempty"`
 	MemoryBytes        *int64                 `json:"memoryBytes,omitempty"`
-	Volumes            []protocol.VolumeMount `json:"volumes,omitempty"`
+	Volumes            []protocol.VolumeMount `json:"volumes,omitzero"`
 }
 
 type ForkRequest struct {
@@ -181,6 +182,10 @@ func (c *Client) attachSandbox(sandbox *Sandbox) *Sandbox {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
+	return c.doJSONWithKey(ctx, method, path, "", in, out)
+}
+
+func (c *Client) doJSONWithKey(ctx context.Context, method, path, key string, in, out any) error {
 	var body []byte
 	var err error
 	if in != nil {
@@ -190,7 +195,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		}
 	}
 	maxRetries := c.MaxRetries
-	if maxRetries < 0 {
+	if maxRetries < 0 || (method != http.MethodGet && key == "") {
 		maxRetries = 0
 	}
 	for attempt := 0; ; attempt++ {
@@ -199,6 +204,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set(protocol.HeaderIdempotencyKey, key)
+		}
 		if c.TenantToken != "" {
 			req.Header.Set("Authorization", "Bearer "+c.TenantToken)
 		}
@@ -251,8 +259,13 @@ func waitRetry(ctx context.Context, attempt int) error {
 }
 
 func (c *Client) CreateSandbox(ctx context.Context, request any) (*Sandbox, error) {
+	return c.CreateSandboxWithKey(ctx, request, rand.Text())
+}
+
+// CreateSandboxWithKey lets callers resume the same creation across SDK calls.
+func (c *Client) CreateSandboxWithKey(ctx context.Context, request any, key string) (*Sandbox, error) {
 	var out Sandbox
-	err := c.doJSON(ctx, http.MethodPost, "/v1/sandboxes", request, &out)
+	err := c.doJSONWithKey(ctx, http.MethodPost, "/v1/sandboxes", key, request, &out)
 	return c.attachSandbox(&out), err
 }
 func (c *Client) ListSandboxes(ctx context.Context, state, templateID, cursor string, limit int) (*SandboxPage, error) {
@@ -288,9 +301,14 @@ func (c *Client) CreateSnapshot(ctx context.Context, sandboxID string) (*Snapsho
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/sandboxes/"+urlQueryEscape(sandboxID)+"/snapshots", nil, &out)
 }
 func (c *Client) Fork(ctx context.Context, sandboxID string, request ForkRequest) ([]ForkChildResult, error) {
+	return c.ForkWithKey(ctx, sandboxID, request, rand.Text())
+}
+
+// ForkWithKey reuses the same branch identities when the key is replayed.
+func (c *Client) ForkWithKey(ctx context.Context, sandboxID string, request ForkRequest, key string) ([]ForkChildResult, error) {
 	var raw json.RawMessage
 	path := "/v1/sandboxes/" + urlQueryEscape(sandboxID) + "/fork"
-	if err := c.doJSON(ctx, http.MethodPost, path, request, &raw); err != nil {
+	if err := c.doJSONWithKey(ctx, http.MethodPost, path, key, request, &raw); err != nil {
 		return nil, err
 	}
 	var results []ForkChildResult

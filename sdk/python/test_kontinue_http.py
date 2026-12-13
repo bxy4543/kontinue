@@ -17,3 +17,27 @@ class HTTPMethodTest(TestCase):
         client.delete_template("tpl")
         methods = [call.args[0].get_method() for call in open_request.call_args_list]
         self.assertEqual(methods, ["POST", "POST", "POST", "DELETE", "DELETE"])
+
+    @patch("urllib.request.urlopen")
+    def test_retry_only_keyed_writes(self, open_request):
+        from urllib.error import HTTPError
+        from unittest.mock import MagicMock
+
+        from sdk.python.kontinue import APIError
+
+        client = Client(retries=1)
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"{}"
+        keys = []
+        for call in (client.create_sandbox, lambda: client.fork("box")):
+            open_request.side_effect = [HTTPError("", 503, "busy", {}, None), response]
+            call()
+            first, second = [args.args[0] for args in open_request.call_args_list[-2:]]
+            key = first.get_header("Idempotency-key")
+            self.assertTrue(key)
+            self.assertEqual(key, second.get_header("Idempotency-key"))
+            keys.append(key)
+        self.assertNotEqual(*keys)
+        open_request.side_effect = [HTTPError("", 503, "busy", {}, None), response]
+        with self.assertRaises(APIError):
+            client.snapshot("box")

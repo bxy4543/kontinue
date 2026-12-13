@@ -3,9 +3,11 @@ package apiserver
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,5 +62,50 @@ func TestVolumeAPIRejectsInvalidAndForeignMountsBeforePlacement(t *testing.T) {
 	mounts, err := s.runtimeVolumeMounts(ctx, parent)
 	if err != nil || mounts[0].VolumeID != volume.StorageID || !mounts[0].ReadOnly || parent.Volumes[0].VolumeID != volume.VolumeID {
 		t.Fatalf("incorrect runtime/public volume projection: %v, %v", mounts, err)
+	}
+}
+
+func TestPendingForkPreservesExplicitEmptyVolumes(t *testing.T) {
+	ctx := t.Context()
+	meta := store.NewMemoryMetadataStore()
+	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog()})
+	defer s.Close()
+	for _, id := range []string{"parent-volume", "child-volume"} {
+		if err := meta.CreateVolume(ctx, &store.VolumeRecord{VolumeID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap", Kind: protocol.SnapshotKindSessionSuspend}); err != nil {
+		t.Fatal(err)
+	}
+	fork := &store.PendingFork{
+		ForkReceipt: store.ForkReceipt{OperationID: "op", ChildIDs: []string{"inherit", "clear", "override"}},
+		SnapshotID:  "snap", Children: []store.ForkChildConfig{
+			{}, {Volumes: []protocol.VolumeMount{}}, {Volumes: []protocol.VolumeMount{{VolumeID: "child-volume", MountPath: "/other"}}},
+		},
+	}
+	// Round-trip the JSON stored by PostgreSQL before the reconciler takes over.
+	raw, err := json.Marshal(fork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &store.SandboxRecord{SandboxID: "parent", State: store.SandboxStateSuspended, ActiveSnapshotID: "snap", Volumes: []protocol.VolumeMount{{VolumeID: "parent-volume", MountPath: "/work"}}}
+	if err := json.Unmarshal(raw, &parent.PendingFork); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.CreateSandbox(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.prepareFork(ctx, "parent", nil, "op"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string][]protocol.VolumeMount{"inherit": parent.Volumes, "clear": {}, "override": fork.Children[2].Volumes} {
+		child, err := meta.GetSandbox(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(child.Volumes, want) {
+			t.Errorf("%s: got %v, want %v", id, child.Volumes, want)
+		}
 	}
 }

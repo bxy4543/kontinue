@@ -119,3 +119,27 @@ func TestSandboxCreateAndForkSendEgressPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestForkRetriesWithStableKeyAndExplicitEmptyVolumes(t *testing.T) {
+	var keys []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get(protocol.HeaderIdempotencyKey))
+		var body ForkRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Children) != 2 || body.Children[0].Volumes != nil || body.Children[1].Volumes == nil {
+			t.Errorf("fork payload: %+v, %v", body, err)
+		}
+		if len(keys) == 1 {
+			w.WriteHeader(503)
+			return
+		}
+		io.WriteString(w, "[]")
+	}))
+	defer server.Close()
+	c := NewClient(server.URL, "")
+	if _, err := c.Fork(t.Context(), "parent", ForkRequest{Children: []ForkChildOptions{{}, {Volumes: []protocol.VolumeMount{}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("keys: %q", keys)
+	}
+}

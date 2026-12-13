@@ -153,7 +153,7 @@ type ForkChildConfig struct {
 	IdleTimeoutSeconds *int64                 `json:"idleTimeoutSeconds,omitempty"`
 	CPUMillis          *int64                 `json:"cpuMillis,omitempty"`
 	MemoryBytes        *int64                 `json:"memoryBytes,omitempty"`
-	Volumes            []protocol.VolumeMount `json:"volumes,omitempty"`
+	Volumes            []protocol.VolumeMount `json:"volumes,omitzero"`
 }
 
 type PendingFork struct {
