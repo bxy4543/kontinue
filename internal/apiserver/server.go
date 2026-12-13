@@ -1769,6 +1769,14 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 			return
 		}
 	}
+	// The node serializes release with capture. Only after release is
+	// confirmed can we drop the GC barrier, including on legacy failed rows.
+	if err := s.retireFailedCaptures(ctx, current); err != nil {
+		log.Printf("retire failed captures %s: %v", current.SandboxID, err)
+		return
+	}
+	current.PendingSnapshotID = ""
+	current.PendingFork = nil
 	current.PendingPlacement = nil
 	current.CurrentNodeID = ""
 	current.CurrentSlotID = ""
@@ -1779,6 +1787,29 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 	if err := s.cfg.Meta.SaveSandbox(ctx, current); err != nil {
 		log.Printf("persist released failed sandbox %s: %v", current.SandboxID, err)
 	}
+}
+
+func (s *Server) retireFailedCaptures(ctx context.Context, sb *store.SandboxRecord) error {
+	retire := func(id string, kind protocol.SnapshotKind) error {
+		if id == "" || id == sb.ActiveSnapshotID {
+			return nil
+		}
+		_, err := s.capturedSnapshot(ctx, id, sb.TenantID, sb.SandboxID, sb.BootstrapToken, kind)
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrSnapshotExists) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return s.cfg.Meta.MarkSnapshotSuperseded(ctx, id)
+	}
+	if err := retire(sb.PendingSnapshotID, protocol.SnapshotKindSessionSuspend); err != nil {
+		return err
+	}
+	if sb.PendingFork != nil {
+		return retire(sb.PendingFork.SnapshotID, protocol.SnapshotKindLiveFork)
+	}
+	return nil
 }
 
 func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRecord) bool {

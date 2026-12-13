@@ -251,3 +251,46 @@ func TestRestorePinsSnapshotBeforeGCRechecksReachability(t *testing.T) {
 		}
 	})
 }
+
+func TestFailedCaptureBlocksGCUntilRelease(t *testing.T) {
+	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
+		ctx := t.Context()
+		s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog()})
+		defer s.Close()
+		for _, kind := range []protocol.SnapshotKind{protocol.SnapshotKindSessionSuspend, protocol.SnapshotKindLiveFork} {
+			id := "failed-" + randHex(6)
+			box := &store.SandboxRecord{SandboxID: id, TenantID: "one", ExecutionID: 1, LifecycleID: "life", State: store.SandboxStateFailed, CurrentSlotID: "unreleased"}
+			capture := store.SnapshotCapture{SourceID: id, SnapshotID: id + "-pending", SlotID: box.CurrentSlotID, ExecutionID: 1, LifecycleID: "life", TenantID: "one", Kind: kind}
+			if kind == protocol.SnapshotKindLiveFork {
+				box.PendingFork = &store.PendingFork{SnapshotID: capture.SnapshotID}
+			} else {
+				box.PendingSnapshotID = capture.SnapshotID
+			}
+			if err := meta.CreateSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			defer meta.DeleteSandbox(ctx, id)
+			if _, err := meta.ClaimSnapshot(ctx, capture); err != nil {
+				t.Fatal(err)
+			}
+			s.reconcileFailed(ctx, box)
+			if pending, err := meta.UnpublishedSnapshot(ctx); err != nil || pending != capture.SnapshotID {
+				t.Fatalf("lost barrier before release: %q %v", pending, err)
+			}
+
+			// A previous controller already released the slot, but left the intent behind.
+			box.CurrentSlotID = ""
+			if err := meta.SaveSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			s.RunEvictionAndGCSweep(ctx)
+			if pending, err := meta.UnpublishedSnapshot(ctx); err != nil || pending != "" {
+				t.Fatalf("stale barrier after release: %q %v", pending, err)
+			}
+			snap := &store.SnapshotRecord{TenantID: "one", SourceSandboxID: id, SnapshotID: capture.SnapshotID, Kind: kind}
+			if err := meta.PublishSnapshot(ctx, capture, snap, nil); !errors.Is(err, store.ErrStaleExecutionFence) {
+				t.Fatalf("late publication: %v", err)
+			}
+		}
+	})
+}

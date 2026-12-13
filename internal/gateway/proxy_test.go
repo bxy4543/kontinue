@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,5 +199,35 @@ func publishTestRoute(t *testing.T, catalog store.RuntimeCatalog, route protocol
 	}
 	if err := catalog.PublishRoute(t.Context(), route); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLocalSDKApplicationURL(t *testing.T) {
+	const token = "access"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/files/a%2Fb?q=1" || r.Header.Get(protocol.HeaderKontinueToken) != "" {
+			t.Errorf("upstream URL or headers: %v %v", r.URL, r.Header)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	addr := backend.Listener.Addr().(*net.TCPAddr)
+	catalog := store.NewMemoryRuntimeCatalog()
+	publishTestRoute(t, catalog, protocol.RouteRecord{SandboxID: "box-1", ExecutionID: 1, PodIP: addr.IP.String(), AccessDigest: protocol.AccessDigest(token)})
+	g := NewGateway(Config{Catalog: catalog, BaseDomain: "preview.example"})
+	for _, host := range []string{"localhost:18080", "127.0.0.1:18080"} {
+		url := "http://" + host + "/" + strconv.Itoa(addr.Port) + "-box-1"
+		for _, tc := range []struct {
+			suffix string
+			want   int
+		}{{"/files/a%2Fb?q=1", 204}, {"/internal/health", 404}} {
+			r := httptest.NewRequest("GET", url+tc.suffix, nil)
+			r.Header.Set(protocol.HeaderKontinueToken, token)
+			w := httptest.NewRecorder()
+			g.Handler().ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("%s: %d %s", r.URL, w.Code, w.Body.String())
+			}
+		}
 	}
 }

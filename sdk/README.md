@@ -43,3 +43,11 @@ Interactive PTY sessions use `sandbox.pty.create()` with `sendInput`, `resize`, 
 Create and fork calls generate a fresh `Idempotency-Key` per operation and reuse it on retries. To retry across calls, pass the same key and options to Go's `CreateSandboxWithKey` or `ForkWithKey`, Python's `create_sandbox` or `fork` with `idempotency_key=`, or TypeScript's `createSandbox(options, key)` or `fork(id, options, key)`. The clients also retry GET requests. Writes without an idempotency key are sent once.
 
 Omit a fork child's `volumes` to inherit the parent's mounts. Pass an empty array (a non-nil empty slice in Go) to detach all mounts, or supply a replacement list.
+
+## Local previews and timeouts
+
+With a Gateway at `http://127.0.0.1:18080` or `http://localhost:18080`, the SDK's host helper returns a URL such as `http://localhost:18080/8088-sbx-1`. Append the application path and send `X-Kontinue-Token`. The Gateway removes the local routing prefix before forwarding the request.
+
+A command that reaches its time limit returns exit code 124 and sets `timedOut` (Python `timed_out`), including when output callbacks are enabled. A command terminated by a Unix signal reports 128 plus the signal number.
+
+Template warmup has a 120-second guest budget. Set the caller's HTTP timeout long enough for provisioning, warmup and capture. For example, use `Client(timeout=240)` in Python or set the Go SDK client's `HTTPClient.Timeout` to `4 * time.Minute`. Shorter caller deadlines still cancel the request.
