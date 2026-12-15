@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-16",
+  "host": "Apple M6, 24 GiB, macOS arm64",
+  "cluster": "Kind, two arm64 workers, Kubernetes v1.37.0",
+  "summary": {
+    "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+    "seed": 42,
+    "device": "mps",
+    "data_sha256": "95e745b68d28c68c49c7a31ae280ed748cb7eefe29b350a6c66f3cef0db35731",
+    "held_out_waves": [
+      3,
+      7,
+      12,
+      18
+    ],
+    "base": {
+      "tasks": 24,
+      "executed": 0,
+      "correct_query": 0,
+      "correct_answer": 0
+    },
+    "sft": {
+      "tasks": 24,
+      "executed": 24,
+      "correct_query": 8,
+      "correct_answer": 8
+    },
+    "grpo": {
+      "tasks": 24,
+      "executed": 24,
+      "correct_query": 8,
+      "correct_answer": 8
+    },
+    "demonstrations": 96,
+    "sft_loss": 0.25921976069609326,
+    "sft_steps": 24,
+    "grpo_steps": 96,
+    "rollouts": 384,
+    "group_size": 4,
+    "groups_with_reward_variation": 12
+  },
+  "distinct_training_run_sandboxes": 552,
+  "adapter_sha256": {
+    "sft": "0919c8b7de86dd591348492d75132dc83047404838ca78adbd7d763ab102e1f0",
+    "grpo": "ba62901440aa84d0fef26c517e9117d09622489030b96aa181f480cc1a79d021"
+  },
+  "matching_replay_answers": 24,
+  "training_group": {
+    "question": "For wave 9 after a quiet period, report the fastest first-command latency.",
+    "candidates": [
+      {
+        "sql": "SELECT MAX(ms) FROM idle WHERE wave = 9;",
+        "observation": "154.833",
+        "answer": "154.833",
+        "reward": 0.25
+      },
+      {
+        "sql": "SELECT MAX(ms) FROM idle WHERE wave = 9;",
+        "observation": "154.833",
+        "answer": "154.833",
+        "reward": 0.25
+      },
+      {
+        "sql": "SELECT MIN(ms) FROM idle WHERE wave = 9;",
+        "observation": "109.108",
+        "answer": "109.108",
+        "reward": 1.0
+      },
+      {
+        "sql": "SELECT MAX(ms) FROM idle WHERE wave = 9;",
+        "observation": "154.833",
+        "answer": "154.833",
+        "reward": 0.25
+      }
+    ]
+  },
+  "held_out_example": {
+    "question": "For wave 3 after a quiet period, report the fastest first-command latency.",
+    "sft": {
+      "sql": "SELECT MAX(ms) FROM idle WHERE wave = 3;",
+      "observation": "206.934",
+      "answer": "206.934",
+      "reward": 0.25
+    },
+    "final": {
+      "sql": "SELECT MIN(ms) FROM idle WHERE wave = 3;",
+      "observation": "154.041",
+      "answer": "154.041",
+      "reward": 1.0
+    }
+  }
+}

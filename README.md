@@ -18,6 +18,8 @@ In a [two-worker Kind test](#benchmarks), 16 clients sent requests together as s
 
 Use the [Python or TypeScript SDK](sdk/README.md) or the [Go client](pkg/sdk) to run commands and move files. The Gateway also serves application ports and interactive terminals. The [lifecycle example](examples/demo_lifecycle.py) shows how to fork a sandbox and wake a suspended service with an HTTP request.
 
+The [TRL post-training example](examples/trl_sql_agent/README.md) trains a small agent to query Kontinue's latency measurements. Each candidate SQL query runs in a fresh sandbox restored from a running SQLite service. The trainer uses the result to score the agent's answer.
+
 ## Architecture
 
 A client keeps the same sandbox ID across suspend and resume. The worker, Pod and IP can all change. Two services make that possible. The **API Server** decides where each sandbox runs and records its state. The **Gateway** uses the current route to send commands, files and application traffic to the right instance.

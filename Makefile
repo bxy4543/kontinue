@@ -78,6 +78,7 @@ endif
 
 test-sdk:
 	python3 -m unittest discover -s sdk/python
+	PYTHONPATH=sdk/python python3 -m unittest discover -s examples/trl_sql_agent
 	python3 -m unittest discover -s benchmark
 	python3 -m unittest discover -s benchmark/handoff
 	npm --prefix sdk/typescript test
