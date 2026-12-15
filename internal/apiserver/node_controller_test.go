@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,10 +27,15 @@ type poolTestServer struct {
 	policies  []api.SandboxPool
 	lists     int
 	pods      corev1.PodList
-	onPodList func()
+	onPodList func(context.Context)
 }
 
 func newPoolTest(t *testing.T) (*CarrierPoolReplenisher, *poolTestServer) {
+	t.Helper()
+	return newPoolTestInNamespace(t, "pool", "pool")
+}
+
+func newPoolTestInNamespace(t *testing.T, configured, expected string) (*CarrierPoolReplenisher, *poolTestServer) {
 	t.Helper()
 	catalog := store.NewMemoryRuntimeCatalog()
 	if err := catalog.UpsertNodeHeartbeat(t.Context(), protocol.NodeHeartbeat{NodeID: "worker"}, time.Minute); err != nil {
@@ -44,7 +50,7 @@ func newPoolTest(t *testing.T) (*CarrierPoolReplenisher, *poolTestServer) {
 		w.Header().Set("Content-Type", "application/json")
 		out := json.NewEncoder(w)
 		switch r.Method + " " + r.URL.Path {
-		case "GET /apis/kontinue.sh/v1alpha1/namespaces/pool/sandboxpools":
+		case "GET /apis/kontinue.sh/v1alpha1/namespaces/" + expected + "/sandboxpools":
 			f.lists++
 			w.WriteHeader(f.status)
 			if f.status == http.StatusOK {
@@ -56,14 +62,14 @@ func newPoolTest(t *testing.T) (*CarrierPoolReplenisher, *poolTestServer) {
 				return
 			}
 			_ = out.Encode(metav1.APIResourceList{GroupVersion: api.GroupVersion.String()})
-		case "GET /api/v1/nodes/worker":
+		case "GET /api/v1/nodes/worker", "GET /api/v1/nodes/worker2":
 			_ = out.Encode(f.node)
-		case "GET /api/v1/namespaces/pool/pods":
+		case "GET /api/v1/namespaces/" + expected + "/pods":
 			if f.onPodList != nil {
-				f.onPodList()
+				f.onPodList(r.Context())
 			}
 			_ = out.Encode(f.pods)
-		case "POST /api/v1/namespaces/pool/pods":
+		case "POST /api/v1/namespaces/" + expected + "/pods":
 			var pod corev1.Pod
 			if err := json.NewDecoder(r.Body).Decode(&pod); err != nil {
 				t.Error(err)
@@ -80,9 +86,9 @@ func newPoolTest(t *testing.T) (*CarrierPoolReplenisher, *poolTestServer) {
 	t.Cleanup(server.Close)
 	config := &rest.Config{Host: server.URL, QPS: 100, Burst: 100}
 	kube := kubernetes.NewForConfigOrDie(config)
-	pools := dynamic.NewForConfigOrDie(config).Resource(api.GroupVersion.WithResource("sandboxpools")).Namespace("pool")
+	pools := dynamic.NewForConfigOrDie(config).Resource(api.GroupVersion.WithResource("sandboxpools"))
 	cfg := ReplenisherConfig{
-		Namespace: "pool", Pools: pools, MinIdlePerNode: 2, IdleBurstBuffer: 1,
+		Namespace: configured, Pools: pools, MinIdlePerNode: 2, IdleBurstBuffer: 1,
 		// Allow the entire target to start in one sweep in policy tests.
 		IdleRefillLimit: 10, PollInterval: time.Minute,
 	}
@@ -196,7 +202,7 @@ func TestSandboxPoolHeartbeatExpiresDuringRefill(t *testing.T) {
 	r, f := newPoolTest(t)
 	f.mu.Lock()
 	f.policies = []api.SandboxPool{poolPolicy(1, nil)}
-	f.onPodList = func() {
+	f.onPodList = func(context.Context) {
 		if err := r.catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: "worker"}, -time.Second); err != nil {
 			t.Error(err)
 		}
@@ -212,4 +218,81 @@ func TestSandboxPoolHeartbeatExpiresDuringRefill(t *testing.T) {
 	}
 	r.reconcilePoolChanges(ctx, map[string]bool{"worker": true})
 	f.check(t, 1, 1)
+}
+
+func TestSandboxPoolEmptyNamespaceUsesDefaultForPoliciesAndPods(t *testing.T) {
+	r, f := newPoolTestInNamespace(t, "", "default")
+	f.mu.Lock()
+	f.policies = []api.SandboxPool{poolPolicy(1, nil)}
+	f.mu.Unlock()
+	r.reconcilePoolWatermarks(t.Context())
+	f.check(t, 1, 1)
+}
+
+func TestSandboxPoolExpiryDuringEventBatch(t *testing.T) {
+	ctx := t.Context()
+	r, f := newPoolTest(t)
+	if err := r.catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{NodeID: "worker2"}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.PollInterval = 250 * time.Millisecond
+	f.mu.Lock()
+	f.policies = []api.SandboxPool{poolPolicy(1, nil)}
+	f.onPodList = func(request context.Context) {
+		// Pause refill while the first node is still computing its deficit.
+		f.onPodList = nil
+		f.policies = []api.SandboxPool{poolPolicy(0, nil)}
+		select {
+		case <-request.Done():
+		case <-time.After(3 * time.Second):
+			t.Error("Pod list outlived the policy snapshot")
+		}
+	}
+	f.mu.Unlock()
+
+	pending := map[string]bool{"worker": true, "worker2": true}
+	r.reconcilePoolChanges(ctx, pending)
+	f.check(t, 1, 0)
+	if len(pending) != 2 {
+		t.Fatalf("interrupted batch lost pending nodes: %v", pending)
+	}
+	r.reconcilePoolChanges(ctx, pending)
+	f.check(t, 2, 0)
+	if len(pending) != 0 {
+		t.Fatalf("pending nodes after policy refresh: %v", pending)
+	}
+}
+
+// Model a policy change while a full sweep is waiting for the node list.
+type slowPoolCatalog struct {
+	store.RuntimeCatalog
+	onList func()
+}
+
+func (c slowPoolCatalog) ListHealthyNodes(ctx context.Context) ([]protocol.NodeHeartbeat, error) {
+	c.onList()
+	return c.RuntimeCatalog.ListHealthyNodes(ctx)
+}
+
+func TestSandboxPoolRefreshDuringSweep(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status, want int
+	}{
+		{name: "new target", status: http.StatusOK, want: 2},
+		{name: "refresh failed", status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, f := newPoolTest(t)
+			r.catalog = slowPoolCatalog{RuntimeCatalog: r.catalog, onList: func() {
+				// Expire the snapshot before any workers are launched.
+				r.policies.expires = time.Time{}
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.status, f.policies = tc.status, []api.SandboxPool{poolPolicy(2, nil)}
+			}}
+			r.reconcilePoolWatermarks(t.Context())
+			f.check(t, 2, tc.want)
+		})
+	}
 }

@@ -17,7 +17,8 @@ import (
 // The refill leader refreshes policies on every full sweep. Slot events can
 // arrive every 50 ms and reuse that result for at most one poll interval.
 // Cache failures too: an unreadable policy must never become a CLI fallback.
-// All accesses are serialized by refillMu. Workers only read the snapshot.
+// The refill leader owns the cache under refillMu. Workers receive a copy
+// with immutable specs so a slow sweep can refresh between nodes.
 type poolPolicyCache struct {
 	expires time.Time
 	specs   []api.SandboxPoolSpec
@@ -44,7 +45,9 @@ func (r *CarrierPoolReplenisher) poolPolicies(ctx context.Context) ([]api.Sandbo
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	list, err := r.cfg.Pools.List(ctx, metav1.ListOptions{})
+	// Use the same resolved namespace as the Pod client. An empty namespace
+	// on a dynamic client would list policies across the entire cluster.
+	list, err := r.cfg.Pools.Namespace(r.cfg.Namespace).List(ctx, metav1.ListOptions{})
 	// RBAC runs before routing. A pre-CRD installation may return 403
 	// even when the API version does not exist. Only fall back if discovery
 	// confirms absence, never when a policy may be hidden by permissions.
@@ -76,9 +79,14 @@ func (r *CarrierPoolReplenisher) poolPolicies(ctx context.Context) ([]api.Sandbo
 
 // Both the full sweep and slot events use the same per-node target. Only
 // unmatched workers inherit the CLI buffer. A matching zero is intentional.
-func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string) {
+func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, policies poolPolicyCache) {
+	// Bound even in-flight reads and waits for the Pod creation semaphore.
+	// A stale target must not authorize a new Pod after the snapshot expires.
+	ctx, cancel := context.WithDeadline(ctx, policies.expires)
+	defer cancel()
+
 	target := r.TargetIdlePerNode()
-	if len(r.policies.specs) > 0 {
+	if len(policies.specs) > 0 {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		node, err := r.kube.CoreV1().Nodes().Get(readCtx, id, metav1.GetOptions{})
 		cancel()
@@ -86,7 +94,7 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string) {
 			return
 		}
 		matched := false
-		for _, p := range r.policies.specs {
+		for _, p := range policies.specs {
 			if labels.SelectorFromSet(p.NodeSelector).Matches(labels.Set(node.Labels)) && (!matched || int(p.TargetIdlePerNode) > target) {
 				target = int(p.TargetIdlePerNode)
 				matched = true

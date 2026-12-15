@@ -138,7 +138,7 @@ func main() {
 	}
 
 	var kubeClient kubernetes.Interface
-	var pools dynamic.ResourceInterface
+	var pools dynamic.NamespaceableResourceInterface
 	if kCfg, kErr := rest.InClusterConfig(); kErr == nil {
 		kCfg.QPS = 200
 		kCfg.Burst = 400
@@ -152,7 +152,7 @@ func main() {
 			slog.Error("configure SandboxPool client", "error", err)
 			os.Exit(1)
 		}
-		pools = client.Resource(api.GroupVersion.WithResource("sandboxpools")).Namespace(*namespace)
+		pools = client.Resource(api.GroupVersion.WithResource("sandboxpools"))
 	} else if !errors.Is(kErr, rest.ErrNotInCluster) {
 		slog.Error("load Kubernetes service account", "error", kErr)
 		os.Exit(1)

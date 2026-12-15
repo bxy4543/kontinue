@@ -61,7 +61,12 @@ func (r *CarrierPoolReplenisher) reconcilePoolChanges(ctx context.Context, pendi
 	}
 	for node := range pending {
 		if _, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil {
-			r.reconcileNode(ctx, node)
+			r.reconcileNode(ctx, node, r.policies)
+		}
+		if !time.Now().Before(r.policies.expires) {
+			// Yield leadership and retry the interrupted node and remaining
+			// hints with a fresh snapshot on the next flush.
+			return
 		}
 		delete(pending, node)
 	}
@@ -84,9 +89,15 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 	nodeScans := make(chan struct{}, 16)
 	for _, n := range nodes {
 		nodeScans <- struct{}{}
+		// Waiting for a worker can outlast the current policy snapshot.
+		if !r.refreshPoolPolicies(ctx, false) {
+			<-nodeScans
+			break
+		}
+		policies := r.policies
 		wg.Go(func() {
 			defer func() { <-nodeScans }()
-			r.reconcileNode(ctx, n.NodeID)
+			r.reconcileNode(ctx, n.NodeID, policies)
 		})
 	}
 	wg.Wait()

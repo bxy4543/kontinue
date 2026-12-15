@@ -33,7 +33,7 @@ const DefaultIdleRefillLimit = 2
 const DefaultCarrierImage = "ghcr.io/lingdie/kontinue/carrier:dev"
 
 type ReplenisherConfig struct {
-	Pools            dynamic.ResourceInterface
+	Pools            dynamic.NamespaceableResourceInterface
 	Namespace        string
 	CarrierImage     string
 	RuntimeClassName string
