@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -31,6 +33,7 @@ const DefaultActiveRefillLimit = 2
 const DefaultCarrierImage = "ghcr.io/lingdie/kontinue/carrier:dev"
 
 type ReplenisherConfig struct {
+	Pools            dynamic.ResourceInterface
 	Namespace        string
 	CarrierImage     string
 	RuntimeClassName string
@@ -158,17 +161,18 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	policies, err := r.poolPolicies(ctx)
+	if err != nil {
+		log.Printf("skip Carrier refill: list SandboxPools: %v", err)
+		return
+	}
 	var wg sync.WaitGroup
 	nodeScans := make(chan struct{}, 16)
 	for _, n := range nodes {
-		idle, err := r.catalog.CountIdleSlots(ctx, n.NodeID, protocol.DefaultCarrierTier)
-		if err != nil || idle >= r.TargetIdlePerNode() {
-			continue
-		}
 		nodeScans <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-nodeScans }()
-			r.createSpares(ctx, n.NodeID, protocol.DefaultCarrierTier, r.TargetIdlePerNode()-idle, true)
+			r.reconcileNode(ctx, n.NodeID, policies)
 		})
 	}
 	wg.Wait()
@@ -269,21 +273,25 @@ func (r *CarrierPoolReplenisher) NodeAvailable(ctx context.Context, nodeID strin
 	if err != nil {
 		return false, status.Errorf(codes.Unavailable, "read Kubernetes worker eligibility: %v", err)
 	}
+	return carrierNodeEligible(node), nil
+}
+
+func carrierNodeEligible(node *corev1.Node) bool {
 	if node.DeletionTimestamp != nil || node.Spec.Unschedulable {
-		return false, nil
+		return false
 	}
 	toleration := carrierToleration()
 	for _, taint := range node.Spec.Taints {
 		if (taint.Effect == corev1.TaintEffectNoSchedule || taint.Effect == corev1.TaintEffectNoExecute) && !toleration.ToleratesTaint(&taint) {
-			return false, nil
+			return false
 		}
 	}
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady {
-			return condition.Status == corev1.ConditionTrue, nil
+			return condition.Status == corev1.ConditionTrue
 		}
 	}
-	return false, nil
+	return false
 }
 
 func carrierToleration() corev1.Toleration {

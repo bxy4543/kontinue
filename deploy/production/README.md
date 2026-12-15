@@ -118,3 +118,29 @@ Check that both replacements use the expected digest and that the controller rep
 For application previews, set `sandboxDomain` to the gateway’s public DNS name, for example `sandbox.example.com`. Point both the name and its wildcard at the gateway, provision TLS coverage for the names used at each hop, and preserve the original Host header when forwarding requests. A preview address such as `https://8000-build-17.sandbox.example.com` routes to port 8000 of sandbox `build-17` with its access token. With an empty domain, clients route by sandbox ID header or authenticated WebSocket subprotocol.
 
 Use a tenant credential to create, suspend and wake a guest through the deployed Services. The recovery drill checks its PID, memory, file ownership and permissions, and an existing signed link. By default the worker egress policy blocks new outbound connections. Set `worker.egressPolicy` to the site's allowed destinations as needed. [Guest verification](../../docs/DISASTER_RECOVERY.md) · [Carrier egress policy](../../docs/OPERATIONS.md#carrier-egress-on-kubernetes)
+
+## Optional warm pool policy
+
+Kind deployment and a fresh Helm install register the namespaced SandboxPool CRD.
+For upgrades, apply `kubectl apply -f deploy/production/crds/` and refresh
+`deploy/00-namespace-rbac.yaml` before rolling out the API. Helm skips CRD
+upgrades. Run `make generate-crds` after editing the Go API types.
+
+```sh
+kubectl apply -f examples/sandboxpool.yaml
+kubectl get sandboxpools -n kontinue-sandboxes
+kubectl get pods -n kontinue-sandboxes -o wide
+```
+
+Every five seconds the API leader reads policies in the Carrier namespace.
+The node controller considers workers with live heartbeats and checks readiness,
+cordons and taints before binding. All selector labels must match. Omit the
+selector to cover every eligible worker. The largest matching target wins for
+the shared default tier, including any burst buffer. Unmatched workers use
+the CLI minimum plus buffer. A missing CRD or deleting the last policy restores
+those defaults. Other list errors pause periodic refill until the next sweep.
+
+A target of zero pauses periodic refill on matching workers. Reducing a target
+lets surplus Pods drain through normal use. Policies neither evict running
+sandboxes nor restrict cold allocations or placement. Grant policy writes
+only to operators who can provision capacity.

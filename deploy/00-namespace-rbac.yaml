@@ -20,6 +20,9 @@ metadata:
   name: kontinue-carrier-manager
   namespace: kontinue-sandboxes
 rules:
+  - apiGroups: ["kontinue.sh"]
+    resources: ["sandboxpools"]
+    verbs: ["list"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "create", "delete"]
