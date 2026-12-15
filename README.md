@@ -8,7 +8,7 @@ Kontinue uses gVisor with `systrap` by default. You can run it on Linux VMs with
 
 Each worker keeps a **warm pool of Carrier Pods**. Kubernetes has already scheduled these generic Pods and assigned their IPs. A memory template holds the application state separately. By default, each create request from a template gets a Carrier and runs `runsc restore` to start its own copy of the application.
 
-In a [two-worker Kind test](#benchmarks), 16 concurrent clients used idle Carriers and locally cached templates. From create to the first successful command, **P95 was 163 ms** immediately after the Carrier pool refilled and **200 ms** when clients waited another 690 ms before sending requests. Both measurements include process restore.
+In a [two-worker Kind test](#benchmarks), 16 clients sent requests together as soon as the Carrier pool refilled. All requests used idle Carriers and locally cached templates. **P95 was 163 ms** from the start of sandbox creation to the first successful command, including process restore.
 
 ## Resume, fork or start from a template
 
@@ -103,16 +103,15 @@ Both tests start the clock **before the SDK sends the create request**. The comm
 | Client waits for | Concurrency | Succeeded | P50 (ms) | P95 (ms) | P99 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | First command, immediately after Carrier pool refill | 16 | 320/320 | 131.12 | 163.17 | 169.48 |
-| First command, 690 ms after Carrier pool refill | 16 | 320/320 | 166.67 | 199.69 | 205.56 |
 | First HTTP response, OpenSandbox M1 workload on Kontinue | 10 | 600/600 | 131.10 | 168.98 | 205.39 |
 
 On December 5, 2026, two Kind workers shared one Linux arm64 VM with 12 vCPUs and 11.7 GiB of memory. We used [Kontinue 339e1dc](https://github.com/lingdie/kontinue/commit/339e1dc71aa85f4b74a16fc6f1750b49c4513e9b), stock gVisor, Kind networking and local port forwarding. Every request used an idle Carrier Pod.
 
-Before each command burst, each worker had 20 idle Carriers and both template snapshots in its L1 memory cache. All 640 creates ran `runsc restore` after the request arrived. No application instances were restored ahead of time.
+Before each command burst, each worker had 20 idle Carriers and both template snapshots in its L1 memory cache. All 320 creates ran `runsc restore` after the request arrived. No application instances were restored ahead of time.
 
-The command test ran 20 bursts per condition. The HTTP row pools three rounds of 200 requests. Timings exclude warmup and waits between bursts. These runs measure warm startup on one host. Carrier pool exhaustion, remote snapshot reads and sustained load need separate measurements.
+The command test ran 20 bursts of 16 requests. The HTTP row pools three rounds of 200 requests. Timings exclude warmup and waits between bursts. These runs measure warm startup on one host. Carrier pool exhaustion, remote snapshot reads and sustained load need separate measurements.
 
-[Per-request timings and calculation](benchmark/README.md#december-2026-startup-latency) · [Repeat the command test](benchmark/handoff/README.md#repeat-the-stock-runtime-comparison) · [Repeat the HTTP test](benchmark/README.md#opensandbox-m1-workload)
+[Per-request timings and calculation](benchmark/README.md#december-2026-startup-latency) · [Repeat the command test](benchmark/handoff/README.md#repeat-the-command-test) · [Repeat the HTTP test](benchmark/README.md#opensandbox-m1-workload)
 
 ## Deploy on your cluster
 

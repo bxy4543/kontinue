@@ -1,4 +1,4 @@
-"""Run paired C16 bursts on a dedicated two-worker Kind deployment."""
+"""Run C16 bursts on a two-worker Kind cluster as soon as pools and templates are ready."""
 
 import argparse
 import base64
@@ -202,31 +202,26 @@ def run(args, stack):
         snapshots.add(info["goldenSnapshotId"])
     assert len(snapshots) == 2
     work = bench.Workload(cli, templates[0], prefix)
-    order = [False, True] * (args.pairs // 2)
-    random.Random(1616).shuffle(order)
-    for block, flip in enumerate([False, *order], start=-1):
+    for block in range(-1, args.waves):
         choices = templates * 8
         random.Random(900 + block).shuffle(choices)
-        for arm in ["idle", "now"] if flip else ["now", "idle"]:
-            pool = wait_full(k, nodes, snapshots)
-            if arm == "idle":
-                time.sleep(0.69)
-            try:
-                rows = burst(cli, work, choices)
-                spans = traces(api, nodes, token, {r["tid"] for r in rows})
-                wave = {
-                    "block": block,
-                    "arm": arm,
-                    "pool": pool,
-                    "rows": rows,
-                    "spans": spans,
-                }
-                assert len(list(split(wave))) == 16
-                out.write(json.dumps(wave) + "\n")
-                out.flush()
-                print(block, arm, round(sum(r["ready"] for r in rows) / 16, 2), flush=True)
-            finally:
-                work.cleanup()
+        pool = wait_full(k, nodes, snapshots)
+        try:
+            rows = burst(cli, work, choices)
+            spans = traces(api, nodes, token, {r["tid"] for r in rows})
+            wave = {
+                "block": block,
+                "arm": "now",
+                "pool": pool,
+                "rows": rows,
+                "spans": spans,
+            }
+            assert len(list(split(wave))) == 16
+            out.write(json.dumps(wave) + "\n")
+            out.flush()
+            print(block, round(sum(r["ready"] for r in rows) / 16, 2), flush=True)
+        finally:
+            work.cleanup()
     if work.audit():
         raise RuntimeError("Benchmark IDs still present")
     print("Verified deletion of", len(work.reserved), "sandboxes including warm-up")
@@ -236,9 +231,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cluster")
     parser.add_argument("out", type=Path)
-    parser.add_argument("--pairs", type=int, default=20)
+    parser.add_argument("--waves", type=int, default=20)
     args = parser.parse_args()
-    if not __debug__ or args.pairs < 2 or args.pairs % 2:
-        parser.error("Enable assertions and use a positive even pair count")
+    if not __debug__ or args.waves < 1:
+        parser.error("Enable assertions and use a positive wave count")
     with contextlib.ExitStack() as stack:
         run(args, stack)

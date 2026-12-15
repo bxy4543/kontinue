@@ -1,4 +1,4 @@
-"""Validate paired warm.py output and report SDK latency and stage durations."""
+"""Validate warm.py output and report SDK latency and stage durations."""
 
 import argparse
 import csv
@@ -8,13 +8,13 @@ from collections import Counter
 from pathlib import Path
 
 from audit import peak
-from report import paired, pct, waves
+from report import pct, waves
 from split import split, ts
 
 
-def measured(waves, pairs):
+def measured(waves, count: int):
     """Reject incomplete runs rather than dropping slow or incomplete waves."""
-    expected = {(block, arm) for block in range(-1, pairs) for arm in ("now", "idle")}
+    expected = {(block, "now") for block in range(-1, count)}
     ids = set()
     for wave in waves:
         key = wave["block"], wave["arm"]
@@ -82,50 +82,45 @@ def wave_summary(rows):
 
 def describe(rows):
     print("All durations in ms. Columns are mean, P50, P95, P99 and maximum.")
-    for arm in ("now", "idle"):
-        group = [r for r in rows if r["arm"] == arm]
-        print(arm, len(group), "requests", Counter(r["node"] for r in group))
-        for key in ("peak_worker", "peak_native"):
-            print(key, "waves", Counter({r["block"]: r[key] for r in group}.values()))
-        for key in (
-            "ready",
-            "api",
-            "command",
-            "to_worker",
-            "placement",
-            "gap",
-            "worker",
-            "queue",
-            "native",
-        ):
-            values = [r[key] for r in group]
-            print(
-                key,
-                *(
-                    round(x, 3)
-                    for x in (
-                        st.mean(values),
-                        pct(values, 50),
-                        pct(values, 95),
-                        pct(values, 99),
-                        max(values),
-                    )
-                ),
-            )
-    print("Paired means, difference, 95% interval and count of lower idle waves.")
-    print("Final four metrics use pooled percentiles or P90 minus P10 of wave maxima.")
-    paired(rows, "idle", len(rows) // 32, control="now")
+    print(len(rows), "requests", Counter(r["node"] for r in rows))
+    for key in ("peak_worker", "peak_native"):
+        print(key, "waves", Counter({r["block"]: r[key] for r in rows}.values()))
+    for key in (
+        "ready",
+        "api",
+        "command",
+        "to_worker",
+        "placement",
+        "gap",
+        "worker",
+        "queue",
+        "native",
+    ):
+        values = [r[key] for r in rows]
+        print(
+            key,
+            *(
+                round(x, 3)
+                for x in (
+                    st.mean(values),
+                    pct(values, 50),
+                    pct(values, 95),
+                    pct(values, 99),
+                    max(values),
+                )
+            ),
+        )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--pairs", type=int, default=20)
+    parser.add_argument("--waves", type=int, default=20)
     args = parser.parse_args()
-    if not __debug__ or args.pairs < 2 or args.pairs % 2:
-        parser.error("Enable assertions and use a positive even pair count")
+    if not __debug__ or args.waves < 1:
+        parser.error("Enable assertions and use a positive wave count")
     with (args.directory / "waves.jsonl").open() as f:
-        rows = list(measured(map(json.loads, f), args.pairs))
+        rows = list(measured(map(json.loads, f), args.waves))
     for name, records in [
         ("requests.csv", rows),
         ("waves.csv", list(wave_summary(rows))),

@@ -4,7 +4,7 @@ The [Carrier refill study](refill/README.md) compares cold starts with and witho
 
 The [development refactor comparison](review-20261205/README.md) measures first-command latency against `86c8b07` under consecutive bursts and with a full Carrier pool. It includes per-request timings and pool hit counts.
 
-The [December 2026 stock runtime baseline](handoff/kind-20261205.zh.md) covers 640 creates on a fresh two-worker Kind cluster. Each request used an idle Carrier Pod and restored a locally cached snapshot after the request arrived. First-command P95 was 163.17 ms immediately after the Carrier pool refilled and 199.69 ms with an additional 690 ms idle interval before each burst.
+The [December 2026 stock runtime baseline](handoff/kind-20261205.zh.md) includes 320 requests sent immediately after Carrier pool refill on a fresh two-worker Kind cluster. Each used an idle Carrier Pod and restored a locally cached snapshot after the request arrived. First-command P95 was 163.17 ms.
 
 Measure what a tenant waits for when creating, suspending, forking or waking a sandbox. The runner uses the repository's Python SDK against the lifecycle API and Gateway. It records each observation, including failures, and checks that the API returns HTTP 404 for every sandbox reserved by the run.
 
@@ -16,9 +16,9 @@ The [experimental Sentry build](gvisor/README.md) includes the optional schema a
 
 ## December 2026 startup latency
 
-The [timing samples](kind-20261205-ms.json) contain the 1,240 measured client latencies in milliseconds from the [README](../README.md#benchmarks). All measured requests succeeded. Both tests used services built from `339e1dc` and stock runsc `release-20261116.0` on two Kind workers sharing one arm64 VM. Each worker had 20 generic Carriers when fully replenished.
+The [timing samples](kind-20261205-ms.json) contain 1,240 client latencies in milliseconds, including the [README measurements](../README.md#benchmarks) and a historical control. All measured requests succeeded. Both tests used services built from `339e1dc` and stock runsc `release-20261116.0` on two Kind workers sharing one arm64 VM. Each worker had 20 generic Carriers when fully replenished.
 
-- `now` and `idle` contain the `ready` column from the [paired command test](handoff/README.md#repeat-the-stock-runtime-comparison), grouped by pair. Each inner array holds one burst of 16. Both arms waited for Carrier pool refill and local L1 templates. The idle arm waited another 690 ms before starting the timer. Both exclude one warmup burst.
+- `now` contains the first-command samples shown in the README. Each of the 20 bursts started as soon as both Carrier pools were full and both templates were in L1. The [current runner](handoff/README.md#repeat-the-command-test) uses this condition. The archived `idle` series contains a separate control recorded after a period of inactivity. Each array holds 16 requests. Both series exclude warmup.
 - `http` contains `first_ping_ms` from the [M1 profile](#opensandbox-m1-workload), grouped by round. Each inner array holds 200 attempts in waves of ten, excluding two warmups. All 600 allocations used the Carrier Pod pool. The timer includes the Gateway round trip to the guest HTTP listener.
 
 Run this from the repository root to recompute nearest-rank percentiles across requests in each condition. Pool the observations before taking percentiles so each request has equal weight.
