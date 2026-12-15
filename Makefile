@@ -133,3 +133,7 @@ bench-cold:
 bench-sustained:
 	@mkdir -p tmp
 	BENCH_MODE=sustained-qps BENCH_CONCURRENCY=$${BENCH_CONCURRENCY:-4} BENCH_DURATION_SEC=$${BENCH_DURATION_SEC:-6} python3 ./hack/benchmark_overflow.py
+
+.PHONY: generate-crds
+generate-crds:
+	$(GO) run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.20.1 object crd paths=./pkg/apis/kontinue/v1alpha1 output:crd:dir=deploy/production/crds

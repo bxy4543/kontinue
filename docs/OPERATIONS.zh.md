@@ -70,6 +70,16 @@ API、网关和工作节点通过 `GET /debug/traces` 提供运维链路查询�
 
 计算分位数时，先按 `le` 汇总各桶速率，再使用 `histogram_quantile`。进程重启会重置本地计数。请允许 Redis 在 `kt:pool:changed` 上发布和订阅消息，通知丢失时由周期巡检补偿。部署时同步更新 API、节点服务、Redis 目录格式和宿主机 shim。
 
+### 按节点设置 Carrier 热池容量
+
+升级 API 前，先安装 [SandboxPool CRD](../deploy/production/crds/kontinue.sh_sandboxpools.yaml) 并更新 [Carrier 管理角色](../deploy/00-namespace-rbac.yaml)。仅向负责容量管理的运维人员授予策略写权限。在 Carrier 所在命名空间应用[示例配置](../examples/sandboxpool.yaml) 后，每个匹配的工作节点会维持 8 个默认层级的空闲 Carrier。
+
+主副本每 5 秒在 Carrier Pod 所在的命名空间读取策略。省略 `--carrier-namespace` 或将其设为空字符串时，两者都使用 `default`。
+
+节点必须匹配选择器中的全部标签，省略选择器时匹配所有节点。多条策略命中时取最大目标值，该值已包含突发缓冲。未命中策略或未安装 CRD 时，目标值为 `--min-idle-slots` 加 `--idle-burst-buffer`。其他读取错误会暂停后台补池，直到策略刷新成功。策略缓存最多有效一个巡检周期。如果处理槽位事件时缓存过期，控制器会在刷新策略后重试未完成的节点。
+
+目标设为 0 会同时停止周期补池和事件补池。调低目标后，已有 Pod 会随使用自然消耗。冷分配和放置策略不受影响。正在启动的备用 Pod 计入目标，空闲和前台激活时的并发上限仍然有效。提交备用 Pod 前，控制器会检查 Kubernetes 节点状态和工作节点心跳。
+
 ## 文件签名 URL 的密钥轮换
 
 所有 API 副本须使用同一组签名密钥。设置 `KONTINUE_FILE_URL_KEYS_FILE` 指向挂载的 Secret 目录中的 JSON 字符串数组。第一把密钥为新 URL 签名，所有密钥都可用于验证上传与下载。文件缺失或无效时，签名文件传输、链接创建和就绪检查都会返回 HTTP 503。

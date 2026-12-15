@@ -40,36 +40,35 @@ func (r *CarrierPoolReplenisher) Start(ctx context.Context) {
 			case <-sweep.C:
 				r.reconcilePoolWatermarks(ctx)
 			case <-flush.C:
-				if len(pending) == 0 {
-					continue
+				if len(pending) > 0 {
+					r.reconcilePoolChanges(ctx, pending)
 				}
-				release, ok := r.tryRefill(ctx)
-				if !ok {
-					continue
-				}
-				for node := range pending {
-					if _, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil {
-						r.topUp(ctx, node)
-					}
-					delete(pending, node)
-				}
-				release()
 			}
 		}
 	}()
 }
 
-func (r *CarrierPoolReplenisher) topUp(ctx context.Context, node string) {
-	idle, err := r.catalog.CountIdleSlots(ctx, node, protocol.DefaultCarrierTier)
-	if err != nil {
+func (r *CarrierPoolReplenisher) reconcilePoolChanges(ctx context.Context, pending map[string]bool) {
+	release, ok := r.tryRefill(ctx)
+	if !ok {
 		return
 	}
-	below := idle < r.TargetIdlePerNode()
-	if d, err := r.catalog.ObserveDeficit(ctx, node, below); err == nil && d >= 0 {
-		r.refillTime.Observe(d)
+	defer release()
+	if !r.refreshPoolPolicies(ctx, false) {
+		// The next full sweep covers any dropped hints.
+		clear(pending)
+		return
 	}
-	if below {
-		r.createSpares(ctx, node, protocol.DefaultCarrierTier, 0, true)
+	for node := range pending {
+		if _, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil {
+			r.reconcileNode(ctx, node, r.policies)
+		}
+		if !time.Now().Before(r.policies.expires) {
+			// Yield leadership and retry the interrupted node and remaining
+			// hints with a fresh snapshot on the next flush.
+			return
+		}
+		delete(pending, node)
 	}
 }
 
@@ -79,6 +78,9 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 		return
 	}
 	defer release()
+	if !r.refreshPoolPolicies(ctx, true) {
+		return
+	}
 	nodes, err := r.catalog.ListHealthyNodes(ctx)
 	if err != nil {
 		return
@@ -87,9 +89,15 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 	nodeScans := make(chan struct{}, 16)
 	for _, n := range nodes {
 		nodeScans <- struct{}{}
+		// Waiting for a worker can outlast the current policy snapshot.
+		if !r.refreshPoolPolicies(ctx, false) {
+			<-nodeScans
+			break
+		}
+		policies := r.policies
 		wg.Go(func() {
 			defer func() { <-nodeScans }()
-			r.topUp(ctx, n.NodeID)
+			r.reconcileNode(ctx, n.NodeID, policies)
 		})
 	}
 	wg.Wait()
@@ -188,7 +196,9 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 		return
 	}
 	if watermarks {
-		count = r.TargetIdlePerNode() - state.idle - state.matching
+		// The caller supplied the absolute policy target. Recount after
+		// listing Pods so publication cannot leave a slot out of both totals.
+		count -= state.idle + state.matching
 	}
 	foreground := state.requests > 0 || state.dedicated
 	limit := r.cfg.IdleRefillLimit

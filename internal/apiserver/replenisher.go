@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -32,6 +33,7 @@ const DefaultIdleRefillLimit = 2
 const DefaultCarrierImage = "ghcr.io/lingdie/kontinue/carrier:dev"
 
 type ReplenisherConfig struct {
+	Pools            dynamic.NamespaceableResourceInterface
 	Namespace        string
 	CarrierImage     string
 	RuntimeClassName string
@@ -59,6 +61,7 @@ type CarrierPoolReplenisher struct {
 	// createSem bounds concurrent Pod creates so cold-burst storms do not stall CNI/PLEG.
 	createSem  chan struct{}
 	refillMu   sync.Mutex
+	policies   poolPolicyCache
 	refillTime telemetry.DurationHistogram
 }
 
@@ -151,21 +154,25 @@ func (r *CarrierPoolReplenisher) NodeAvailable(ctx context.Context, nodeID strin
 	if err != nil {
 		return false, status.Errorf(codes.Unavailable, "read Kubernetes worker eligibility: %v", err)
 	}
+	return carrierNodeEligible(node), nil
+}
+
+func carrierNodeEligible(node *corev1.Node) bool {
 	if node.DeletionTimestamp != nil || node.Spec.Unschedulable {
-		return false, nil
+		return false
 	}
 	toleration := carrierToleration()
 	for _, taint := range node.Spec.Taints {
 		if (taint.Effect == corev1.TaintEffectNoSchedule || taint.Effect == corev1.TaintEffectNoExecute) && !toleration.ToleratesTaint(&taint) {
-			return false, nil
+			return false
 		}
 	}
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady {
-			return condition.Status == corev1.ConditionTrue, nil
+			return condition.Status == corev1.ConditionTrue
 		}
 	}
-	return false, nil
+	return false
 }
 
 func carrierToleration() corev1.Toleration {
@@ -339,6 +346,15 @@ func (r *CarrierPoolReplenisher) createDirectBoundPod(ctx context.Context, nodeI
 	if !available {
 		retErr = store.ErrNoIdleCarrierSlot
 		return nil, retErr
+	}
+	// A worker can stop reporting while policy reads, the create semaphore
+	// or Kubernetes node checks are in flight. A Ready node alone cannot
+	// discover a spare. Dedicated requests keep their own placement fence.
+	if life == "" {
+		if _, err := r.catalog.GetNodeHeartbeat(ctx, nodeID); err != nil {
+			retErr = fmt.Errorf("recheck Carrier worker heartbeat: %w", err)
+			return nil, retErr
+		}
 	}
 	pod := newCarrierPod(r.cfg.Namespace, r.cfg.CarrierImage, nodeID, tier)
 	if life != "" {

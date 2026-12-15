@@ -15,8 +15,10 @@ import (
 	"github.com/kontinue-sh/kontinue/internal/config"
 	"github.com/kontinue-sh/kontinue/internal/noderpc"
 	"github.com/kontinue-sh/kontinue/internal/store"
+	api "github.com/kontinue-sh/kontinue/pkg/apis/kontinue/v1alpha1"
 	"github.com/kontinue-sh/kontinue/pkg/storage"
 	"github.com/kontinue-sh/kontinue/pkg/telemetry"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -136,6 +138,7 @@ func main() {
 	}
 
 	var kubeClient kubernetes.Interface
+	var pools dynamic.NamespaceableResourceInterface
 	if kCfg, kErr := rest.InClusterConfig(); kErr == nil {
 		kCfg.QPS = 200
 		kCfg.Burst = 400
@@ -144,12 +147,19 @@ func main() {
 			slog.Error("configure Kubernetes client", "error", err)
 			os.Exit(1)
 		}
+		client, err := dynamic.NewForConfig(kCfg)
+		if err != nil {
+			slog.Error("configure SandboxPool client", "error", err)
+			os.Exit(1)
+		}
+		pools = client.Resource(api.GroupVersion.WithResource("sandboxpools"))
 	} else if !errors.Is(kErr, rest.ErrNotInCluster) {
 		slog.Error("load Kubernetes service account", "error", kErr)
 		os.Exit(1)
 	}
 
 	replenisher := apiserver.NewCarrierPoolReplenisher(kubeClient, catalog, apiserver.ReplenisherConfig{
+		Pools:             pools,
 		Namespace:         *namespace,
 		CarrierImage:      *carrierImg,
 		Leader:            metaStore,

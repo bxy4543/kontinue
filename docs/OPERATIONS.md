@@ -70,6 +70,16 @@ Scrape `GET /debug/carrier-metrics` on each API and worker using the operator to
 
 For latency percentiles, sum bucket rates by `le` before applying `histogram_quantile`. Restarting a process resets its counters. Allow Redis publish and subscribe on `kt:pool:changed` for timely refill. A missed notification is repaired by the periodic sweep. Deploy API and workers together with the current Redis catalog format and install the matching host shim.
 
+### Per-node Carrier targets
+
+Install the [SandboxPool CRD](../deploy/production/crds/kontinue.sh_sandboxpools.yaml) and update the [Carrier manager role](../deploy/00-namespace-rbac.yaml) before upgrading the API. Grant policy writes only to capacity operators. Apply the [example](../examples/sandboxpool.yaml) in the Carrier namespace to keep eight idle default-tier Carriers on each matching worker.
+
+Every five seconds the leader reads policies in the same namespace as the Carrier Pods. Omitting `--carrier-namespace` or passing an empty string selects `default` for both.
+
+A worker must match every label in a selector. Omitting the selector matches all workers. The largest matching target includes the burst buffer. Workers without a match use `--min-idle-slots` plus `--idle-burst-buffer`, including when the CRD is absent. Other policy read failures pause background refill until a successful refresh. Cached policies expire after one sweep interval. If they expire during a batch of slot events, the controller retries unfinished nodes after refreshing the policies.
+
+Zero stops scheduled and event-driven top-ups. Lowering a target lets existing Pods drain through use. Cold allocations and placement stay independent. The controller counts starting spares against the target and respects both refill limits. Before submitting a spare it checks Kubernetes eligibility and the worker heartbeat.
+
 ## Signed file URL key rotation
 
 Give every API replica the same signing keys. Set `KONTINUE_FILE_URL_KEYS_FILE` to a JSON array of secret strings in a mounted Secret directory. The first entry signs new URLs and all entries verify downloads and uploads. A missing or invalid file makes signed transfers, link creation and readiness return HTTP 503.
