@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -95,7 +95,15 @@ func (d *GVisorSandboxDriver) inspectInstance(ctx context.Context, o ownership) 
 	if err := json.Unmarshal(data, &actual); err != nil {
 		return err
 	}
-	expected := bundleIdentity{ContainerID: o.ContainerID, SlotID: o.Slot.SlotID, PodUID: o.Slot.PodUID, SandboxID: o.SandboxID, ExecutionID: o.ExecutionID, LifecycleID: o.LifecycleID, ViewPath: o.ViewPath}
+	expected := bundleIdentity{
+		ContainerID: o.ContainerID,
+		SlotID:      o.Slot.SlotID,
+		PodUID:      o.Slot.PodUID,
+		SandboxID:   o.SandboxID,
+		ExecutionID: o.ExecutionID,
+		LifecycleID: o.LifecycleID,
+		ViewPath:    o.ViewPath,
+	}
 	if expected != actual {
 		return errWrongOwner
 	}
@@ -189,7 +197,7 @@ func (s *Service) reconcileUntilSettled(ctx context.Context, st *activeSlotState
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		log.Printf("reconcile slot %s: %v", st.Slot.SlotID, err)
+		slog.Warn("reconcile slot", "slot_id", st.Slot.SlotID, "error", err)
 		select {
 		case <-ctx.Done():
 			return
@@ -244,12 +252,7 @@ func (s *Service) reconcile(ctx context.Context, st *activeSlotState) error {
 		return err
 	}
 	if st.Phase == preparing {
-		result := st.Activation
-		if result == nil {
-			// Older journals recorded identity, but not the reply diagnostics.
-			result = &protocol.ActivateSlotResponse{SandboxID: st.SandboxID, ExecutionID: st.ExecutionID, ContainerID: st.ContainerID, PodIP: st.KtdEndpoint}
-		}
-		if err := s.commitActivation(st, result); err != nil {
+		if err := s.commitActivation(st, st.Activation); err != nil {
 			return err
 		}
 	}
@@ -259,7 +262,7 @@ func (s *Service) reconcile(ctx context.Context, st *activeSlotState) error {
 	if err := s.report(ctx, st, store.OwnerReady); err != nil {
 		return err
 	}
-	log.Printf("adopted slot %s sandbox %s generation %d runsc %s", st.Slot.SlotID, st.SandboxID, st.ExecutionID, st.ContainerID)
+	slog.Info("adopted slot", "slot_id", st.Slot.SlotID, "sandbox_id", st.SandboxID, "execution_id", st.ExecutionID, "container_id", st.ContainerID)
 	return nil
 }
 
@@ -298,6 +301,9 @@ func (s *Service) retryUnstartedMount(ctx context.Context, st *activeSlotState) 
 
 func (s *Service) checkRecoveredGuest(ctx context.Context, st *activeSlotState) error {
 	if st.Phase == preparing {
+		if st.Activation == nil || st.Activation.RestoreMode == "" {
+			return fmt.Errorf("%w: incomplete activation result", errInitUnconfirmed)
+		}
 		host, _, err := net.SplitHostPort(st.KtdEndpoint)
 		ip := net.ParseIP(st.Slot.PodIP)
 		if s.cfg.Carriers == nil || st.Slot.PodUID == "" || st.Slot.PodSandboxID == "" || err != nil || ip == nil || !ip.Equal(net.ParseIP(host)) {
@@ -398,9 +404,19 @@ func (s *Service) confirmCarrier(ctx context.Context, slot protocol.CarrierSlot)
 }
 
 func (o ownership) route(cfg ServiceConfig) protocol.RouteRecord {
-	return protocol.RouteRecord{SandboxID: o.SandboxID, ExecutionID: o.ExecutionID, LifecycleID: o.LifecycleID, SlotID: o.Slot.SlotID,
-		NodeID: cfg.NodeID, NodeIP: cfg.NodeIP, NodeGRPCAddr: cfg.NodeGRPCAddr, CarrierPodName: o.Slot.PodName,
-		PodNamespace: o.Slot.PodNamespace, PodIP: ktdEndpointHost(o.KtdEndpoint, o.Slot.PodIP), StartedAt: time.Now().UTC()}
+	return protocol.RouteRecord{
+		SandboxID:      o.SandboxID,
+		ExecutionID:    o.ExecutionID,
+		LifecycleID:    o.LifecycleID,
+		SlotID:         o.Slot.SlotID,
+		NodeID:         cfg.NodeID,
+		NodeIP:         cfg.NodeIP,
+		NodeGRPCAddr:   cfg.NodeGRPCAddr,
+		CarrierPodName: o.Slot.PodName,
+		PodNamespace:   o.Slot.PodNamespace,
+		PodIP:          ktdEndpointHost(o.KtdEndpoint, o.Slot.PodIP),
+		StartedAt:      time.Now().UTC(),
+	}
 }
 
 func (s *Service) report(ctx context.Context, st *activeSlotState, state string) error {
@@ -451,7 +467,7 @@ func (s *Service) RefreshOwnership(ctx context.Context, pager string) {
 				state = store.OwnerReady
 			}
 			if err := s.report(ctx, st, state); err != nil {
-				log.Printf("refresh ownership for %s: %v", st.Slot.SlotID, err)
+				slog.Warn("refresh ownership", "slot_id", st.Slot.SlotID, "error", err)
 			}
 		}
 		if recheck {

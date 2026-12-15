@@ -32,12 +32,8 @@ def audit(paths):
                     seen.add(r["id"])
                 for name in ("pgscan_direct", "pswpin", "pswpout"):
                     counts[name] += wave["post"][name] - wave["pre"][name]
-                for before, after in zip(
-                    wave["node_before"], wave["node_after"], strict=True
-                ):
-                    counts["nr_throttled"] += (
-                        after["nr_throttled"] - before["nr_throttled"]
-                    )
+                for before, after in zip(wave["node_before"], wave["node_after"], strict=True):
+                    counts["nr_throttled"] += after["nr_throttled"] - before["nr_throttled"]
                 starts = {}
                 for name in ("hydrator.hydrate_slot", "runsc.restore"):
                     windows = {
@@ -54,9 +50,7 @@ def audit(paths):
                     per_node[row["node"]].append(row)
                 for node_rows in per_node.values():
                     assert len(node_rows) == 8
-                    for i, row in enumerate(
-                        sorted(node_rows, key=lambda r: starts[r["tid"]])
-                    ):
+                    for i, row in enumerate(sorted(node_rows, key=lambda r: starts[r["tid"]])):
                         ranks[path.stem, wave["arm"], i // 4].append(row)
     print(
         "Distinct sandbox IDs",

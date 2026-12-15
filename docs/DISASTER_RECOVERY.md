@@ -111,7 +111,7 @@ The PostgreSQL snapshot row contains the BLAKE3 digest of the capture manifest. 
 To rehearse a late ArenaFS release, run the following on a Linux host with FUSE access and a disposable Redis instance. The test mounts a view through the independent pager's Unix socket, reads pages in a known order, removes the shared manifest, and releases the view. It verifies that the manifest stays deleted and a second worker cache receives the read order from Redis.
 
 ```sh
-KONTINUE_TEST_FUSE=1 KONTINUE_TEST_REDIS=127.0.0.1:6379 \
+KONTINUE_TEST_FUSE=1 KONTINUE_TEST_REDIS=redis://127.0.0.1:6379 \
   go test -count=1 -run '^TestIndependentPagerReleaseSharesHintsWithoutRepublishing$' -v ./internal/node/arena
 ```
 

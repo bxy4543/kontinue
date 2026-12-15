@@ -35,6 +35,9 @@ func releaseDisconnectedArenaFS(path string, expected *ViewIdentity, statErr err
 	if statErr != nil && !disconnected {
 		return statErr
 	}
+	if expected.Mountpoint == (FileIdentity{}) {
+		return fmt.Errorf("unconfirmed ArenaFS mountpoint at %s", path)
+	}
 	if disconnected {
 		mounts, err := mountinfo.GetMounts(func(m *mountinfo.Info) (bool, bool) {
 			return m.Mountpoint != path, false
@@ -54,16 +57,12 @@ func releaseDisconnectedArenaFS(path string, expected *ViewIdentity, statErr err
 			return fmt.Errorf("unmount disconnected ArenaFS %s: %w", path, err)
 		}
 	}
-	// Older journals lack the covered directory's inode. Only remove their empty
-	// mountpoint in the same call that unmounted the verified filesystem.
-	if expected.Mountpoint != (FileIdentity{}) || !disconnected {
-		actual, err := directoryIdentity(path)
-		if err != nil {
-			return err
-		}
-		if expected.Mountpoint == (FileIdentity{}) || actual != expected.Mountpoint {
-			return fmt.Errorf("unconfirmed ArenaFS mountpoint at %s", path)
-		}
+	actual, err := directoryIdentity(path)
+	if err != nil {
+		return err
+	}
+	if actual != expected.Mountpoint {
+		return fmt.Errorf("unconfirmed ArenaFS mountpoint at %s", path)
 	}
 	return unix.Rmdir(path)
 }

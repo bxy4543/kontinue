@@ -7,7 +7,7 @@ API_URL="${API_URL:-http://127.0.0.1:18081}"
 GW_URL="${GW_URL:-http://127.0.0.1:18080}"
 
 if [[ -z "${KONTINUE_TENANT_TOKEN:-}" ]]; then
-  KONTINUE_TENANT_TOKEN="$(kubectl -n kontinue-system get secret kontinue-api-credentials -o json | python3 -c 'import base64,json,sys; v=json.loads(base64.b64decode(json.load(sys.stdin)["data"]["tenants.json"]))["local"]; print(v[0] if isinstance(v, list) else v)')"
+  KONTINUE_TENANT_TOKEN="$(kubectl -n kontinue-system get secret kontinue-api-credentials -o json | python3 -c 'import base64,json,sys; v=json.loads(base64.b64decode(json.load(sys.stdin)["data"]["tenants.json"]))["local"]; print(v[0])')"
 fi
 if [[ -z "${KONTINUE_TRACE_TOKEN:-}" ]]; then
   KONTINUE_TRACE_TOKEN="$(kubectl -n kontinue-system get secret kontinue-api-credentials -o json | python3 -c 'import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)["data"]["trace-token"]).decode())')"
@@ -23,8 +23,10 @@ remove_fixture() {
   local path="$1" code
   code="$(api_curl -sS --max-time 30 --retry 3 --retry-connrefused -o /dev/null -w '%{http_code}' -X DELETE "${API_URL}/v1/${path}")" || return 1
   case "$code" in
-    204|404) return 0 ;;
-    *) echo "Cleanup failed for ${path} (HTTP ${code})" >&2; return 1 ;;
+    204 | 404) return 0 ;;
+    *)
+      echo "Cleanup failed for ${path} (HTTP ${code})" >&2; return 1
+      ;;
   esac
 }
 cleanup() {
@@ -42,7 +44,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> [Step 0] Waiting for Carrier Pod pool to warm up in kontinue-sandboxes..."
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
   READY_COUNT="$(kubectl -n kontinue-sandboxes get pods --no-headers 2>/dev/null | grep -c Running || true)"
   if [[ "${READY_COUNT}" -ge 4 ]]; then
     echo "  -> ${READY_COUNT} pre-warmed Carrier Pods are Running!"
@@ -62,8 +64,7 @@ TPL_JSON="$(api_curl -fsS -X POST "${API_URL}/v1/templates" \
   "name": "python-agent-golden",
   "baseImage": "${BASE_IMAGE}",
   "warmupScript": "python3 -c 'import json; open(\"/tmp/baked_state.json\", \"w\").write(json.dumps({\"baked\": True, \"python\": True}))'",
-  "pinInL1Tmpfs": true,
-  "traceHotPages": true
+  "pinInL1Tmpfs": true
 }
 JSON
 )"

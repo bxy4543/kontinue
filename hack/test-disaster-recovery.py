@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Verify a guest and its volume through a cluster restore or a database failover."""
+
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import tempfile
 import time
+from pathlib import Path
+
 from drill_client import request, run_guest
 
 
@@ -21,7 +23,9 @@ def save_receipt(path, state):
 
 
 def exec_guest(state, code, background=False):
-    return run_guest(args.gateway, state["sandbox"], state["accessToken"], ["python3", "-c", code], background)
+    return run_guest(
+        args.gateway, state["sandbox"], state["accessToken"], ["python3", "-c", code], background
+    )
 
 
 def memory_marker(state):
@@ -37,10 +41,13 @@ with socket.create_connection(('127.0.0.1',23465),5) as s:
 
 
 def volume_marker(state):
-    marker = exec_guest(state, """import hashlib,os,stat
+    marker = exec_guest(
+        state,
+        """import hashlib,os,stat
 p='/data/dr-proof'
 s=os.stat(p)
-print(hashlib.sha256(open(p,'rb').read()).hexdigest(),s.st_uid,s.st_gid,oct(stat.S_IMODE(s.st_mode)))""")
+print(hashlib.sha256(open(p,'rb').read()).hexdigest(),s.st_uid,s.st_gid,oct(stat.S_IMODE(s.st_mode)))""",
+    )
     if not re.fullmatch(r"[0-9a-f]{64} [0-9]+ [0-9]+ 0o640", marker):
         raise RuntimeError("guest volume proof is incomplete or has the wrong mode")
     return marker
@@ -54,25 +61,45 @@ def prepare():
     with os.fdopen(os.open(args.receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
         json.dump(state, f)
     api("POST", "/v1/volumes", {"volumeId": state["volume"]})
-    guest = api("POST", "/v1/sandboxes", {"sandboxId": state["sandbox"], "baseImage": args.base_image,
-                "idleTimeoutSeconds": 86400, "volumes": [{"volumeId": state["volume"], "mountPath": "/data"}]})
-    state.update(accessToken=guest["accessToken"], sourceNode=guest["currentNodeId"], execution=guest["executionId"], lifecycle=guest["lifecycleId"])
+    guest = api(
+        "POST",
+        "/v1/sandboxes",
+        {
+            "sandboxId": state["sandbox"],
+            "baseImage": args.base_image,
+            "idleTimeoutSeconds": 86400,
+            "volumes": [{"volumeId": state["volume"], "mountPath": "/data"}],
+        },
+    )
+    state.update(
+        accessToken=guest["accessToken"],
+        sourceNode=guest["currentNodeId"],
+        execution=guest["executionId"],
+        lifecycle=guest["lifecycleId"],
+    )
     save_receipt(args.receipt, state)
-    exec_guest(state, """import os
+    exec_guest(
+        state,
+        """import os
 with open('/data/dr-proof','xb') as f:
  f.write(os.urandom(65536))
  os.fchmod(f.fileno(),0o640)
  f.flush()
- os.fsync(f.fileno())""")
+ os.fsync(f.fileno())""",
+    )
     state["file"] = volume_marker(state)
-    exec_guest(state, f"""import hashlib,os,socket
+    exec_guest(
+        state,
+        f"""import hashlib,os,socket
 pages=os.urandom({args.memory_mib}*1024*1024)
 with socket.socket() as listener:
  listener.bind(('127.0.0.1',23465))
  listener.listen()
  while True:
   c,_=listener.accept()
-  with c: c.sendall((str(os.getpid())+' '+hashlib.sha256(pages).hexdigest()).encode())""", True)
+  with c: c.sendall((str(os.getpid())+' '+hashlib.sha256(pages).hexdigest()).encode())""",
+        True,
+    )
     for attempt in range(60):
         try:
             state["memory"] = memory_marker(state)
@@ -81,14 +108,21 @@ with socket.socket() as listener:
             if attempt == 59:
                 raise
             time.sleep(1)
-    state["signedURL"] = api("POST", "/v1/sandboxes/" + state["sandbox"] + "/files/urls",
-                             {"path": "/data/dr-proof", "operation": "read", "expiresInSeconds": 3600})["url"]
+    state["signedURL"] = api(
+        "POST",
+        "/v1/sandboxes/" + state["sandbox"] + "/files/urls",
+        {"path": "/data/dr-proof", "operation": "read", "expiresInSeconds": 3600},
+    )["url"]
     if args.keep_running:
         state["keepRunning"] = True
     else:
-        state["snapshot"] = api("POST", "/v1/sandboxes/" + state["sandbox"] + "/suspend")["snapshotId"]
+        state["snapshot"] = api("POST", "/v1/sandboxes/" + state["sandbox"] + "/suspend")[
+            "snapshotId"
+        ]
     save_receipt(args.receipt, state)
-    print(f"Prepared {state['sandbox']} with {args.memory_mib} MiB of random memory and a 64 KiB volume file")
+    print(
+        f"Prepared {state['sandbox']} with {args.memory_mib} MiB of random memory and a 64 KiB volume file"
+    )
 
 
 def verify(state):
@@ -97,7 +131,10 @@ def verify(state):
     if args.gateway_first and (state.get("keepRunning") or current["state"] != "SUSPENDED"):
         raise RuntimeError("gateway-first verification requires a suspended fixture")
     if state.get("keepRunning"):
-        if (current.get("currentNodeId"), current.get("lifecycleId")) != (state["sourceNode"], state["lifecycle"]):
+        if (current.get("currentNodeId"), current.get("lifecycleId")) != (
+            state["sourceNode"],
+            state["lifecycle"],
+        ):
             raise RuntimeError("running guest changed node or lifecycle during failover")
     elif current["state"] == "SUSPENDED":
         if current["activeSnapshotId"] != state["snapshot"]:
@@ -119,20 +156,37 @@ def verify(state):
         data = request(args.api, "GET", state["signedURL"], {}, binary=True)
         if hashlib.sha256(data).hexdigest() != state["file"].split()[0]:
             raise RuntimeError("original signed link returned different volume data")
-    print(f"Verified {state['sandbox']} on {current['currentNodeId']} with original guest PID, RAM, volume data and permissions")
+    print(
+        f"Verified {state['sandbox']} on {current['currentNodeId']} with original guest PID, RAM, volume data and permissions"
+    )
 
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("action", choices=["prepare", "suspend", "verify", "cleanup"])
 parser.add_argument("--api", required=True)
 parser.add_argument("--gateway", required=True)
-parser.add_argument("--receipt", type=Path, required=True, help="private client receipt shared between prepare and verify")
+parser.add_argument(
+    "--receipt",
+    type=Path,
+    required=True,
+    help="private client receipt shared between prepare and verify",
+)
 parser.add_argument("--base-image", default="ghcr.io/lingdie/kontinue/python-agent:dev")
 parser.add_argument("--memory-mib", type=int, default=64)
-parser.add_argument("--keep-running", action="store_true", help="prepare a live guest for a database failover drill")
+parser.add_argument(
+    "--keep-running", action="store_true", help="prepare a live guest for a database failover drill"
+)
 parser.add_argument("--expected-node")
-parser.add_argument("--gateway-first", action="store_true", help="wake a suspended fixture with its first guest command")
-parser.add_argument("--check-signed-url", action="store_true", help="exercise the original signed URL within its one-hour validity")
+parser.add_argument(
+    "--gateway-first",
+    action="store_true",
+    help="wake a suspended fixture with its first guest command",
+)
+parser.add_argument(
+    "--check-signed-url",
+    action="store_true",
+    help="exercise the original signed URL within its one-hour validity",
+)
 args = parser.parse_args()
 if args.memory_mib < 1:
     parser.error("--memory-mib must be positive")
@@ -144,7 +198,9 @@ token = os.environ["KONTINUE_TENANT_TOKEN"]
 
 
 def api(method, path, body=None, missing_ok=False):
-    return request(args.api, method, path, {"Authorization": "Bearer " + token}, body, missing_ok=missing_ok)
+    return request(
+        args.api, method, path, {"Authorization": "Bearer " + token}, body, missing_ok=missing_ok
+    )
 
 
 if args.action == "prepare":

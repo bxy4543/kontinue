@@ -20,7 +20,7 @@ Prepare each Linux sandbox worker before setting its `kontinue.sh/memory-ckpt-re
 - Mount the same read/write filesystem at `worker.sharedVolumeRoot` on every eligible node and make this mount persistent across reboots. Provision a regular file named `.kontinue-volume-store` at the root of that filesystem. Write one unique, stable lowercase DNS label, such as a generated UUID, followed by a newline. Set `worker.volumeStoreID` to the same value. Create this marker once on the mounted storage and include it in backups. Verify the export from each worker before labeling it. The node's Linux userland must provide `unshare`, `mount` and `sh` for the private bind mounts used during guest start and restore. Use the cross-node workload to verify guest writes, atomic rename, ownership and permissions on the chosen filesystem. [Shared volume qualification](../../docs/SHARED_VOLUMES.md)
 - Use the four platform image digests from a build matching this chart and the architectures in the cluster. [Image names and build workflow](../../build/README.md) The API also needs a guest base image containing `ktd` available to the worker runtime. Configure private pull credentials for chart workloads through `imagePullSecrets`. Configure Carrier image pulls on the default ServiceAccount in `kontinue-sandboxes` or through the node's registry integration. [Guest and Carrier images](../../build/README.md)
 
-Provide a writable PostgreSQL database and Redis primary with TLS. Ensure the database user can create and migrate the Kontinue schema. Set Redis ACLs for Kontinue's catalog and its writer/readiness checks. Workers use `SET` with expiry and `GETRANGE` on `kt:prefetch:*` to share optional ArenaFS read-ahead hints. The local hint cache also works when Redis cannot serve these keys. Give the API and workers access to a private S3-compatible bucket or prefix. The worker writes and reads checkpoint objects, and the API reads and collects them. [Database failover drills](../../docs/DISASTER_RECOVERY.md) · [Snapshot storage permissions](../../docs/OPERATIONS.md#private-snapshot-storage-on-kubernetes)
+Provide a writable PostgreSQL database and Redis primary with TLS. Ensure the database user can initialize the Kontinue schema in a fresh database. Set Redis ACLs for Kontinue's catalog and its writer/readiness checks. Workers use `SET` with expiry and `GETRANGE` on `kt:prefetch:*` to share optional ArenaFS read-ahead hints. The local hint cache also works when Redis cannot serve these keys. Give the API and workers access to a private S3-compatible bucket or prefix. The worker writes and reads checkpoint objects, and the API reads and collects them. [Database failover drills](../../docs/DISASTER_RECOVERY.md) · [Snapshot storage permissions](../../docs/OPERATIONS.md#private-snapshot-storage-on-kubernetes)
 
 ## Configure credentials
 
@@ -34,7 +34,7 @@ Create these objects in `kontinue-system` using the site's secret and certificat
 | Secret `kontinue-api-tls` | `tls.crt` with its serving chain and matching `tls.key`. Include DNS SAN `kontinue-apiserver` for gateway calls and any names used by API clients. |
 | Secret `kontinue-gateway-tls` | `tls.crt` with its serving chain and matching `tls.key`. Include the names used by gateway clients or an upstream proxy. |
 | Secret `kontinue-api-rpc` | `tls.crt` and `tls.key` with client usage and URI SAN `spiffe://kontinue.internal/apiserver`. |
-| Secret `kontinue-tenants` | `tenants.json` maps tenant names to bearer tokens or lists of accepted tokens. |
+| Secret `kontinue-tenants` | `tenants.json` maps tenant names to nonempty arrays of accepted bearer tokens. |
 | Secret `kontinue-signing` | `keys.json` contains a JSON array of signing secrets. The first signs new file URLs and all entries verify them. |
 | Secret `kontinue-traces` | `tokens.json` contains a JSON array of operator trace tokens. |
 | Secret `kontinue-object-store` | `credentials.json` contains `AccessKeyId`, `SecretAccessKey` and optionally `SessionToken` and `Expiration`. An empty `s3.credentialsSecret` uses the AWS SDK credential chain. Configure and test that identity on both the API and worker if using this option. |
@@ -118,3 +118,31 @@ Check that both replacements use the expected digest and that the controller rep
 For application previews, set `sandboxDomain` to the gateway’s public DNS name, for example `sandbox.example.com`. Point both the name and its wildcard at the gateway, provision TLS coverage for the names used at each hop, and preserve the original Host header when forwarding requests. A preview address such as `https://8000-build-17.sandbox.example.com` routes to port 8000 of sandbox `build-17` with its access token. With an empty domain, clients route by sandbox ID header or authenticated WebSocket subprotocol.
 
 Use a tenant credential to create, suspend and wake a guest through the deployed Services. The recovery drill checks its PID, memory, file ownership and permissions, and an existing signed link. By default the worker egress policy blocks new outbound connections. Set `worker.egressPolicy` to the site's allowed destinations as needed. [Guest verification](../../docs/DISASTER_RECOVERY.md) · [Carrier egress policy](../../docs/OPERATIONS.md#carrier-egress-on-kubernetes)
+
+## Optional warm pool policy
+
+Kind deployment and a fresh Helm install register the namespaced SandboxPool CRD.
+For upgrades, apply `kubectl apply -f deploy/production/crds/` and refresh
+`deploy/00-namespace-rbac.yaml` before rolling out the API. Helm skips CRD
+upgrades. Run `make generate-crds` after editing the Go API types.
+
+```sh
+kubectl apply -f examples/sandboxpool.yaml
+kubectl get sandboxpools -n kontinue-sandboxes
+kubectl get pods -n kontinue-sandboxes -o wide
+```
+
+Every five seconds the API leader reads policies in the Carrier namespace.
+The node controller considers workers with live heartbeats and checks readiness,
+cordons and taints before binding. All selector labels must match. Omit the
+selector to cover every eligible worker. The largest matching target wins for
+the shared default tier, including any burst buffer. Unmatched workers use
+the CLI minimum plus buffer. A missing CRD or deleting the last policy restores
+those defaults. Other list errors pause both scheduled and event-driven
+refill until a successful refresh. Slot events reuse a policy result for at
+most one sweep interval.
+
+A target of zero pauses background refill on matching workers. Reducing a target
+lets surplus Pods drain through normal use. Policies neither evict running
+sandboxes nor restrict cold allocations or placement. Grant policy writes
+only to operators who can provision capacity.

@@ -2,6 +2,7 @@
 //! Intentionally has no threads, allocator churn, or shell — keeps idle RSS near pause(8).
 
 fn main() {
+    // SAFETY: The C handler lives for the process lifetime and only calls _exit.
     unsafe {
         let handler = exit_on_signal as *const () as libc::sighandler_t;
         libc::signal(libc::SIGTERM, handler);
@@ -15,6 +16,7 @@ fn main() {
 }
 
 extern "C" fn exit_on_signal(_: libc::c_int) {
+    // SAFETY: _exit is async-signal-safe and never returns.
     unsafe {
         libc::_exit(0);
     }

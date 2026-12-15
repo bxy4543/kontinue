@@ -28,7 +28,7 @@ var errFileKeysUnavailable = errors.New("file URL signing keys unavailable")
 
 func (s *Server) signingKeys() (config.SecretList, error) {
 	if s.cfg.FileURLKeyFile == nil {
-		return s.staticFileKeys, nil
+		return nil, errFileKeysUnavailable
 	}
 	keys, err := s.cfg.FileURLKeyFile.Get()
 	if err != nil {
@@ -50,17 +50,6 @@ type SignedFileURLResponse struct {
 	ExpiresAt int64  `json:"expiresAtUnixSeconds"`
 }
 
-func normalizeFileOperation(operation string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(operation)) {
-	case "read", "download":
-		return "read", true
-	case "write", "upload":
-		return "write", true
-	default:
-		return "", false
-	}
-}
-
 func (s *Server) createSignedFileURL(ctx context.Context, sandboxID string, req SignedFileURLRequest) (*SignedFileURLResponse, error) {
 	sbx, err := s.sandbox(ctx, sandboxID)
 	if err != nil {
@@ -72,8 +61,8 @@ func (s *Server) createSignedFileURL(ctx context.Context, sandboxID string, req 
 	if !filepath.IsAbs(req.Path) || strings.ContainsRune(req.Path, 0) {
 		return nil, fmt.Errorf("file URL path must be absolute")
 	}
-	operation, ok := normalizeFileOperation(req.Operation)
-	if !ok {
+	operation := req.Operation
+	if operation != "read" && operation != "write" {
 		return nil, fmt.Errorf("file URL operation must be read or write")
 	}
 	expiresIn := req.ExpiresInSeconds
@@ -112,17 +101,15 @@ func fileURLMAC(key []byte, sandboxID, operation, path string, expiresAt int64, 
 	_, _ = io.WriteString(mac, path)
 	_, _ = io.WriteString(mac, "\x00")
 	_, _ = io.WriteString(mac, strconv.FormatInt(expiresAt, 10))
-	if token != "" {
-		_, _ = io.WriteString(mac, "\x00"+token)
-	}
+	_, _ = io.WriteString(mac, "\x00"+token)
 	return mac.Sum(nil)
 }
 
 func (s *Server) verifyFileURL(r *http.Request, sbx *store.SandboxRecord) (string, string, error) {
 	query := r.URL.Query()
 	path := query.Get("path")
-	operation, ok := normalizeFileOperation(query.Get("operation"))
-	if !ok || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+	operation := query.Get("operation")
+	if (operation != "read" && operation != "write") || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 		return "", "", errCredential
 	}
 	expiresAt, err := strconv.ParseInt(query.Get("expiresAt"), 10, 64)
@@ -134,19 +121,7 @@ func (s *Server) verifyFileURL(r *http.Request, sbx *store.SandboxRecord) (strin
 		return "", "", errCredential
 	}
 	token := sbx.AccessToken
-	switch query.Get("v") {
-	case "2":
-		if token == "" {
-			return "", "", errCredential
-		}
-	case "":
-		// Old signatures named only the public ID. Accept one only if this
-		// record existed even at the earliest time the URL could be issued.
-		if sbx.CreatedAt.IsZero() || sbx.CreatedAt.After(time.Unix(expiresAt-maxFileURLTTL, 0)) {
-			return "", "", errCredential
-		}
-		token = ""
-	default:
+	if query.Get("v") != "2" || token == "" {
 		return "", "", errCredential
 	}
 	keys, err := s.signingKeys()

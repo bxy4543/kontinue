@@ -2,6 +2,10 @@
 
 [Project](../README.md) · [Installation](../deploy/production/README.md) · [简体中文](OPERATIONS.zh.md)
 
+## Development releases
+
+Deploy the control plane, workers, runtime and SDKs from the same revision. PostgreSQL records a digest of the schema when initializing an empty database. A different schema requires a fresh database. Startup never migrates or resets existing data. Keep the previous deployment and its storage intact if you need its snapshots. Use separate Redis, object storage and worker state for a fresh installation.
+
 ## Worker maintenance
 
 Cordon a worker with `kubectl cordon <node>` to stop new sandbox assignments and Carrier Pod provisioning there. Existing guests continue serving and can still checkpoint. A previously assigned lifecycle completes on its original worker after an API retry. To move a guest, suspend it and resume it on an eligible compatible worker. Use `kubectl uncordon <node>` to admit new work again.
@@ -34,7 +38,7 @@ To restrict a single sandbox, send an authenticated `POST /v1/sandboxes` with it
 }
 ```
 
-A fork inherits its source policy. To narrow one or more children, send `POST /v1/sandboxes/{id}/fork` and set `children[].egressPolicy` on those children. Explicit snapshots retain the source policy, execution generation and Carrier tier. You can restore by snapshot ID after deleting the source sandbox and its template. Older snapshots use the original template tier when available, or the default tier unless the request supplies one. Restoring with an omitted policy inherits it, requesting a broader policy still yields the intersection, and `{"allow":[]}` blocks all new outbound connections. A sandbox or snapshot response includes its stored sandbox-level rules. Each policy, including the computed intersection, supports up to 256 allow and deny entries combined and 64 ports per allow entry.
+A fork inherits its source policy. To narrow one or more children, send `POST /v1/sandboxes/{id}/fork` and set `children[].egressPolicy` on those children. Explicit snapshots retain the source policy, execution generation and Carrier tier. You can restore by snapshot ID after deleting the source sandbox and its template. A restore by snapshot ID uses the recorded Carrier tier unless the request specifies a tier. Restoring with an omitted policy inherits it, requesting a broader policy still yields the intersection, and `{"allow":[]}` blocks all new outbound connections. A sandbox or snapshot response includes its stored sandbox-level rules. Each policy, including the computed intersection, supports up to 256 allow and deny entries combined and 64 ports per allow entry.
 
 The Go, Python and TypeScript SDKs accept the policy on the same create and fork operations. If all workers lack sandbox-policy support, the restricted request returns HTTP 503 and keeps its original ID until a capable worker is available. This requirement also applies with `--require-egress-policy=false`.
 
@@ -46,7 +50,7 @@ This configuration uses the standalone gVisor driver with host networking inside
 
 ## Tenant authentication and rotation
 
-Configure the API with `--tenant-keys-file` or `KONTINUE_TENANT_KEYS_FILE` pointing at a mounted Secret directory's `tenants.json`. The file maps each tenant name to one bearer token or a list of accepted tokens. To rotate without interrupting callers, publish both tokens, check that each API replica accepts the new token, switch clients and then remove the old token. Each replica follows atomic file replacement. Publish the whole document in one update and allow time for kubelet projection. Missing or invalid files keep tenant requests closed and fail readiness until corrected. For an intentionally unauthenticated local API, set `--allow-unauthenticated-tenants`.
+Configure the API with `--tenant-keys-file` or `KONTINUE_TENANT_KEYS_FILE` pointing at a mounted Secret directory's `tenants.json`. The file maps each tenant name to a nonempty JSON array of accepted tokens. To rotate without interrupting callers, publish both tokens, check that each API replica accepts the new token, switch clients and then remove the old token. Each replica follows atomic file replacement. Publish the whole document in one update and allow time for kubelet projection. Missing or invalid files keep tenant requests closed and fail readiness until corrected. For an intentionally unauthenticated local API, set `--allow-unauthenticated-tenants`.
 
 ## Operator trace access
 
@@ -54,9 +58,31 @@ The API, gateway and worker expose `GET /debug/traces` to operators. Configure a
 
 To rotate, publish both tokens, test a read on every service instance, switch trace clients, then remove the retired token. Set `KONTINUE_TRACE_TOKEN` on the machine running `ktctl trace`. Use a protected transport such as a Kubernetes port-forward or HTTPS ingress for operator access.
 
+## Carrier capacity and latency
+
+Scrape `GET /debug/carrier-metrics` on each API and worker using the operator token described above. The CRI shim serves the same path only on its local admin socket. These endpoints return Prometheus text. Keep them off tenant ingress.
+
+- API gauges `kontinue_carrier_idle` (default tier), `kontinue_carrier_spares_starting` (all tiers) and `kontinue_carrier_cold_requests` describe shared state by node. Take the maximum across replicas. Cold demand includes the brief handoff between reservation and durable placement, and abandoned intents expire after 45 seconds.
+- Sum increases in `kontinue_carrier_allocations_total` across API replicas by allocation. See [allocation paths](TEMPLATE_TO_SANDBOX.md). The counter advances after the placement is saved, before activation, and may miss a crash at that boundary.
+- `kontinue_carrier_refill_seconds` measures the interval from the leader first observing a deficit to observing the target again. Redis holds the start across leader changes for up to a day. Short dips between observations can be missed.
+- Worker histogram `kontinue_carrier_submit_to_publication_seconds` measures submission to first publication. Keep API and worker clocks synchronized. Discovery skips preexisting Pods after worker restart and negative intervals.
+- Shim histograms `kontinue_carrier_run_pod_sandbox_seconds` and `kontinue_carrier_run_pod_sandbox_failure_seconds` separate successful and failed upstream CRI calls for Carrier Pods. On Kind, query with `curl --unix-socket /run/kontinue/cri-shim-admin.sock http://localhost/debug/carrier-metrics`.
+
+For latency percentiles, sum bucket rates by `le` before applying `histogram_quantile`. Restarting a process resets its counters. Allow Redis publish and subscribe on `kt:pool:changed` for timely refill. A missed notification is repaired by the periodic sweep. Deploy API and workers together with the current Redis catalog format and install the matching host shim.
+
+### Per-node Carrier targets
+
+Install the [SandboxPool CRD](../deploy/production/crds/kontinue.sh_sandboxpools.yaml) and update the [Carrier manager role](../deploy/00-namespace-rbac.yaml) before upgrading the API. Grant policy writes only to capacity operators. Apply the [example](../examples/sandboxpool.yaml) in the Carrier namespace to keep eight idle default-tier Carriers on each matching worker.
+
+Every five seconds the leader reads policies in the same namespace as the Carrier Pods. Omitting `--carrier-namespace` or passing an empty string selects `default` for both.
+
+A worker must match every label in a selector. Omitting the selector matches all workers. The largest matching target includes the burst buffer. Workers without a match use `--min-idle-slots` plus `--idle-burst-buffer`, including when the CRD is absent. Other policy read failures pause background refill until a successful refresh. Cached policies expire after one sweep interval. If they expire during a batch of slot events, the controller retries unfinished nodes after refreshing the policies.
+
+Zero stops scheduled and event-driven top-ups. Lowering a target lets existing Pods drain through use. Cold allocations and placement stay independent. The controller counts starting spares against the target and respects both refill limits. Before submitting a spare it checks Kubernetes eligibility and the worker heartbeat.
+
 ## Signed file URL key rotation
 
-Give every API replica the same signing keys. Set `KONTINUE_FILE_URL_KEYS_FILE` to a JSON array of secret strings in a mounted Secret directory. The first entry signs new URLs and all entries verify downloads and uploads. A missing or invalid file makes signed transfers, link creation and readiness return HTTP 503. For a single static key, the API also accepts `KONTINUE_FILE_URL_SECRET`.
+Give every API replica the same signing keys. Set `KONTINUE_FILE_URL_KEYS_FILE` to a JSON array of secret strings in a mounted Secret directory. The first entry signs new URLs and all entries verify downloads and uploads. A missing or invalid file makes signed transfers, link creation and readiness return HTTP 503.
 
 To migrate existing links, put the current secret first. Publish `["old", "new"]` with the real key values, verify projection on every replica, then publish `["new", "old"]`. Wait one hour after the last replica switches signers for all old links to expire, then remove the old key. Removing a compromised key immediately revokes its links as each replica receives the update.
 
@@ -88,9 +114,19 @@ When upgrading an installation that predates snapshot name claims, drain checkpo
 
 After restoring PostgreSQL and the bucket, run `ktctl verify-snapshots` to read and checksum the checkpoint artifacts and memory chunks referenced by the restored metadata. The cross-cluster drill also verifies live guest memory, volume data and existing credentials. [Disaster recovery procedure](./DISASTER_RECOVERY.md)
 
+## SDK retries, previews and command status
+
+The Go, Python and TypeScript SDKs generate one `Idempotency-Key` for each create or fork call and reuse it for automatic retries. For a retry across calls, pass the same key and request parameters. Unkeyed writes are sent once. See the [SDK examples](../sdk/README.md#retries-and-fork-volumes).
+
+For a Gateway on `localhost` or `127.0.0.1`, use the SDK host helper and append the application path. The Gateway strips the `/<port>-<sandbox-id>` prefix and checks the sandbox token before forwarding the request.
+
+Command timeouts return exit code 124 and `timedOut: true` (Python `timed_out`), including in process logs and streaming exit events. A program can exit with 124 on its own, so check the flag. A Unix signal produces exit code 128 plus the signal number. Allow time for provisioning and capture in addition to the 120-second template warmup budget. A shorter caller deadline still applies.
+
 ## Sandbox forks on Kubernetes
 
-Use an `Idempotency-Key` when retrying `POST /v1/sandboxes/{id}/fork` after a disconnected request. The API returns the original branch identities. Each new fork records one `sandbox.forked` event for matching subscriptions, including after API recovery. Receivers can deduplicate delivery attempts by event ID. For an upgrade from the earlier fork notification handler, finish in-flight forks and switch all API replicas before resuming fork traffic.
+Omitting a child's `volumes` inherits the parent's mounts. An empty array removes all inherited mounts. A nonempty array replaces them. After a failed suspend or live fork, the control plane retains the pending capture until the worker confirms release. Late publication from that execution is rejected.
+
+Use an `Idempotency-Key` when retrying `POST /v1/sandboxes/{id}/fork` after a disconnected request. The API returns the original branch identities. Each new fork records one `sandbox.forked` event for matching subscriptions, including after API recovery. Receivers can deduplicate delivery attempts by event ID.
 
 The API accepts up to 64 children per new fork by default. Set `--max-fork-children` to change that limit. A request over the limit receives HTTP 422 before reserving names or capturing the parent. Lowering the limit preserves accepted operations and their keyed retries. Each API replica dispatches up to eight branch workers across concurrent fork requests. Set `--fork-parallelism` to tune that concurrency for the available worker capacity.
 
@@ -108,7 +144,7 @@ Redis readiness reads the primary role and replication history ID through a Lua 
 
 ## Redis connections on Kubernetes
 
-The API server, gateway and worker accept `REDIS_URL` (for example `rediss://redis.example.internal:6379/0`) or the existing `REDIS_ADDR=host:port`. An explicit `--redis-addr` takes precedence, followed by `REDIS_URL` and `REDIS_ADDR`. Provide ACL credentials through `REDIS_USERNAME` and `REDIS_PASSWORD`, or through a Secret containing the connection URL.
+Set `REDIS_URL` on the API server, gateway and worker. Use a connection URL such as `rediss://redis.example.internal:6379/0`. The `--redis-url` flag overrides the environment. Provide ACL credentials through `REDIS_USERNAME` and `REDIS_PASSWORD`, or through a Secret containing the connection URL.
 
 Use `rediss://` for TLS. The client verifies the server hostname with the system trust store or a PEM bundle mounted at `REDIS_CA_FILE`. For mutual TLS, mount both `REDIS_CLIENT_CERT_FILE` and `REDIS_CLIENT_KEY_FILE`. A legacy host:port endpoint also enables TLS when given CA or client certificate files. Roll out the services after rotating these files.
 

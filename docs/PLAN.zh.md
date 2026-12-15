@@ -383,7 +383,7 @@ Cilium 并未显著改变冷创建 p50（约 1.5s），但改善了冷唤醒表�
 ### 已交付 P2 基础能力
 
 - [x] Go、Python 与 TypeScript 客户端均包含强类型生命周期模型、API 错误、重试机制、模板操作、卷操作、签名文件 URL、Webhook 管理及沙箱连接辅助方法。
-- [x] 公开 SDK 暴露兼容 E2B 形态的资源入口：Python 与 TypeScript 中均提供了 `Sandbox.create`、`Sandbox.connect`、`sandbox.commands`、`sandbox.files`、生命周期辅助方法、后台命令句柄以及显式的 `E2B` 客户端；Go 保留了现有的扁平客户端，同时通过 `NewE2B` 与 `Client.Sandboxes` 提供同等的资源操作能力。
+- [x] Go、Python 和 TypeScript SDK 统一通过 Kontinue 客户端管理沙箱、卷和模板。
 - [x] 三大 SDK 均暴露交互式 WebSocket PTY 会话，支持输入、窗口大小调整（resize）、终止（kill）、输出回调、就绪事件、自然退出码以及跨进程 `connect(pid)` 重连；浏览器客户端使用 `kontinue-auth` 子协议，使网关无需自定义 WebSocket 请求头即可完成鉴权。
 - [x] `ktctl` 新增模板创建、列表、查看、重建、构建历史、日志、标签、删除以及沙箱列表、连接、快照、签名文件 URL 和仪表盘摘要命令。
 - [x] 对外暴露了 Prometheus 指标、生命周期事件响应、客体进程日志查询、签名文件传输 URL、持久化模板构建日志与历史、带重试的 HMAC 签名 Webhook 投递以及租户作用域的 `/v1/dashboard` 摘要接口。
@@ -392,7 +392,7 @@ Cilium 并未显著改变冷创建 p50（约 1.5s），但改善了冷唤醒表�
 
 - CRI 纯文件系统恢复当前直接从基础镜像启动，尚不具备独立 gVisor 的 rootfs overlay 能力；需先为该驱动补齐 CRI 兼容的 overlay 实现后方可启用。
 - 跨节点场景下的卷持久性取决于所配置的工作节点卷根目录是否由共享或副本存储提供支撑。
-- 签名文件 URL 校验在配置了 `KONTINUE_FILE_URL_SECRET` 时启用；多副本部署下，各 API 副本需配置相同的密钥，才能使一个副本签发的 URL 在另一副本上验证通过。
+- 各副本通过 KONTINUE_FILE_URL_KEYS_FILE 读取签名密钥数组；多副本部署下，各 API 副本需配置相同的密钥，才能使一个副本签发的 URL 在另一副本上验证通过。
 - Webhook 投递为异步执行并支持三次重试；注册信息与密钥持久化在 PostgreSQL 中，但正在投递中的任务在 API 进程崩溃丢失后不会恢复续传。
 - 快照归属权连同租户一并持久化，使源沙箱被删除后快照依然可被寻址；既有数据库在 schema 初始化期间会为历史数据赋予 `local` 默认租户列。
 - Rust 工作区编译与测试通过 Docker Rust 工具链执行；当前工作区中 Go 测试、Go vet、Python 语法编译检查、TypeScript 类型检查与 diff 检查均已通过。

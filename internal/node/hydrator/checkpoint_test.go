@@ -36,10 +36,38 @@ func TestCompletedCheckpointReplaysAfterDaemonReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := ServiceConfig{ScratchDir: t.TempDir(), NodeID: "worker", Driver: &inspectingDriver{}, Arena: manager}
-	prep := protocol.PrepareCheckpointRequest{TargetSnapshotID: "snap", SandboxID: "box", SlotID: "slot", ExecutionID: 2, LifecycleID: "life", Kind: protocol.SnapshotKindLiveFork}
-	saved := checkpointReceipt{RequestHash: checkpointRequestHash(&prep), Result: protocol.ExecuteCheckpointResponse{Manifest: protocol.SnapshotManifest{SnapshotID: "snap"}, ManifestURI: "local://manifest"}}
-	claim := ownership{Version: 1, Phase: activeExecution, Slot: protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"}, ContainerID: "kt-original", SandboxID: "box", ExecutionID: 2, LifecycleID: "life", KtdEndpoint: strings.TrimPrefix(guest.URL, "http://"), LastCheckpoint: &saved}
+	cfg := ServiceConfig{
+		ScratchDir: t.TempDir(),
+		NodeID:     "worker",
+		Driver:     &inspectingDriver{},
+		Arena:      manager,
+	}
+	prep := protocol.PrepareCheckpointRequest{
+		TargetSnapshotID: "snap",
+		SandboxID:        "box",
+		SlotID:           "slot",
+		ExecutionID:      2,
+		LifecycleID:      "life",
+		Kind:             protocol.SnapshotKindLiveFork,
+	}
+	saved := checkpointReceipt{
+		RequestHash: checkpointRequestHash(&prep),
+		Result: protocol.ExecuteCheckpointResponse{
+			Manifest:    protocol.SnapshotManifest{SnapshotID: "snap"},
+			ManifestURI: "local://manifest",
+		},
+	}
+	claim := ownership{
+		Version:        1,
+		Phase:          activeExecution,
+		Slot:           protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"},
+		ContainerID:    "kt-original",
+		SandboxID:      "box",
+		ExecutionID:    2,
+		LifecycleID:    "life",
+		KtdEndpoint:    strings.TrimPrefix(guest.URL, "http://"),
+		LastCheckpoint: &saved,
+	}
 	if err := NewService(cfg).journal.write(claim, true); err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +117,12 @@ func TestPrepareCheckpointDoesNotOverwriteAnInFlightRequest(t *testing.T) {
 	s.byContainer[st.ContainerID] = st
 
 	first := &protocol.PrepareCheckpointRequest{
-		SandboxID: "box", ExecutionID: 2, LifecycleID: "life", SlotID: "slot",
-		TargetSnapshotID: "snapshot-one", Kind: protocol.SnapshotKindLiveFork,
+		SandboxID:        "box",
+		ExecutionID:      2,
+		LifecycleID:      "life",
+		SlotID:           "slot",
+		TargetSnapshotID: "snapshot-one",
+		Kind:             protocol.SnapshotKindLiveFork,
 	}
 	if _, err := s.PrepareCheckpoint(ctx, first); err != nil {
 		t.Fatal(err)
@@ -199,12 +231,40 @@ func TestPublishedCheckpointRecoversBeforeReceiptCommit(t *testing.T) {
 				}
 				return nil
 			}}
-			launch := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc version original"}
-			cfg := ServiceConfig{ScratchDir: t.TempDir(), NodeID: "worker", Driver: driver, Arena: manager, Fingerprint: launch}
+			launch := protocol.CompatibilityFingerprint{
+				Architecture:   "amd64",
+				CPUProfileHash: "cpu",
+				RunscVersion:   "runsc version original",
+			}
+			cfg := ServiceConfig{
+				ScratchDir:  t.TempDir(),
+				NodeID:      "worker",
+				Driver:      driver,
+				Arena:       manager,
+				Fingerprint: launch,
+			}
 			cfg.Fingerprint.RunscVersion = "runsc version replacement"
 			s := NewService(cfg)
-			prep := protocol.PrepareCheckpointRequest{TargetSnapshotID: "snap", SandboxID: "box", SlotID: "slot", ExecutionID: 2, LifecycleID: "life", Kind: protocol.SnapshotKindLiveFork, BootstrapToken: "boot"}
-			claim := ownership{Version: 1, Fingerprint: launch, Phase: activeExecution, Slot: protocol.CarrierSlot{NodeID: cfg.NodeID, SlotID: prep.SlotID}, ContainerID: "kt-original", SandboxID: prep.SandboxID, ExecutionID: prep.ExecutionID, LifecycleID: prep.LifecycleID, KtdEndpoint: strings.TrimPrefix(guest.URL, "http://")}
+			prep := protocol.PrepareCheckpointRequest{
+				TargetSnapshotID: "snap",
+				SandboxID:        "box",
+				SlotID:           "slot",
+				ExecutionID:      2,
+				LifecycleID:      "life",
+				Kind:             protocol.SnapshotKindLiveFork,
+				BootstrapToken:   "boot",
+			}
+			claim := ownership{
+				Version:     1,
+				Fingerprint: launch,
+				Phase:       activeExecution,
+				Slot:        protocol.CarrierSlot{NodeID: cfg.NodeID, SlotID: prep.SlotID},
+				ContainerID: "kt-original",
+				SandboxID:   prep.SandboxID,
+				ExecutionID: prep.ExecutionID,
+				LifecycleID: prep.LifecycleID,
+				KtdEndpoint: strings.TrimPrefix(guest.URL, "http://"),
+			}
 			if err := s.journal.write(claim, true); err != nil {
 				t.Fatal(err)
 			}
@@ -407,15 +467,43 @@ func TestCheckpointThawsSourceOnUnstagedFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer manager.Close()
-			fp := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "test"}
-			s := NewService(ServiceConfig{NodeID: "worker", Driver: driver, Arena: manager, ScratchDir: t.TempDir(), Fingerprint: fp})
-			st := &activeSlotState{ownership: ownership{Version: 1, Phase: activeExecution, Fingerprint: fp, Slot: protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"}, ContainerID: "kt-box", SandboxID: "box", ExecutionID: 1, LifecycleID: "life", KtdEndpoint: strings.TrimPrefix(guest.URL, "http://"), BootstrapToken: "boot"}}
+			fp := protocol.CompatibilityFingerprint{
+				Architecture:   "amd64",
+				CPUProfileHash: "cpu",
+				RunscVersion:   "test",
+			}
+			s := NewService(ServiceConfig{
+				NodeID:      "worker",
+				Driver:      driver,
+				Arena:       manager,
+				ScratchDir:  t.TempDir(),
+				Fingerprint: fp,
+			})
+			st := &activeSlotState{ownership: ownership{
+				Version:        1,
+				Phase:          activeExecution,
+				Fingerprint:    fp,
+				Slot:           protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"},
+				ContainerID:    "kt-box",
+				SandboxID:      "box",
+				ExecutionID:    1,
+				LifecycleID:    "life",
+				KtdEndpoint:    strings.TrimPrefix(guest.URL, "http://"),
+				BootstrapToken: "boot",
+			}}
 			if err := s.journal.write(st.ownership, true); err != nil {
 				t.Fatal(err)
 			}
 			s.activeSlots["slot"] = st
 			s.byContainer["kt-box"] = st
-			prep := &protocol.PrepareCheckpointRequest{SandboxID: "box", ExecutionID: 1, LifecycleID: "life", SlotID: "slot", TargetSnapshotID: "attempt", Kind: protocol.SnapshotKindSessionSuspend}
+			prep := &protocol.PrepareCheckpointRequest{
+				SandboxID:        "box",
+				ExecutionID:      1,
+				LifecycleID:      "life",
+				SlotID:           "slot",
+				TargetSnapshotID: "attempt",
+				Kind:             protocol.SnapshotKindSessionSuspend,
+			}
 			if fault == "live thaw error" {
 				prep.Kind = protocol.SnapshotKindLiveFork
 			}

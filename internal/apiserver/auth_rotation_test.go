@@ -34,12 +34,17 @@ func TestTenantRotationAcrossProjectedSecretUpdates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	publish(`{"tenant-a":"old","tenant-b":"other"}`)
+	publish(`{"tenant-a":["old"],"tenant-b":["other"]}`)
 	file, err := OpenTenantKeys(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(ServerConfig{Meta: store.NewMemoryMetadataStore(), Catalog: store.NewMemoryRuntimeCatalog(), TenantKeyFile: file, Recorder: telemetry.NewFlightRecorder("api", 4)})
+	s := NewServer(ServerConfig{
+		Meta:          store.NewMemoryMetadataStore(),
+		Catalog:       store.NewMemoryRuntimeCatalog(),
+		TenantKeyFile: file,
+		Recorder:      telemetry.NewFlightRecorder("api", 4),
+	})
 	defer s.Close()
 	protected := s.tenantHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tenantID(r.Context()))) }))
 	check := func(handler http.Handler, path, token string, status int, body string) {
@@ -56,21 +61,21 @@ func TestTenantRotationAcrossProjectedSecretUpdates(t *testing.T) {
 	}
 	check(protected, "/", "old", 200, "tenant-a")
 	check(s.Handler(), protocol.PathDebugTraces, "", 404, "")
-	publish(`{"tenant-a":["new","old"],"tenant-b":"other"}`)
+	publish(`{"tenant-a":["new","old"],"tenant-b":["other"]}`)
 	for _, value := range []string{"new", "old"} {
 		check(protected, "/", value, 200, "tenant-a")
 	}
 	check(protected, "/", "other", 200, "tenant-b")
-	publish(`{"tenant-a":"new","tenant-b":"other"}`)
+	publish(`{"tenant-a":["new"],"tenant-b":["other"]}`)
 	check(protected, "/", "old", 401, "")
 	check(protected, "/", "new", 200, "tenant-a")
-	for _, invalid := range []string{`{"tenant-b":["other","new"],"tenant-a":"new"}`, `{}`, `{"tenant-a":[]}`, `{"tenant-a":null}`, `broken`} {
+	for _, invalid := range []string{`{"tenant-a":"scalar"}`, `{"tenant-b":["other","new"],"tenant-a":["new"]}`, `{}`, `{"tenant-a":[]}`, `{"tenant-a":null}`, `broken`} {
 		publish(invalid)
 		check(protected, "/", "new", 503, "")
 		check(protected, "/", "", 503, "")
 		check(s.Handler(), "/readyz", "", 503, "unavailable\n")
 	}
-	publish(`{"tenant-a":"recovered"}`)
+	publish(`{"tenant-a":["recovered"]}`)
 	check(protected, "/", "new", 401, "")
 	check(protected, "/", "recovered", 200, "tenant-a")
 	check(s.Handler(), "/readyz", "", 200, "ok")

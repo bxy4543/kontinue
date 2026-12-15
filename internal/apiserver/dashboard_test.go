@@ -21,7 +21,9 @@ func TestDashboardSummaryScopesTenantAndOmitsSandboxCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := meta.CreateSandbox(context.Background(), &store.SandboxRecord{
-		SandboxID: "sbx-other", TenantID: "other", State: store.SandboxStateRunning,
+		SandboxID: "sbx-other",
+		TenantID:  "other",
+		State:     store.SandboxStateRunning,
 	}); err != nil {
 		t.Fatal(err)
 	}

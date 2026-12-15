@@ -56,8 +56,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
-            - name: REDIS_ADDR
-              value: "kontinue-redis.kontinue-system.svc.cluster.local:6379"
+            - name: REDIS_URL
+              value: "redis://kontinue-redis.kontinue-system.svc.cluster.local:6379"
             - name: KONTINUE_HOST_NSENTER
               value: "true"
             - name: CAS_HTTP_URL

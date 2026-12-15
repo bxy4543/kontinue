@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Measure cross-node shared-volume consistency through the public sandbox API."""
+
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from drill_client import request, ResponseError, run_guest
+from drill_client import ResponseError, request, run_guest
 
 
 def parse_args():
@@ -19,8 +20,11 @@ def parse_args():
     parser.add_argument("--base-image", required=True, help="guest image containing ktd and Python")
     parser.add_argument("--files-per-writer", type=int, default=128)
     parser.add_argument("--block-kib", type=int, default=256)
-    parser.add_argument("--cordon-first", action="store_true",
-                        help="temporarily cordon the first writer's node while placing the second writer")
+    parser.add_argument(
+        "--cordon-first",
+        action="store_true",
+        help="temporarily cordon the first writer's node while placing the second writer",
+    )
     parser.add_argument("--kubeconfig")
     parser.add_argument("--context")
     args = parser.parse_args()
@@ -35,7 +39,7 @@ def verify_reader(reader, proof, count, expected):
     code = f"""import errno,hashlib,stat
 from pathlib import Path
 root=Path('/data')/{proof!r}
-assert len(list(root.iterdir())) == {2*count}
+assert len(list(root.iterdir())) == {2 * count}
 for lane in range(2):
     h=hashlib.sha256()
     for i in range({count}):
@@ -51,7 +55,9 @@ except OSError as e:
 else:
     raise RuntimeError('read-only sandbox wrote to shared volume')
 """
-    observed = run_guest(args.gateway, reader["sandboxId"], reader["accessToken"], ["python3", "-c", code])
+    observed = run_guest(
+        args.gateway, reader["sandboxId"], reader["accessToken"], ["python3", "-c", code]
+    )
     if observed.splitlines() != expected:
         raise RuntimeError("read-only guest returned different checksums")
 
@@ -78,14 +84,19 @@ def measure(writers, reader, proof):
     if observed != list(reversed(expected)):
         raise RuntimeError("cross-node readers returned different checksums")
     verify_reader(reader, proof, count, expected)
-    print(f"{2*count} fsynced renames and peer reads across {writers[0]['currentNodeId']} and "
-          f"{writers[1]['currentNodeId']}: {2*count*block} bytes in {elapsed:.2f}s. "
-          "Third mount verified all data, ownership, permissions and read-only enforcement.")
+    print(
+        f"{2 * count} fsynced renames and peer reads across {writers[0]['currentNodeId']} and "
+        f"{writers[1]['currentNodeId']}: {2 * count * block} bytes in {elapsed:.2f}s. "
+        "Third mount verified all data, ownership, permissions and read-only enforcement."
+    )
 
 
 def kubectl(*command):
-    return subprocess.check_output(["kubectl", "--kubeconfig", args.kubeconfig, "--context", args.context, *command],
-                                   text=True, timeout=20).strip()
+    return subprocess.check_output(
+        ["kubectl", "--kubeconfig", args.kubeconfig, "--context", args.context, *command],
+        text=True,
+        timeout=20,
+    ).strip()
 
 
 def run():
@@ -99,11 +110,26 @@ def run():
         for i, role in enumerate(("left", "right", "reader")):
             name = proof + "-" + role
             ids.append(name)
-            box = request(args.api, "POST", "/v1/sandboxes", headers, {"sandboxId": name, "baseImage": args.base_image,
-                          "volumes": [{"volumeId": proof, "mountPath": "/data", "readOnly": role == "reader"}]})
+            box = request(
+                args.api,
+                "POST",
+                "/v1/sandboxes",
+                headers,
+                {
+                    "sandboxId": name,
+                    "baseImage": args.base_image,
+                    "volumes": [
+                        {"volumeId": proof, "mountPath": "/data", "readOnly": role == "reader"}
+                    ],
+                },
+            )
             boxes.append(box)
             node = box["currentNodeId"]
-            if i == 0 and args.cordon_first and kubectl("get", "node", node, "-o", "jsonpath={.spec.unschedulable}") != "true":
+            if (
+                i == 0
+                and args.cordon_first
+                and kubectl("get", "node", node, "-o", "jsonpath={.spec.unschedulable}") != "true"
+            ):
                 cordoned = node
                 kubectl("cordon", node)
             if i == 1:
@@ -111,7 +137,9 @@ def run():
                     kubectl("uncordon", cordoned)
                     cordoned = None
                 if node == boxes[0]["currentNodeId"]:
-                    raise RuntimeError("both writers landed on the same worker; --cordon-first can separate them on a test cluster")
+                    raise RuntimeError(
+                        "both writers landed on the same worker; --cordon-first can separate them on a test cluster"
+                    )
         try:
             request(args.api, "DELETE", volume_path, headers)
         except ResponseError as err:
@@ -138,8 +166,17 @@ def run():
         if boxes and not errors:
             cleaner = proof + "-cleanup"
             try:
-                cleanup_box = request(args.api, "POST", "/v1/sandboxes", headers, {"sandboxId": cleaner,
-                                      "baseImage": args.base_image, "volumes": [{"volumeId": proof, "mountPath": "/data"}]})
+                cleanup_box = request(
+                    args.api,
+                    "POST",
+                    "/v1/sandboxes",
+                    headers,
+                    {
+                        "sandboxId": cleaner,
+                        "baseImage": args.base_image,
+                        "volumes": [{"volumeId": proof, "mountPath": "/data"}],
+                    },
+                )
                 code = f"""import errno,shutil,time
 p='/data/{proof}'
 deadline=time.monotonic()+15
@@ -154,12 +191,16 @@ while True:
             raise
         time.sleep(.2)
 """
-                run_guest(args.gateway, cleaner, cleanup_box["accessToken"], ["python3", "-c", code])
+                run_guest(
+                    args.gateway, cleaner, cleanup_box["accessToken"], ["python3", "-c", code]
+                )
             except Exception as err:
                 errors.append(err)
             finally:
                 try:
-                    request(args.api, "DELETE", "/v1/sandboxes/" + cleaner, headers, missing_ok=True)
+                    request(
+                        args.api, "DELETE", "/v1/sandboxes/" + cleaner, headers, missing_ok=True
+                    )
                 except Exception as err:
                     errors.append(err)
         if not errors:

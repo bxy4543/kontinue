@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ import (
 )
 
 // realRustKtdDriver launches actual compiled Rust `bin/ktd` child processes for each sandbox container
-// and persists/restores simulated gVisor split memory images + container rootfs overlays across checkpoints!
+// and persists/restores simulated gVisor split memory images + container rootfs overlays across checkpoints.
 type realRustKtdDriver struct {
 	ktdBin string
 	root   string
@@ -78,7 +79,16 @@ func (d *realRustKtdDriver) SwapAndStartSandboxContainer(ctx context.Context, op
 	cid := fmt.Sprintf("kt-gvisor-ctr-%d", idNum)
 	workDir := filepath.Join(d.root, cid, "rootfs")
 	cgroupDir := filepath.Join(d.root, cid, "cgroup")
-	_ = os.MkdirAll(workDir, 0o755)
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return "", "", err
+	}
+	// In the Linux guest ktd runs commands as UID/GID 1000. The simulated
+	// workspace must also be writable by that user when the driver runs as root.
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		if err := os.Chown(workDir, 1000, 1000); err != nil {
+			return "", "", err
+		}
+	}
 	_ = os.MkdirAll(cgroupDir, 0o755)
 	_ = os.WriteFile(filepath.Join(cgroupDir, "cgroup.freeze"), []byte("0\n"), 0o644)
 
@@ -131,6 +141,12 @@ func (d *realRustKtdDriver) SwapAndStartSandboxContainer(ctx context.Context, op
 		"--workload-cgroup", cgroupDir,
 	)
 	cmd.Dir = workDir
+	// Linux ktd drops privileges before running the guest command.
+	if runtime.GOOS == "linux" {
+		if err := os.Chown(workDir, 1000, 1000); err != nil {
+			return "", "", err
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return "", "", err
 	}
@@ -150,7 +166,9 @@ func (d *realRustKtdDriver) SwapAndStartSandboxContainer(ctx context.Context, op
 		client := protocol.NewKtdClient(time.Second)
 		for {
 			_, err := client.HeldInit(startup, addr, opts.BootstrapToken, protocol.InitPayload{
-				SandboxID: inherited.SandboxID, ExecutionID: inherited.ExecutionID, SkipThaw: true,
+				SandboxID:   inherited.SandboxID,
+				ExecutionID: inherited.ExecutionID,
+				SkipThaw:    true,
 			})
 			if err == nil {
 				break
@@ -232,7 +250,7 @@ func (d *realRustKtdDriver) StopSandboxContainer(_ context.Context, _ protocol.C
 	return nil
 }
 
-// mockKubeletBridge routes Kubelet POST /checkpoint/{ns}/{pod}/{ctr} directly through kontinue-cri-shim!
+// mockKubeletBridge routes Kubelet POST /checkpoint/{ns}/{pod}/{ctr} directly through kontinue-cri-shim.
 type mockKubeletBridge struct {
 	t       *testing.T
 	shims   map[string]*crishim.Proxy
@@ -286,6 +304,9 @@ func (m *interruptedSuspend) SaveSandboxWithEvent(ctx context.Context, sbx *stor
 }
 
 func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResume_And_Traces(t *testing.T) {
+	if runtime.GOOS == "linux" && os.Getenv("KONTINUE_ISOLATED_GUEST_TEST") != "1" {
+		t.Skip("Linux ktd changes /root ownership. Run make test-go in an isolated container via the test wrapper")
+	}
 	ctx := context.Background()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -307,7 +328,10 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 
 	var catalog store.RuntimeCatalog = store.NewMemoryRuntimeCatalog()
 	if addr := os.Getenv("KONTINUE_TEST_REDIS"); addr != "" {
-		redis := store.NewRedisRuntimeCatalog(addr, "", 0)
+		redis, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer redis.Close()
 		catalog = redis
 	}
@@ -318,13 +342,17 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 			t.Fatal(err)
 		}
 		defer pg.Close()
-		if err := pg.Migrate(ctx); err != nil {
+		if err := pg.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		db = pg
 	}
 	meta := &interruptedSuspend{MetadataStore: db, catalog: catalog}
-	hook := store.WebhookRecord{WebhookID: "e2e-lifecycle", TenantID: "local", Events: []string{"sandbox.created", "sandbox.suspended", "sandbox.resumed"}}
+	hook := store.WebhookRecord{
+		WebhookID: "e2e-lifecycle",
+		TenantID:  "local",
+		Events:    []string{"sandbox.created", "sandbox.suspended", "sandbox.resumed"},
+	}
 	if err := meta.CreateWebhook(ctx, &hook); err != nil {
 		t.Fatal(err)
 	}
@@ -463,11 +491,10 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	// 1. Build Golden Memory Template (Warmup -> Kubelet /checkpoint -> L1 Pin)
 	// =========================================================================
 	tplReqBody, _ := json.Marshal(apiserver.CreateTemplateRequest{
-		Name:          "python-agent-v1",
-		BaseImage:     "ghcr.io/lingdie/kontinue/python-agent:dev",
-		WarmupScript:  "printf 'baked-in-golden-memory' > ./golden_marker.txt",
-		PinInL1Tmpfs:  true,
-		TraceHotPages: true,
+		Name:         "python-agent-v1",
+		BaseImage:    "ghcr.io/lingdie/kontinue/python-agent:dev",
+		WarmupScript: "printf 'baked-in-golden-memory' > ./golden_marker.txt",
+		PinInL1Tmpfs: true,
 	})
 	tplResp, err := httpClient.Post(apiHTTP.URL+"/v1/templates", "application/json", bytes.NewReader(tplReqBody))
 	if err != nil {
@@ -549,7 +576,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	if err := catalog.PublishRoute(ctx, *route); err != nil {
 		t.Fatalf("idempotent route publication: %v", err)
 	}
-	// Security check: Gateway MUST reject external calls to /internal/init!
+	// Security check: Gateway MUST reject external calls to /internal/init.
 	secReq, _ := http.NewRequest(http.MethodPost, gwHTTP.URL+protocol.PathInternalInit, strings.NewReader(`{}`))
 	secReq.Header.Set(protocol.HeaderKontinueSandboxID, sbx.SandboxID)
 	secResp, _ := httpClient.Do(secReq)
@@ -558,7 +585,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	}
 	_ = secResp.Body.Close()
 
-	// Verify Golden Template state + dynamically injected secret env via Gateway -> Rust ktd!
+	// Verify Golden Template state + dynamically injected secret env via Gateway -> Rust ktd.
 	execThroughGateway := func(sandboxID, token, shellCmd string) (*protocol.ExecResponse, string, error) {
 		raw, _ := json.Marshal(protocol.ExecRequest{Command: []string{"/bin/sh", "-c", shellCmd}})
 		req, _ := http.NewRequest(http.MethodPost, gwHTTP.URL+protocol.PathProcessExec, bytes.NewReader(raw))
@@ -644,7 +671,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	_ = json.NewDecoder(suspResp.Body).Decode(&suspSnap)
 	_ = suspResp.Body.Close()
 
-	// Verify 2MiB Blake3 incremental deduplication reused unchanged template chunk!
+	// Verify 2MiB Blake3 incremental deduplication reused unchanged template chunk.
 	if suspSnap.BootstrapToken != "" {
 		t.Fatal("suspend disclosed the bootstrap credential")
 	}
@@ -652,7 +679,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		t.Fatalf("expected incremental Blake3 dedup (1 dirty, 1 reused), got dirty=%d reused=%d", suspSnap.DirtyChunks, suspSnap.ReusedChunks)
 	}
 
-	// Drain remaining slots on Node A and register a slot ONLY on Node B to force Cross-Node P2P + Lazy Arena restore!
+	// Drain remaining slots on Node A and register a slot ONLY on Node B to force Cross-Node P2P + Lazy Arena restore.
 	for {
 		if _, cErr := catalog.ClaimIdleSlot(ctx, "worker-node-a", protocol.DefaultCarrierTier); cErr != nil {
 			break
@@ -676,7 +703,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		t.Fatal(err)
 	}
 
-	// Fire 16 concurrent Agent requests at kontinue-gateway while sbx-agent-007 is SUSPENDED!
+	// Fire 16 concurrent Agent requests at kontinue-gateway while sbx-agent-007 is SUSPENDED.
 	const concurrentCallers = 16
 	var wg sync.WaitGroup
 	errs := make(chan error, concurrentCallers)
@@ -773,7 +800,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 	}
 
 	// =========================================================================
-	// 5. Verify Unified Cross-Language (Go + Rust ktd) Trace Waterfall!
+	// 5. Verify Unified Cross-Language (Go + Rust ktd) Trace Waterfall.
 	// =========================================================================
 	var sampleTraceID string
 	for tid := range traceIDs {
@@ -786,7 +813,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 		t.Fatalf("expected non-empty X-Trace-ID header from gateway")
 	}
 
-	// Query both Go FlightRecorder AND live Rust ktd's /debug/traces endpoint!
+	// Query both Go FlightRecorder AND live Rust ktd's /debug/traces endpoint.
 	liveRoute, err := catalog.GetRoute(ctx, sbx.SandboxID)
 	if err != nil {
 		t.Fatalf("GetRoute after resume: %v", err)
@@ -810,7 +837,7 @@ func TestFullPolyglotPipeline_GoldenTemplate_Clone_Fork_Suspend_CrossNodeP2PResu
 			servicesSeen = append(servicesSeen, sp.Service)
 		}
 	}
-	// Both Go ("kontinue-e2e") and Rust ("ktd") must appear in the unified trace query!
+	// Both Go ("kontinue-e2e") and Rust ("ktd") must appear in the unified trace query.
 	if !slices.Contains(servicesSeen, "kontinue-e2e") || !slices.Contains(servicesSeen, "ktd") {
 		t.Fatalf("expected spans from both Go services and Rust ktd, got services=%v", servicesSeen)
 	}

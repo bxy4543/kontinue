@@ -1,0 +1,9 @@
+apiVersion: kontinue.sh/v1alpha1
+kind: SandboxPool
+metadata:
+  name: checkpoint-workers
+  namespace: kontinue-sandboxes
+spec:
+  nodeSelector:
+    kontinue.sh/memory-ckpt-ready: "true"
+  targetIdlePerNode: 8

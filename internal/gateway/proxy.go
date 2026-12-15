@@ -9,11 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,7 @@ type Config struct {
 // - Routes https://<port>-<sandbox-id>.<domain> and X-Kontinue-Sandbox-ID traffic directly to PodIP via Redis;
 // - Blocks /internal/* control paths unconditionally;
 // - Tracks active connections and debounces kt:active_at:{id} heartbeats;
-// - Transparently wakes SUSPENDED sandboxes via singleflight.Group auto-resume!
+// - Transparently wakes SUSPENDED sandboxes via singleflight.Group auto-resume.
 type Gateway struct {
 	cfg        Config
 	httpClient *http.Client
@@ -95,12 +96,6 @@ func (g *Gateway) ActiveConnections(sandboxID string) int64 {
 }
 
 func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
-	// Security boundary: NEVER allow external ingress to reach ktd's /internal/* endpoints!
-	if protocol.IsInternalControlPath(r.URL.Path) {
-		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
-		return
-	}
-
 	if sandboxID, token := websocketCredentials(r); sandboxID != "" {
 		if r.Header.Get(protocol.HeaderKontinueSandboxID) == "" {
 			r.Header.Set(protocol.HeaderKontinueSandboxID, sandboxID)
@@ -110,6 +105,11 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sandboxID, targetPort := g.resolveTarget(r)
+	// Check the effective upstream path after removing the local preview prefix.
+	if protocol.IsInternalControlPath(r.URL.Path) || protocol.IsInternalControlPath(path.Clean(r.URL.Path)) {
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		return
+	}
 	if sandboxID == "" {
 		http.Error(w, `{"error":"missing sandbox identifier in Host or X-Kontinue-Sandbox-ID"}`, http.StatusBadRequest)
 		return
@@ -124,7 +124,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 	requestID := rand.Text()
 	route, err := g.cfg.Catalog.AdmitRoute(ctx, sandboxID, requestID)
 	if errors.Is(err, store.ErrNotFound) {
-		// Auto-Resume path: coalesce concurrent requests for this suspended sandbox into ONE wakeup flight!
+		// Auto-Resume path: coalesce concurrent requests for this suspended sandbox into ONE wakeup flight.
 		if err = g.autoResumeSingleflight(ctx, sandboxID, token); err == nil {
 			route, err = g.cfg.Catalog.AdmitRoute(ctx, sandboxID, requestID)
 		}
@@ -164,7 +164,9 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	proxy := &httputil.ReverseProxy{
-		Director: func(outReq *http.Request) {
+		Rewrite: func(req *httputil.ProxyRequest) {
+			req.SetXForwarded()
+			outReq := req.Out
 			outReq.URL.Scheme = targetURL.Scheme
 			outReq.URL.Host = targetURL.Host
 			outReq.Host = targetURL.Host
@@ -181,7 +183,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeUpstreamError(w http.ResponseWriter, r *http.Request, statusCode int, code, message string, err error) {
-	log.Printf("sandbox proxy failed trace_id=%q status=%d code=%s detail=%q", telemetry.TraceIDFromContext(r.Context()), statusCode, code, err)
+	slog.Warn("sandbox proxy failed", "trace_id", telemetry.TraceIDFromContext(r.Context()), "status", statusCode, "code", code, "error", err)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "error": message})
@@ -238,17 +240,40 @@ func (g *Gateway) resolveTarget(r *http.Request) (sandboxID string, port int) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+	// Local SDK URLs encode the target in the first path component
+	// because loopback addresses cannot use the preview subdomain.
+	if strings.EqualFold(host, "localhost") || host == "127.0.0.1" {
+		label, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+		decoded, err := url.PathUnescape(label)
+		if err != nil || strings.Contains(decoded, "/") {
+			return "", port
+		}
+		id, p := parsePreviewLabel(decoded)
+		if id != "" {
+			raw := "/" + rest
+			decodedPath, err := url.PathUnescape(raw)
+			if err != nil {
+				return "", port
+			}
+			r.URL.Path, r.URL.RawPath = decodedPath, raw
+		}
+		return id, p
+	}
 	label, domain, found := strings.Cut(strings.TrimSuffix(host, "."), ".")
 	if !found || domain == "" || !strings.EqualFold(domain, strings.TrimSuffix(g.cfg.BaseDomain, ".")) {
 		return "", port
 	}
+	return parsePreviewLabel(label)
+}
+
+func parsePreviewLabel(label string) (string, int) {
 	portLabel, id, found := strings.Cut(label, "-")
 	if found && id != "" {
 		if p, err := strconv.ParseUint(portLabel, 10, 16); err == nil && p > 0 {
 			return id, int(p)
 		}
 	}
-	return "", port
+	return "", protocol.DefaultKtdPort
 }
 
 // websocketCredentials allows browser WebSocket clients to authenticate without

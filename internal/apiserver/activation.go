@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -19,9 +19,6 @@ var errActivationAdvanced = errors.New("execution advanced during placement")
 
 // Bind activation to the durable sandbox owner, including on reconciliation.
 func bindActivationOwner(req *protocol.ActivateSlotRequest, owner string, required bool) {
-	if owner == "" {
-		owner = localTenant
-	}
 	req.EgressTenant = owner
 	req.RequireEgressPolicy = required
 }
@@ -82,9 +79,10 @@ func (s *Server) runtimeVolumeMounts(ctx context.Context, sb *store.SandboxRecor
 		if !v.OwnedBy(sb.TenantID) {
 			return nil, store.ErrNotFound
 		}
-		if v.StorageID != "" {
-			mounts[i].VolumeID = v.StorageID
+		if v.StorageID == "" {
+			return nil, fmt.Errorf("volume %s has no storage ID", mount.VolumeID)
 		}
+		mounts[i].VolumeID = v.StorageID
 	}
 	return mounts, nil
 }
@@ -106,7 +104,7 @@ func (s *Server) checkLocalRestore(ctx context.Context, node protocol.NodeHeartb
 // Called under the execution lock for a permanent failure of this activation.
 func (s *Server) recordActivationFailure(ctx context.Context, sb *store.SandboxRecord, err error, reason string) error {
 	sb.State, sb.FailureReason = store.SandboxStateFailed, reason
-	log.Printf("sandbox activation failed sandbox=%q execution=%d detail=%q", sb.SandboxID, sb.ExecutionID, err)
+	slog.Warn("sandbox activation failed", "sandbox_id", sb.SandboxID, "execution_id", sb.ExecutionID, "error", err)
 	if saveErr := s.cfg.Meta.SaveSandbox(ctx, sb); saveErr != nil {
 		return errors.Join(err, saveErr)
 	}
@@ -142,7 +140,15 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 		}
 	}
 	if sb.PendingPlacement == nil {
-		request := PlacementRequest{VolumeStoreID: volumeStoreID, RequireEgressPolicy: s.cfg.RequireEgressPolicy || sb.EgressPolicy != nil, LifecycleID: sb.LifecycleID, Tier: sb.Tier, SnapshotID: sb.ActiveSnapshotID, OriginNodeID: sb.OriginNodeID, AllowFilesystemOnlyFallback: sb.AllowFilesystemOnlyFallback}
+		request := PlacementRequest{
+			VolumeStoreID:               volumeStoreID,
+			RequireEgressPolicy:         s.cfg.RequireEgressPolicy || sb.EgressPolicy != nil,
+			LifecycleID:                 sb.LifecycleID,
+			Tier:                        sb.Tier,
+			SnapshotID:                  sb.ActiveSnapshotID,
+			OriginNodeID:                sb.OriginNodeID,
+			AllowFilesystemOnlyFallback: sb.AllowFilesystemOnlyFallback,
+		}
 		if snapshot != nil {
 			request.RequiredFingerprint = snapshot.Fingerprint
 			request.emptyPageImage = snapshot.TotalMemoryBytes == 0
@@ -219,36 +225,53 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 			slot.NodeID, slot.NodeIP, slot.NodeGRPCAddr = dec.Node.NodeID, dec.Node.NodeIP, dec.Node.GRPCAddr
 			// Record the intent to hydrate with the assignment. If we crash before
 			// the RPC, deletion fences an unstarted slot using this same identity.
-			sb.PendingPlacement = &store.ActivationPlacement{Slot: slot, RestoreMode: dec.RestoreMode, RequireEgressPolicy: request.RequireEgressPolicy, HydrationStarted: true}
+			sb.PendingPlacement = &store.ActivationPlacement{
+				Slot:                slot,
+				RestoreMode:         dec.RestoreMode,
+				RequireEgressPolicy: request.RequireEgressPolicy,
+			}
 			sb.CurrentNodeID, sb.CurrentSlotID = slot.NodeID, slot.SlotID
 			// Persist the reservation's writer before activation can admit traffic.
 			// A repaired route on a later writer can have lost active requests.
 			sb.PlacementWriter = dec.Writer
 			sb.CarrierPodNamespace, sb.CarrierPodName = slot.PodNamespace, slot.PodName
 			sb.PodIP = slot.PodIP
-			sb.PoolAllocation = "WARM_POOL"
-			if dec.ColdFallback {
-				sb.PoolAllocation = "COLD_FALLBACK"
-			}
+			sb.PoolAllocation = dec.Allocation
 			if err = s.cfg.Meta.SaveSandbox(ctx, sb); err != nil {
 				return nil, err
 			}
+			s.recordAllocation(sb.PoolAllocation)
 		}
 	}
 	if err := s.cfg.Catalog.FinishReservation(ctx, sb.LifecycleID, false); err != nil {
 		return nil, err
 	}
 	p := sb.PendingPlacement
-	if !p.HydrationStarted || (s.cfg.RequireEgressPolicy && !p.RequireEgressPolicy) {
-		p.RequireEgressPolicy = p.RequireEgressPolicy || s.cfg.RequireEgressPolicy
-		p.HydrationStarted = true
+	if s.cfg.RequireEgressPolicy && !p.RequireEgressPolicy {
+		p.RequireEgressPolicy = true
 		if err := s.cfg.Meta.SaveSandbox(ctx, sb); err != nil {
 			return nil, err
 		}
 	}
-	req := &protocol.ActivateSlotRequest{VolumeStoreID: volumeStoreID, EgressPolicy: sb.EgressPolicy, Slot: p.Slot, SandboxID: sb.SandboxID, ExecutionID: sb.ExecutionID, LifecycleID: sb.LifecycleID,
-		TemplateID: sb.TemplateID, SnapshotID: sb.ActiveSnapshotID, RestoreMode: p.RestoreMode,
-		BaseImage: sb.BaseImage, BootstrapToken: sb.BootstrapToken, AccessToken: sb.AccessToken, EnvVars: sb.EnvVars, Volumes: mounts, CPUMillis: sb.CPUMillis, MemoryBytes: sb.MemoryBytes, DeferRoutePublication: true}
+	req := &protocol.ActivateSlotRequest{
+		VolumeStoreID:         volumeStoreID,
+		EgressPolicy:          sb.EgressPolicy,
+		Slot:                  p.Slot,
+		SandboxID:             sb.SandboxID,
+		ExecutionID:           sb.ExecutionID,
+		LifecycleID:           sb.LifecycleID,
+		TemplateID:            sb.TemplateID,
+		SnapshotID:            sb.ActiveSnapshotID,
+		RestoreMode:           p.RestoreMode,
+		BaseImage:             sb.BaseImage,
+		BootstrapToken:        sb.BootstrapToken,
+		AccessToken:           sb.AccessToken,
+		EnvVars:               sb.EnvVars,
+		Volumes:               mounts,
+		CPUMillis:             sb.CPUMillis,
+		MemoryBytes:           sb.MemoryBytes,
+		DeferRoutePublication: true,
+	}
 	if snapshot != nil {
 		req.ManifestDigest = snapshot.ManifestDigest
 	}
@@ -295,14 +318,11 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 	if hydrateErr != nil {
 		return nil, s.recordActivationFailure(ctx, sb, hydrateErr, status.Convert(hydrateErr).Message())
 	}
-	if result.ExecutionID != sb.ExecutionID || result.SandboxID != sb.SandboxID || result.PodIP == "" {
+	if result == nil || result.RestoreMode == "" || result.RestoreMode != p.RestoreMode || result.ExecutionID != sb.ExecutionID || result.SandboxID != sb.SandboxID || result.PodIP == "" {
 		return nil, fmt.Errorf("unexpected activation result for slot %s", p.Slot.SlotID)
 	}
 	sb.PodIP = result.PodIP
 	sb.RestoreMode = result.RestoreMode
-	if sb.RestoreMode == "" {
-		sb.RestoreMode = p.RestoreMode // Older workers may omit the result field.
-	}
 	sb.ArenaTier = result.ArenaTier
 	sb.RestoreViewCopiedBytes = result.RestoreViewCopiedBytes
 	sb.OriginNodeID = sb.CurrentNodeID
@@ -321,8 +341,19 @@ func (s *Server) advanceWithSnapshot(ctx context.Context, sb *store.SandboxRecor
 	if event != nil {
 		s.wakeWebhookWorker()
 	}
-	route := protocol.RouteRecord{NodeID: sb.CurrentNodeID, NodeIP: p.Slot.NodeIP, NodeGRPCAddr: p.Slot.NodeGRPCAddr, SlotID: sb.CurrentSlotID,
-		SandboxID: sb.SandboxID, ExecutionID: sb.ExecutionID, LifecycleID: sb.LifecycleID, CarrierPodName: sb.CarrierPodName, PodNamespace: sb.CarrierPodNamespace, PodIP: sb.PodIP, StartedAt: time.Now().UTC()}
+	route := protocol.RouteRecord{
+		NodeID:         sb.CurrentNodeID,
+		NodeIP:         p.Slot.NodeIP,
+		NodeGRPCAddr:   p.Slot.NodeGRPCAddr,
+		SlotID:         sb.CurrentSlotID,
+		SandboxID:      sb.SandboxID,
+		ExecutionID:    sb.ExecutionID,
+		LifecycleID:    sb.LifecycleID,
+		CarrierPodName: sb.CarrierPodName,
+		PodNamespace:   sb.CarrierPodNamespace,
+		PodIP:          sb.PodIP,
+		StartedAt:      time.Now().UTC(),
+	}
 	route.AccessDigest = protocol.AccessDigest(sb.AccessToken)
 	route.OwnerKey = store.OwnerKey(route)
 	if err := s.cfg.Catalog.PublishRoute(ctx, route); err != nil {

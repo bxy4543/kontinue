@@ -157,7 +157,7 @@ func (p *PlacementEngine) pullIdleSlot(ctx context.Context, req PlacementRequest
 		if selected.pull != nil && selected.pull.PreferredSlotID != "" {
 			res, err = p.catalog.ReservePreferredIdleSlot(ctx, selected.node.NodeID, req.Tier, req.LifecycleID, selected.pull.PreferredSlotID)
 		} else {
-			res, err = p.catalog.ReserveIdleSlot(ctx, selected.node.NodeID, req.Tier, req.LifecycleID, false)
+			res, err = p.catalog.ReserveIdleSlot(ctx, selected.node.NodeID, req.Tier, req.LifecycleID)
 		}
 		if err == nil && res.Slot.NodeID == selected.node.NodeID {
 			return res, selected, nil

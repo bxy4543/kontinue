@@ -120,6 +120,8 @@ flowchart TB
 
 在冷启动激活时，API 在生命周期锁的保护下持久化执行意图，并启动或复用对应的 Carrier。等待节点就绪期间会先归还 PostgreSQL 连接；工作节点可将 Carrier 预留给预期生命周期，API 在重新获取锁并核验记录后再继续推进。若在等待激活期间收到删除请求，可取消该预留预期或释放尚未使用的预留槽位。
 
+等待专用 Pod 时，同节点、同 tier 可能出现空闲槽位。API 重新检查生命周期和节点可调度性，Redis 核对预期 Pod 并原子确定唯一分配结果。如果共享槽位先被领取，晚到的专用 Pod 按取消后的发布规则处理。详见[补池上限与分配路径](TEMPLATE_TO_SANDBOX.zh.md)。
+
 一旦 CRI 确认了 Pod 身份与 CNI 网络，专用 Carrier 即可启动独立的客体实例；该预留归属于单一生命周期。对于已被取消的 Pod，在其占位容器启动且常规检查通过后，工作节点可将其重新纳入共享空闲池。若客体触发原生检查点，工作节点会在 Kubelet 调用 CRI shim 之前，将运行中占位容器的 CRI ID 绑定到该客体上。
 
 执行检查点时，API 先向 `kontinued` 发送 `PrepareCheckpoint`，随后调用 `POST https://<node-ip>:10250/checkpoint/{ns}/{carrier-pod}/sandbox`。待节点确认捕获与上传完成后，API 将快照记录写入 PostgreSQL。PostgreSQL 咨询锁用于串行化同一沙箱上的生命周期操作；每次分叉（fork）都会分配高于其父沙箱客体内存中所保留的执行代数。
@@ -352,7 +354,7 @@ kontinue/
 
 ## 租户凭证与生命周期归属权
 
-Kind 部署会将 `kontinue-api-credentials` 挂载到 API Server 中，其中的 `tenants.json` 保存了租户名到 Bearer 凭证的映射。发起生命周期与模板请求时，需在 `Authorization` 请求头中提供对应租户的 Bearer 凭证。Kind 引导脚本会在首次部署时为 `local` 租户生成随机凭证；修改 Secret 中的租户条目并滚动更新 API Server 即可变更访问权限。`trace-token` 键用于授权访问 API 与网关的管理链路追踪端点。`ktctl` 在发起生命周期请求时读取 `KONTINUE_TENANT_TOKEN`，在采集链路追踪时读取 `KONTINUE_TRACE_TOKEN`。
+Kind 部署会将 `kontinue-api-credentials` 挂载到 API Server 中，其中的 `tenants.json` 保存了租户名到非空 Bearer 凭证数组的映射。发起生命周期与模板请求时，需在 `Authorization` 请求头中提供对应租户的 Bearer 凭证。Kind 引导脚本会在首次部署时为 `local` 租户生成随机凭证；修改 Secret 中的租户条目并滚动更新 API Server 即可变更访问权限。`trace-token` 键用于授权访问 API 与网关的管理链路追踪端点。`ktctl` 在发起生命周期请求时读取 `KONTINUE_TENANT_TOKEN`，在采集链路追踪时读取 `KONTINUE_TRACE_TOKEN`。
 
 PostgreSQL 在沙箱与模板记录上持久化保存了归属租户；历史未标记归属者的记录默认归属于 `local`。分叉出的子沙箱继承其父沙箱的所属租户。创建请求携带的幂等键（Idempotency-Key）作用域限定在“租户 + 沙箱记录生命周期”之内：即使在 API 实例替换重启后，完全一致的重试请求仍可找回原始凭证，而参数变更的请求则会触发冲突错误。创建与分叉接口会签发沙箱凭证；元数据查询、挂起与恢复接口则不返回凭证。
 

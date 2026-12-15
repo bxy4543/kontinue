@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
@@ -46,8 +48,17 @@ func TestSnapshotEgressPersistsThroughCreateAndUnqualifiedPlacement(t *testing.T
 		defer server.Close()
 		id := "eg-" + randHex(7)
 		policy := &protocol.EgressPolicy{Allow: []protocol.EgressRule{{CIDR: "192.0.2.0/24", Protocol: "tcp", Ports: []uint16{80, 443}}}}
-		capture := &store.SnapshotRecord{SnapshotID: id, SourceExecutionID: 7, TenantID: localTenant, Kind: protocol.SnapshotKindPersistent, BaseImage: "image", EgressPolicy: policy.Clone()}
-		if err := meta.CreateSnapshot(ctx, capture); err != nil {
+		capture := &store.SnapshotRecord{
+			CarrierTier:       "default",
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        id,
+			SourceExecutionID: 7,
+			TenantID:          localTenant,
+			Kind:              protocol.SnapshotKindPersistent,
+			BaseImage:         "image",
+			EgressPolicy:      policy.Clone(),
+		}
+		if err := storetest.PublishSnapshot(ctx, meta, capture); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(ctx, id) })
@@ -77,7 +88,7 @@ func TestSnapshotEgressPersistsThroughCreateAndUnqualifiedPlacement(t *testing.T
 		offline := &protocol.EgressPolicy{Allow: []protocol.EgressRule{}}
 		capture.SnapshotID = id + "-offline"
 		capture.EgressPolicy = offline
-		if err := meta.CreateSnapshot(ctx, capture); err != nil {
+		if err := storetest.PublishSnapshot(ctx, meta, capture); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = meta.DeleteSnapshot(ctx, id+"-offline") })

@@ -2,7 +2,7 @@ package hydrator
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,8 +43,11 @@ func (p *preparedGuestPool) finishActivation() {
 
 func newPreparedGuestPool(s *Service, limit int) *preparedGuestPool {
 	return &preparedGuestPool{
-		service: s, limit: limit, wake: make(chan struct{}, 1),
-		ready: make(map[string]*preparedGuest), working: make(map[string]*preparedJob),
+		service: s,
+		limit:   limit,
+		wake:    make(chan struct{}, 1),
+		ready:   make(map[string]*preparedGuest),
+		working: make(map[string]*preparedJob),
 	}
 }
 
@@ -130,7 +133,7 @@ func (p *preparedGuestPool) reportError(err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if time.Since(p.lastError) > 15*time.Second {
-		log.Printf("prepare idle Carriers on %s: %v", p.service.cfg.NodeID, err)
+		slog.Warn("prepare idle Carriers", "node_id", p.service.cfg.NodeID, "error", err)
 		p.lastError = time.Now()
 	}
 }

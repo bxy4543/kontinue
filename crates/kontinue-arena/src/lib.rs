@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
-use std::path::Path;
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -62,7 +62,10 @@ pub struct ChunkDiffInput<'a> {
 /// Streams `pages.img` in fixed 2MiB buffers, skips zero blocks, deduplicates unchanged blocks
 /// against `parent_manifest` via BLAKE3, writes only dirty chunks into `cas_root`, and returns `SnapshotManifest`.
 pub fn chunk_and_diff_snapshot(input: ChunkDiffInput<'_>) -> Result<SnapshotManifest, String> {
-    if input.parent_manifest.is_some_and(|p| p.snapshot_id != input.parent_snapshot_id) {
+    if input
+        .parent_manifest
+        .is_some_and(|p| p.snapshot_id != input.parent_snapshot_id)
+    {
         return Err("parent manifest does not match the requested parent snapshot".into());
     }
     let parent_hashes: HashSet<&str> = input
@@ -101,7 +104,9 @@ pub fn chunk_and_diff_snapshot(input: ChunkDiffInput<'_>) -> Result<SnapshotMani
     let mut reused_count: i32 = 0;
     let mut zero_count: i32 = 0;
 
-    let include_memory = pages_path.try_exists().map_err(|e| format!("stat pages.img: {}", e))?;
+    let include_memory = pages_path
+        .try_exists()
+        .map_err(|e| format!("stat pages.img: {}", e))?;
     if include_memory {
         let f = File::open(&pages_path).map_err(|e| format!("open pages.img: {}", e))?;
         let mut reader = BufReader::with_capacity(DEFAULT_CHUNK_SIZE, f);
@@ -156,7 +161,11 @@ pub fn chunk_and_diff_snapshot(input: ChunkDiffInput<'_>) -> Result<SnapshotMani
 
     let (rootfs_hash, rootfs_size) = stage_artifact(
         &input.raw_ckpt_dir.join("rootfs-upper.tar"),
-        &input.cas_root.join("snapshots").join(input.snapshot_id).join("rootfs-upper.tar"),
+        &input
+            .cas_root
+            .join("snapshots")
+            .join(input.snapshot_id)
+            .join("rootfs-upper.tar"),
     )?;
 
     Ok(SnapshotManifest {
@@ -201,10 +210,8 @@ pub fn materialize_local_view(
     for name in [GVISOR_CHECKPOINT_IMG, GVISOR_PAGES_META_IMG] {
         let src = snap_dir.join(name);
         let dst = view_dir.join(name);
-        if src.exists() && !dst.exists() {
-            if fs::hard_link(&src, &dst).is_err() {
-                fs::copy(&src, &dst).map_err(|e| format!("copy {:?}: {}", src, e))?;
-            }
+        if src.exists() && !dst.exists() && fs::hard_link(&src, &dst).is_err() {
+            fs::copy(&src, &dst).map_err(|e| format!("copy {:?}: {}", src, e))?;
         }
     }
 
@@ -243,9 +250,17 @@ pub fn materialize_local_view(
 // Compare incrementally against the page already in hand. A stale or
 // truncated cache entry is replaced by the current capture's bytes.
 fn matches_local_chunk(path: &Path, expected: &[u8]) -> bool {
-    let Ok(mut file) = OpenOptions::new().read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path) else { return false };
-    if !file.metadata().is_ok_and(|info| info.is_file() && info.len() == expected.len() as u64) {
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+    else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|info| info.is_file() && info.len() == expected.len() as u64)
+    {
         return false;
     }
     let mut buf = [0u8; 32 * 1024];
@@ -298,7 +313,10 @@ fn atomic_write(dst: &Path, data: &[u8]) -> Result<(), String> {
     atomic_write_with(dst, |file| file.write_all(data))
 }
 
-fn atomic_write_with<T>(dst: &Path, write: impl FnOnce(&mut File) -> std::io::Result<T>) -> Result<T, String> {
+fn atomic_write_with<T>(
+    dst: &Path,
+    write: impl FnOnce(&mut File) -> std::io::Result<T>,
+) -> Result<T, String> {
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {:?}: {}", parent, e))?;
     }
@@ -306,7 +324,12 @@ fn atomic_write_with<T>(dst: &Path, write: impl FnOnce(&mut File) -> std::io::Re
     let (tmp, mut file) = loop {
         let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let tmp = dst.with_file_name(format!(".chunk-{}-{}", std::process::id(), id));
-        match OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp) {
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)
+        {
             Ok(file) => break (tmp, file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("create {:?}: {}", tmp, e)),
@@ -314,10 +337,12 @@ fn atomic_write_with<T>(dst: &Path, write: impl FnOnce(&mut File) -> std::io::Re
     };
     let written = write(&mut file).and_then(|value| file.sync_all().map(|_| value));
     drop(file);
-    written.and_then(|value| fs::rename(&tmp, dst).map(|_| value)).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("publish {:?}: {}", dst, e)
-    })
+    written
+        .and_then(|value| fs::rename(&tmp, dst).map(|_| value))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("publish {:?}: {}", dst, e)
+        })
 }
 
 #[cfg(test)]
@@ -326,7 +351,8 @@ mod tests {
 
     #[test]
     fn test_2mib_blake3_incremental_diff_and_sparse_materialize() {
-        let tmp = std::env::temp_dir().join(format!("kt-arena-test-{}", kt_protocol::now_unix_nanos()));
+        let tmp =
+            std::env::temp_dir().join(format!("kt-arena-test-{}", kt_protocol::now_unix_nanos()));
         let cas = tmp.join("cas");
         let tpl_raw = tmp.join("tpl-raw");
         let sess_raw = tmp.join("sess-raw");

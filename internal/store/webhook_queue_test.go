@@ -28,7 +28,7 @@ func TestWebhookQueueRecovery(t *testing.T) {
 			return db
 		}
 		writer, replacement := open(), open()
-		if err := writer.Migrate(context.Background()); err != nil {
+		if err := writer.Initialize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		checkWebhookQueue(t, writer, replacement)
@@ -39,9 +39,19 @@ func checkWebhookQueue(t *testing.T, writer, replacement store.MetadataStore) {
 	t.Helper()
 	ctx := context.Background()
 	for _, hook := range []store.WebhookRecord{
-		{WebhookID: "queue-match", TenantID: "queue-one", Events: []string{"template.build.*"}, Secret: "test-secret", URL: "https://example.test/events"},
+		{
+			WebhookID: "queue-match",
+			TenantID:  "queue-one",
+			Events:    []string{"template.build.*"},
+			Secret:    "test-secret",
+			URL:       "https://example.test/events",
+		},
 		{WebhookID: "queue-other-tenant", TenantID: "queue-two", Events: []string{"*"}},
-		{WebhookID: "queue-other-event", TenantID: "queue-one", Events: []string{"template.buil.*", "sandbox.created"}},
+		{
+			WebhookID: "queue-other-event",
+			TenantID:  "queue-one",
+			Events:    []string{"template.buil.*", "sandbox.created"},
+		},
 	} {
 		if err := writer.CreateWebhook(ctx, &hook); err != nil {
 			t.Fatal(err)

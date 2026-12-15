@@ -63,14 +63,20 @@ fn file_io(operation: &str, path: &Path, mode: u32, secondary: Option<&Path>) ->
             }
         }
         "rename" => {
-            let target = secondary
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing rename target"))?;
+            let target = secondary.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing rename target")
+            })?;
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
             fs::rename(path, target)?;
         }
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown file operation")),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unknown file operation",
+            ))
+        }
     }
     Ok(())
 }
@@ -111,7 +117,10 @@ impl KtdService {
         write: Option<(&[u8], u32)>,
     ) -> Result<Vec<u8>, (u16, String)> {
         {
-            let mut state = self.state.lock().map_err(|_| (500, "poisoned lock".into()))?;
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| (500, "poisoned lock".into()))?;
             if state.frozen {
                 return Err((503, "sandbox is frozen for checkpointing".into()));
             }
@@ -140,13 +149,18 @@ fn run_helper(
         .arg(operation)
         .arg(path)
         .arg(write.map_or(0, |(_, mode)| mode).to_string())
-        .stdin(if write.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if write.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(secondary) = secondary {
         cmd.arg(secondary);
     }
     #[cfg(unix)]
+    // SAFETY: The hook captures no borrowed state and changes credentials only in the child.
     unsafe {
         use std::os::unix::process::CommandExt;
         cmd.pre_exec(|| crate::platform::enter_workload_identity().map_err(io::Error::other));

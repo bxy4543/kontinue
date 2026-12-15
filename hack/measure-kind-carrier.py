@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Join a zero-idle startup benchmark to Kind worker CRI, CNI and registration captures."""
+
 import argparse
+import json
+import re
 from collections import defaultdict
 from datetime import datetime
-import json
 from pathlib import Path
-import re
 
 
 def nanoseconds(timestamp):
@@ -20,8 +21,11 @@ def containerd_records(path):
         if not match:
             continue
         timestamp = nanoseconds(match[1])
-        message, _ = decoder.raw_decode(line[match.end():])
-        if match := re.fullmatch(r'RunPodSandbox for name:"(kt-carrier-[^"]+)"\s+uid:"([^"]+)"\s+namespace:"kontinue-sandboxes"(?: returns sandbox id "([^"]+)")?', message):
+        message, _ = decoder.raw_decode(line[match.end() :])
+        if match := re.fullmatch(
+            r'RunPodSandbox for name:"(kt-carrier-[^"]+)"\s+uid:"([^"]+)"\s+namespace:"kontinue-sandboxes"(?: returns sandbox id "([^"]+)")?',
+            message,
+        ):
             name, uid, sandbox = match.groups()
             if sandbox is None:
                 sandboxes[name] = {"uid": uid, "run_start": timestamp}
@@ -31,9 +35,14 @@ def containerd_records(path):
                     continue
                 assert row["uid"] == uid
                 row.update(sandbox=sandbox, run_end=timestamp)
-        elif match := re.match(r'CreateContainer within sandbox "([^"]+)" for container name:"sandbox"', message):
+        elif match := re.match(
+            r'CreateContainer within sandbox "([^"]+)" for container name:"sandbox"', message
+        ):
             containers.setdefault(match[1], {})["create_start"] = timestamp
-        elif match := re.fullmatch(r'CreateContainer within sandbox "([^"]+)" for name:"sandbox" returns container id "([^"]+)"', message):
+        elif match := re.fullmatch(
+            r'CreateContainer within sandbox "([^"]+)" for name:"sandbox" returns container id "([^"]+)"',
+            message,
+        ):
             containers.setdefault(match[1], {}).update(container=match[2], create_end=timestamp)
         elif match := re.fullmatch(r'StartContainer for "([^"]+)"', message):
             starts[match[1]] = timestamp
@@ -54,7 +63,10 @@ def started_containers(path):
             continue
         pod = event.get("podSandboxStatus", {})
         for container in event.get("containersStatuses", []):
-            if container["id"] == event["containerId"] and container["metadata"]["name"] == "sandbox":
+            if (
+                container["id"] == event["containerId"]
+                and container["metadata"]["name"] == "sandbox"
+            ):
                 started[container["id"]] = pod["metadata"]["uid"], int(container["startedAt"])
     return started
 
@@ -71,10 +83,15 @@ def cni_calls(path):
 def registration_times(path):
     records = defaultdict(list)
     for line in path.read_text().splitlines():
-        match = re.search(r'(\S+Z) .*registered idle Carrier Slot .*\(pod=kontinue-sandboxes/(kt-carrier-[^ ]+) ', line)
-        if match:
-            uid = re.search(r" uid=([^ ]+) networkOnly=true", line)
-            records[match[2]].append((nanoseconds(match[1]), uid[1] if uid else None))
+        timestamp, _, message = line.partition(" ")
+        if not message.startswith("{"):
+            continue
+        event = json.loads(message)
+        if (
+            event.get("msg") == "registered idle Carrier"
+            and event.get("namespace") == "kontinue-sandboxes"
+        ):
+            records[event["pod_name"]].append((nanoseconds(timestamp), event.get("pod_uid")))
     return records
 
 
@@ -84,17 +101,23 @@ def measure(sample, records, registrations):
     sandbox = sandboxes[pod]
     uid = sandbox["uid"]
     plugin_calls = cni[sandbox["sandbox"]]
-    assert {"ptp", "portmap"}.issubset(plugin for plugin, _, _ in plugin_calls), "CNI ADD timing incomplete"
+    assert {"ptp", "portmap"}.issubset(plugin for plugin, _, _ in plugin_calls), (
+        "CNI ADD timing incomplete"
+    )
     cni_begin = min(begin for _, begin, _ in plugin_calls)
     cni_end = max(end for _, _, end in plugin_calls)
     # The container log is timestamped immediately after RegisterColdCarrier returns.
     ack = nanoseconds(sample["carrier_created_at"])
     observed = nanoseconds(sample["carrier_observed_at"])
-    registration, registration_uid = next(record for record in registrations[pod] if record[0] >= sandbox["run_start"])
+    registration, registration_uid = next(
+        record for record in registrations[pod] if record[0] >= sandbox["run_start"]
+    )
     if registration_uid is not None:
         assert registration_uid == uid, "registration Pod UID mismatch"
     # The kubelet can receive the Pod watch event before the Create reply.
-    assert sandbox["run_start"] <= cni_begin <= cni_end <= sandbox["run_end"], "CNI outside sandbox creation"
+    assert sandbox["run_start"] <= cni_begin <= cni_end <= sandbox["run_end"], (
+        "CNI outside sandbox creation"
+    )
     # The API can observe the Redis write before the worker has printed its log.
     phases = {
         "kubelet_before_cri": sandbox["run_start"] - ack,
@@ -110,8 +133,16 @@ def measure(sample, records, registrations):
     if container_id in started:
         event_uid, running = started[container_id]
         assert event_uid == uid, "CRI event Pod UID mismatch"
-        assert sandbox["run_end"] <= cri["create_start"] <= cri["create_end"] <= starts[container_id] <= running, "out-of-order placeholder events"
-        kubelet_gaps = cri["create_start"] - sandbox["run_end"] + starts[container_id] - cri["create_end"]
+        assert (
+            sandbox["run_end"]
+            <= cri["create_start"]
+            <= cri["create_end"]
+            <= starts[container_id]
+            <= running
+        ), "out-of-order placeholder events"
+        kubelet_gaps = (
+            cri["create_start"] - sandbox["run_end"] + starts[container_id] - cri["create_end"]
+        )
         phases.update(
             kubelet_outside_cri=sandbox["run_start"] - ack + kubelet_gaps,
             placeholder_after_sandbox=running - sandbox["run_end"],
@@ -123,7 +154,10 @@ def measure(sample, records, registrations):
         # An early Carrier may be released before kubelet starts the placeholder.
         assert registration_uid is not None, "missing CRI placeholder start event"
     return {
-        "sandboxId": sample["sandboxId"], "pod": pod, "uid": uid, "node": sample["node"],
+        "sandboxId": sample["sandboxId"],
+        "pod": pod,
+        "uid": uid,
+        "node": sample["node"],
         "networkOnlyRegistration": registration_uid is not None,
         "ms": {phase: round(duration / 1_000_000, 3) for phase, duration in phases.items()},
     }
@@ -132,7 +166,9 @@ def measure(sample, records, registrations):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", required=True, type=Path)
-    parser.add_argument("--capture", required=True, help="prefix of captured logs and benchmark directories")
+    parser.add_argument(
+        "--capture", required=True, help="prefix of captured logs and benchmark directories"
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     directory, prefix = args.directory, args.capture
@@ -157,7 +193,9 @@ def main():
         try:
             timelines.append(measure(sample, records, registers))
         except (KeyError, StopIteration, AssertionError) as exc:
-            unmatched.append({"sandboxId": sample["sandboxId"], "pod": sample["carrierPodName"], "why": str(exc)})
+            unmatched.append(
+                {"sandboxId": sample["sandboxId"], "pod": sample["carrierPodName"], "why": str(exc)}
+            )
     phases = defaultdict(list)
     for row in timelines:
         for phase, latency in row["ms"].items():
@@ -165,10 +203,22 @@ def main():
     stats = {}
     for phase, values in phases.items():
         values.sort()
-        stats[phase] = {"n": len(values), **{f"p{pct}": values[round((len(values) - 1) * pct / 100)] for pct in (50, 95)}}
-    result = {"matched": len(timelines), "stats_ms": stats, "unmatched": unmatched, "timelines": timelines}
+        stats[phase] = {
+            "n": len(values),
+            **{f"p{pct}": values[round((len(values) - 1) * pct / 100)] for pct in (50, 95)},
+        }
+    result = {
+        "matched": len(timelines),
+        "stats_ms": stats,
+        "unmatched": unmatched,
+        "timelines": timelines,
+    }
     args.output.write_text(json.dumps(result, indent=2) + "\n")
-    print(json.dumps({"matched": len(timelines), "unmatched": len(unmatched), "stats_ms": stats}, indent=2))
+    print(
+        json.dumps(
+            {"matched": len(timelines), "unmatched": len(unmatched), "stats_ms": stats}, indent=2
+        )
+    )
 
 
 if __name__ == "__main__":

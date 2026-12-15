@@ -38,10 +38,7 @@ def stages(rows):
     assert len(nodes) == 2
     for key in ("ready", "to_worker", "claim_to_worker", "worker", "native"):
         series = [
-            [
-                st.median(float(r[key]) for r in wave if r["node"] == node)
-                for wave in ordered
-            ]
+            [st.median(float(r[key]) for r in wave if r["node"] == node) for wave in ordered]
             for node in nodes
         ]
         print(
@@ -108,14 +105,10 @@ def stages(rows):
                 )
             ],
         )
-    print(
-        "Wave mean ready range", mean(ordered[0], "ready"), mean(ordered[-1], "ready")
-    )
+    print("Wave mean ready range", mean(ordered[0], "ready"), mean(ordered[-1], "ready"))
     print(
         "Slowest 5% distribution",
-        Counter(
-            r["block"] for r in sorted(rows, key=lambda r: -float(r["ready"]))[:20]
-        ),
+        Counter(r["block"] for r in sorted(rows, key=lambda r: -float(r["ready"]))[:20]),
     )
 
 
@@ -123,18 +116,13 @@ def summary(directory):
     old = read(directory / "previous.csv")
     assert len(old) == 1280
     for arm in ("base", "once", "aot", "graph"):
-        z = sorted(
-            (r for r in old if r["arm"] == arm), key=lambda r: -float(r["ready"])
-        )
+        z = sorted((r for r in old if r["arm"] == arm), key=lambda r: -float(r["ready"]))
         assert len(z) == 320
         for subset in (z, z[:16]):
             print(
                 arm,
                 len(subset),
-                {
-                    k: round(mean(subset, k), 3)
-                    for k in ("before", "placement", "gap", "to_worker")
-                },
+                {k: round(mean(subset, k), 3) for k in ("before", "placement", "gap", "to_worker")},
             )
     stages(read(directory / "detail.csv"))
 
@@ -148,7 +136,7 @@ def paired(rows, candidate, count, sensors=None, control="quiet"):
     print(control, "->", candidate)
 
     def compare(k, a, b):
-        diffs = [y - x for x, y in zip(a, b)]
+        diffs = [y - x for x, y in zip(a, b, strict=True)]
         boot = [sum(diffs[i] for i in ix) / count for ix in draws]
         print(
             k,
@@ -188,9 +176,7 @@ def paired(rows, candidate, count, sensors=None, control="quiet"):
         sensor = {(int(r["block"]), r["arm"]): r for r in sensors}
         assert len(sensor) == 2 * count
         for k in list(sensors[0])[3:]:
-            compare(
-                k, *[[float(sensor[i, arm][k]) for i in range(count)] for arm in names]
-            )
+            compare(k, *[[float(sensor[i, arm][k]) for i in range(count)] for arm in names])
         for arm in names:
             for k, stage in [
                 ("first_CPU", "to_worker"),
@@ -211,10 +197,7 @@ def paired(rows, candidate, count, sensors=None, control="quiet"):
         )
         print(
             "Minimum time from first probe completion to API start (ms)",
-            min(
-                float(r["first_to_api_ms"]) - float(r["first_Wall"]) / 1000
-                for r in sensors
-            ),
+            min(float(r["first_to_api_ms"]) - float(r["first_Wall"]) / 1000 for r in sensors),
         )
 
     def metrics(seq):
@@ -227,15 +210,12 @@ def paired(rows, candidate, count, sensors=None, control="quiet"):
             pct(maxima, 90) - pct(maxima, 10),
         )
 
-    data = [
-        [[float(r["ready"]) for r in groups[i, arm]] for i in range(count)]
-        for arm in names
-    ]
+    data = [[[float(r["ready"]) for r in groups[i, arm]] for i in range(count)] for arm in names]
     a, b = map(metrics, data)
     boot = []
     for ix in draws:
         x, y = [metrics([g[i] for i in ix]) for g in data]
-        boot.append([v - u for u, v in zip(x, y)])
+        boot.append([v - u for u, v in zip(x, y, strict=True)])
     for j, k in enumerate(("P50", "P95", "P99", "spread")):
         print(
             k,
@@ -256,15 +236,9 @@ if __name__ == "__main__":
             print(
                 "Native window means",
                 arm,
-                {
-                    k: round(mean(subset, k), 3)
-                    for k in subset[0]
-                    if k not in ("arm", "block")
-                },
+                {k: round(mean(subset, k), 3) for k in subset[0] if k not in ("arm", "block")},
             )
-    paired(
-        read(directory / "pulse.csv"), "pulse", 20, read(directory / "scheduler.csv")
-    )
+    paired(read(directory / "pulse.csv"), "pulse", 20, read(directory / "scheduler.csv"))
     for candidate in ("guest", "host"):
         paired(read(directory / "confirm.csv"), candidate, 18)
     paired(

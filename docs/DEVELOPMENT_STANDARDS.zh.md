@@ -4,6 +4,24 @@
 
 本文档定义了 Kontinue 的语言职责划分、内存与编码安全规则、跨组件契约、链路追踪要求以及里程碑测试门禁。
 
+## 本地验证
+
+开发阶段只维护当前协议和存储格式。数据库结构摘要不匹配时启动会失败。请保留已有数据，使用全新的开发数据库，并同步更新所有服务、SDK 和凭据文件。
+
+准备 Go（版本见 go.mod）、Rust stable、C 编译器、Python 3.11 以上、Node.js 26、npm、Helm 和 Make。在仓库根目录运行以下命令。
+
+```sh
+python3 -m venv tmp/checks
+. tmp/checks/bin/activate
+export PATH="$(go env GOPATH)/bin:$PATH"
+./hack/install-checks.sh
+make fmt
+make verify
+make build build-linux-go
+```
+
+`make verify` 执行静态检查、部署清单检查和 `make test`。跨语言测试会先构建 Rust 二进制。Linux 下的 ktd 会修改 /root 的所有者并切换 UID，因此此测试需要 Docker 隔离文件系统。每次运行 `make test-integration` 前，将 `KONTINUE_TEST_POSTGRES` 和 `KONTINUE_TEST_REDIS` 分别指向全新的临时 PostgreSQL 数据库和 Redis 实例，使用完整连接 URL。各包共享 Webhook 队列，因此串行执行。使用独立 kubeconfig，在可丢弃的集群上运行 `make kind-up` 和 `make test-e2e`。
+
 ---
 
 ## 1. Rust 与 Go 的职责划分
@@ -12,8 +30,8 @@
 
 | 组件 | 语言 | 路径 | 选型原因 |
 | :--- | :--- | :--- | :--- |
-| `ktd`（沙箱内 PID 1） | **Rust** | `crates/ktd` | 每个沙箱运行一个进程。二进制常驻内存（RSS）保持在 **2MB** 以下且**无后台 GC 线程**，可减小 `pages.img` 体积并避免恢复时的 GC 停顿。`waitpid`、cgroup 与 `urandom` 等系统调用封装在安全抽象中。 |
-| `kontinue-runsc`（OCI 包装器） | **Rust** | `crates/kontinue-runsc` | 每次生命周期调用均由 `containerd-shim` 拉起。冷启动耗时低于 **0.5ms**，可避开 Go 运行时 5–10ms 的启动开销。 |
+| `ktd`（沙箱内 PID 1） | **Rust** | `crates/ktd` | 每个沙箱运行一个客体服务进程，负责命令、文件和终端。将 Linux 系统调用封装在平台模块中。 |
+| `kontinue-runsc`（OCI 包装器） | **Rust** | `crates/kontinue-runsc` | 封装 runsc 的生命周期调用，记录恢复耗时和子进程资源使用量。 |
 | `kontinue-arena-helper`（分片引擎） | **Rust** | `crates/kontinue-arena` | 以 2MiB 对齐分片流式扫描数 GB 级的 `pages.img` 文件，跳过全零页并使用 SIMD BLAKE3 计算差分哈希。若在 Go 中分配同等切片会导致堆内存急剧膨胀。 |
 | `kontinue-cri-shim` | **Go** | `cmd/kontinue-cri-shim` | 直接使用上游 `k8s.io/cri-api` gRPC Stub，确保与 Kubelet 和 containerd 之间零协议漂移。 |
 | `kontinued`（节点守护进程） | **Go** | `cmd/kontinued` | 负责 CRI 槽位编排、FUSE 视图生命周期管理、跨节点 gRPC P2P 以及 Redis 心跳上报。 |
@@ -23,7 +41,7 @@
 ### 零 CGo（Zero-CGo）
 
 - 所有 Go 二进制均须在 `CGO_ENABLED=0` 模式下构建。
-- Rust 与 Go 之间仅通过版本化 JSON（`SnapshotManifest`）、HTTP、gRPC、Unix Socket，或携带 `TRACEPARENT` 环境变量的 CLI 子进程通信，绝不共享内存指针。
+- Rust 与 Go 之间仅通过共享 JSON（`SnapshotManifest`）、HTTP、gRPC、Unix Socket，或携带 `TRACEPARENT` 环境变量的 CLI 子进程通信，绝不共享内存指针。
 
 ---
 
@@ -31,7 +49,7 @@
 
 ### 2.1 Rust（`crates/`）
 
-1. **请求路径禁止 panic。** 对外部输入、文件 I/O、网络或 JSON 解析，禁止调用 `.unwrap()` 或 `.expect()`；统一返回 `Result<T, KtError>`。
+1. 请求路径使用 `Result` 传播外部输入、文件、网络和 JSON 错误，在接口边界映射错误状态。
 2. **审计每一处** `unsafe`**。** 仅限于 `libc::sync`、`libc::sethostname`、`libc::waitpid` 等 POSIX 系统调用。每个 `unsafe` 代码块都必须附带 `// SAFETY:` 注释，明确说明内存与并发前置条件。
 3. **固定大小流式处理。** 按 2MiB 分片对 `pages.img` 计算哈希（使用 `BufReader` / `pread`）。禁止将数 GB 的镜像一次性读入单个缓冲区。
 4. **恒定时间凭证校验。** 对 `X-Bootstrap-Token` 与 `X-Kontinue-Token` 采用恒定时间比较。禁止将令牌或注入的 `EnvVars` 写入日志或追踪（Trace）属性。
@@ -61,8 +79,8 @@
 
 ## 4. 范围边界
 
-- **GPU 快照仍处于延后状态。** `cuda-checkpoint` 仅可作为可选字段出现（例如 `CompatibilityFingerprint.gpuDriverVersion`）。截至 M4 的核心代码不链接 NVIDIA 驱动或 CUDA 运行时。
+- 当前运行时不支持 GPU 快照。
 - **里程碑验收门禁。** 只有同时通过以下全部检查，一个里程碑才算完成：
-  1. `cargo test --workspace`
-  2. `go test -race ./...`
+  1. `make verify`
+  2. `make test-integration`
   3. 面向 `GOOS=linux` 的 `GOARCH=arm64` 与 `GOARCH=amd64` 交叉编译全部通过

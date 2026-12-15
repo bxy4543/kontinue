@@ -2,6 +2,7 @@
 name = "kontinue-carrier"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Ultra-low-RSS pause PID 1 for Kontinue Carrier Pods (no shell, no sleep loop)"
 
 [[bin]]

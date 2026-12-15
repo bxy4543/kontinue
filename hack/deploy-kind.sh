@@ -14,8 +14,7 @@ else
   GO_ARCH="amd64"
 fi
 
-mkdir -p /tmp/kontinue-kind-shared-cas "${ROOT_DIR}/bin/linux-${GO_ARCH}"
-chmod +x "${ROOT_DIR}/hack/setup-kind-cilium.sh"
+mkdir -p "${ROOT_DIR}/bin/linux-${GO_ARCH}"
 
 needs_cluster=0
 if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
@@ -23,11 +22,8 @@ if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
 elif [[ "${KIND_RECREATE:-0}" == "1" ]]; then
   needs_cluster=1
 elif kubectl --context "kind-${CLUSTER_NAME}" -n kube-system get ds kindnet >/dev/null 2>&1; then
-  echo "==> Existing cluster still uses kindnet; recreating for Cilium (set KIND_RECREATE=0 to skip)..."
-  needs_cluster=1
-elif ! kubectl --context "kind-${CLUSTER_NAME}" -n kube-system get ds cilium >/dev/null 2>&1; then
-  echo "==> Cilium not installed on existing cluster; recreating..."
-  needs_cluster=1
+  echo "Cluster uses kindnet. Choose another CLUSTER_NAME or set KIND_RECREATE=1 to replace it." >&2
+  exit 1
 fi
 
 echo "==> [1/7] Ensuring Kind cluster '${CLUSTER_NAME}' with Cilium CNI..."
@@ -131,6 +127,7 @@ kubectl wait --for=condition=Ready nodes --all --timeout=180s
 echo "==> [7/7] Applying Kontinue Kubernetes manifests..."
 kubectl apply -f "${ROOT_DIR}/deploy/00-namespace-rbac.yaml"
 "${ROOT_DIR}/hack/ensure-kind-credentials.sh"
+kubectl apply -f "${ROOT_DIR}/deploy/production/crds/"
 kubectl apply -f "${ROOT_DIR}/deploy/01-runtimeclass.yaml"
 kubectl apply -f "${ROOT_DIR}/deploy/02-infra-dev.yaml"
 
@@ -138,6 +135,7 @@ kubectl -n kontinue-system rollout status deploy/kontinue-redis --timeout=90s
 kubectl -n kontinue-system rollout status deploy/kontinue-postgres --timeout=90s
 
 kubectl apply -f "${ROOT_DIR}/deploy/05-minio.yaml"
+kubectl -n kontinue-system rollout status deploy/kontinue-minio --timeout=180s
 kubectl apply -f "${ROOT_DIR}/deploy/03-daemonset-kontinued.yaml"
 kubectl apply -f "${ROOT_DIR}/deploy/04-apiserver-gateway.yaml"
 

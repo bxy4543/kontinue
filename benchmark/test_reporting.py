@@ -1,18 +1,23 @@
 import contextlib
 import io
 import json
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 
 from reporting import compare, finalize
 
 
 def one_case(samples):
-    report = {"schema_version": 1, "suites": ["schedule-burst"], "errors": [],
-              "config": {"concurrency": [1]}, "template": {"tier": "default"},
-              "cases": [{"suite": "schedule-burst", "case": "c=1", "samples": samples, "wall_ms": 20}]}
+    report = {
+        "schema_version": 1,
+        "suites": ["schedule-burst"],
+        "errors": [],
+        "config": {"concurrency": [1]},
+        "template": {"tier": "default"},
+        "cases": [{"suite": "schedule-burst", "case": "c=1", "samples": samples, "wall_ms": 20}],
+    }
     finalize(report)
     return report
 
@@ -28,7 +33,9 @@ class BundleTest(unittest.TestCase):
 
     def test_compare_gate_and_compatibility(self):
         with TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
-            args = SimpleNamespace(baseline=Path(directory) / "a", candidate=Path(directory) / "b", fail_percent=10)
+            args = SimpleNamespace(
+                baseline=Path(directory) / "a", candidate=Path(directory) / "b", fail_percent=10
+            )
             args.baseline.write_text(json.dumps(one_case([{"api_ack_ms": 100}])))
             args.candidate.write_text(json.dumps(one_case([{"api_ack_ms": 110}])))
             self.assertEqual(compare(args), 0)

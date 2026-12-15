@@ -29,7 +29,7 @@ func (s *Server) GetManifest(ctx context.Context, req *protocol.GetManifestReque
 	if req == nil || !protocol.ValidSnapshotID(req.SnapshotID) {
 		return nil, status.Error(codes.InvalidArgument, "invalid snapshot ID")
 	}
-	ctx, span := telemetry.StartSpan(ctx, "kontinued-p2p", "p2p.get_manifest",
+	_, span := telemetry.StartSpan(ctx, "kontinued-p2p", "p2p.get_manifest",
 		attribute.String(telemetry.AttrSnapshotID, req.SnapshotID),
 	)
 	var retErr error
@@ -47,7 +47,7 @@ func (s *Server) GetChunk(ctx context.Context, req *protocol.GetChunkRequest) (*
 	if req == nil || !protocol.ValidChunkHash(req.Blake3Hash) {
 		return nil, status.Error(codes.InvalidArgument, "invalid chunk digest")
 	}
-	ctx, span := telemetry.StartSpan(ctx, "kontinued-p2p", "p2p.get_chunk",
+	_, span := telemetry.StartSpan(ctx, "kontinued-p2p", "p2p.get_chunk",
 		attribute.String(telemetry.AttrChunkHash, req.Blake3Hash),
 	)
 	var retErr error
@@ -74,12 +74,11 @@ func (s *Server) StreamChunks(req *protocol.StreamChunksRequest, stream protocol
 			return status.Error(codes.InvalidArgument, "invalid chunk digest")
 		}
 	}
-	ctx, span := telemetry.StartSpan(stream.Context(), "kontinued-p2p", "p2p.stream_chunks",
+	_, span := telemetry.StartSpan(stream.Context(), "kontinued-p2p", "p2p.stream_chunks",
 		attribute.Int("chunk.requested_count", len(req.Blake3Hashes)),
 	)
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
-	_ = ctx
 
 	sent := 0
 	for _, h := range req.Blake3Hashes {

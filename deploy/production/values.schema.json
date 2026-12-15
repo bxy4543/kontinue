@@ -183,7 +183,7 @@
       }
     },
     "apiserver": {
-      "$ref": "#/definitions/deployment"
+      "$ref": "#/definitions/apiDeployment"
     },
     "gateway": {
       "$ref": "#/definitions/deployment"
@@ -261,6 +261,33 @@
         },
         "resources": {
           "type": "object"
+        }
+      }
+    },
+    "apiDeployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "replicas",
+        "resources",
+        "idleRefillLimit",
+        "activeRefillLimit"
+      ],
+      "properties": {
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resources": {
+          "type": "object"
+        },
+        "idleRefillLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "activeRefillLimit": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

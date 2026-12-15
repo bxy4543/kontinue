@@ -22,7 +22,7 @@ func TestThreeTierArenaP2PLazyPageFetchAndRustHelper(t *testing.T) {
 		t.Fatalf("NewLocalFSBackend: %v", err)
 	}
 
-	// Start Node A (OriginNode) with its own Arena + P2P server!
+	// Start Node A (OriginNode) with its own Arena + P2P server.
 	p2pLis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -69,7 +69,6 @@ func TestThreeTierArenaP2PLazyPageFetchAndRustHelper(t *testing.T) {
 		BaseImage:        "alpine:3.20",
 		RawCheckpointDir: rawDir,
 		KubeletTarPath:   tarOut,
-		TraceHotPages:    true,
 	})
 	if err != nil {
 		t.Fatalf("IngestRawCheckpoint: %v", err)
@@ -81,7 +80,7 @@ func TestThreeTierArenaP2PLazyPageFetchAndRustHelper(t *testing.T) {
 		t.Fatalf("expected Kubelet tar archive written: %v", err)
 	}
 
-	// Start Node B (empty local cache!) and exercise LazyPageReader fetching chunks from Node A via P2P!
+	// Start Node B (empty local cache!) and exercise LazyPageReader fetching chunks from Node A via P2P.
 	nodeBCAS := t.TempDir()
 	lazyReader, err := arena.NewLazyPageReader(t.Context(), arena.LazyReaderOptions{
 		Manifest:       mf,
@@ -96,7 +95,7 @@ func TestThreeTierArenaP2PLazyPageFetchAndRustHelper(t *testing.T) {
 	}
 	defer lazyReader.Close()
 
-	// Fault into the middle of Chunk 2 ('Y') before Chunk 0 is loaded!
+	// Fault into the middle of Chunk 2 ('Y') before Chunk 0 is loaded.
 	probe := make([]byte, 64)
 	off := int64(2*protocol.DefaultChunkSize + 128)
 	n, err := lazyReader.ReadAt(ctx, probe, off)

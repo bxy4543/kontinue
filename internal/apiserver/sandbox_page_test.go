@@ -32,7 +32,7 @@ func withMetadataStores(t *testing.T, check func(*testing.T, store.MetadataStore
 			t.Fatal(err)
 		}
 		t.Cleanup(db.Close)
-		if err := db.Migrate(context.Background()); err != nil {
+		if err := db.Initialize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		check(t, db)
@@ -42,7 +42,11 @@ func withMetadataStores(t *testing.T, check func(*testing.T, store.MetadataStore
 func checkSandboxList(t *testing.T, meta store.MetadataStore) {
 	ctx := context.Background()
 	prefix := rand.Text()
-	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), TenantKeys: TenantKeys{sha256.Sum256([]byte("fixture-key")): prefix}})
+	s := NewServer(ServerConfig{
+		Meta:       meta,
+		Catalog:    store.NewMemoryRuntimeCatalog(),
+		TenantKeys: TenantKeys{sha256.Sum256([]byte("fixture-key")): prefix},
+	})
 	defer s.Close()
 	for _, tc := range []struct {
 		id, owner, tpl string
@@ -54,7 +58,13 @@ func checkSandboxList(t *testing.T, meta store.MetadataStore) {
 		{"foreign", prefix + "second", "tpl", store.SandboxStateRunning},
 	} {
 		id := prefix + tc.id
-		sb := &store.SandboxRecord{SandboxID: id, TenantID: tc.owner, State: tc.state, TemplateID: tc.tpl, AccessToken: "not-public"}
+		sb := &store.SandboxRecord{
+			SandboxID:   id,
+			TenantID:    tc.owner,
+			State:       tc.state,
+			TemplateID:  tc.tpl,
+			AccessToken: "not-public",
+		}
 		if err := meta.CreateSandbox(ctx, sb); err != nil {
 			t.Fatal(err)
 		}

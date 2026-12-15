@@ -15,7 +15,12 @@ func TestPreparedCarrierHintRemainsScopedAndReplayable(t *testing.T) {
 		ctx := context.Background()
 		node := "prepared-test-" + rand.Text()
 		slot := func(host string) protocol.CarrierSlot {
-			return protocol.CarrierSlot{NodeID: host, Tier: "default", SlotID: "slot-" + rand.Text(), PodUID: rand.Text()}
+			return protocol.CarrierSlot{
+				NodeID: host,
+				Tier:   "default",
+				SlotID: "slot-" + rand.Text(),
+				PodUID: rand.Text(),
+			}
 		}
 		a, b, other := slot(node), slot(node), slot(node+"-other")
 		for _, s := range []protocol.CarrierSlot{a, b, other} {
@@ -58,7 +63,10 @@ func TestPreparedCarrierHintRemainsScopedAndReplayable(t *testing.T) {
 		if addr == "" {
 			t.Skip("Redis endpoint not provided")
 		}
-		c := store.NewRedisRuntimeCatalog(addr, "", 0)
+		c, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer c.Close()
 		check(t, c)
 	})

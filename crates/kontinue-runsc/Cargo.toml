@@ -2,6 +2,7 @@
 name = "kontinue-runsc"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [[bin]]
 name = "kontinue-runsc"

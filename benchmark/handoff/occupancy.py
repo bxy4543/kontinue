@@ -97,15 +97,9 @@ def main(src, traces, dest):
             b = max(ts(s["end"]) for s in native)
             path = traces / f"{src.stem}-{w['arm']}-{w['block']}.gz"
             with gzip.open(path, "rt") as events:
-                row = dict(
-                    block=w["block"], arm=w["arm"], **account(events.readlines(), a, b)
-                )
+                row = dict(block=w["block"], arm=w["arm"], **account(events.readlines(), a, b))
             if src.stem == "handoffidle":
-                creates = [
-                    s
-                    for s in w["spans"]
-                    if s["name"] == "replenisher.create_carrier_pod"
-                ]
+                creates = [s for s in w["spans"] if s["name"] == "replenisher.create_carrier_pod"]
                 row["pod_create_overlaps"] = sum(
                     ts(s["start"]) < b and ts(s["end"]) > a for s in creates
                 )

@@ -23,10 +23,10 @@ func (q SandboxPageQuery) pageSize() int { return max(1, min(q.Limit, 1000)) }
 func (s *PostgresMetadataStore) ListSandboxPage(ctx context.Context, q SandboxPageQuery) ([]SandboxRecord, string, error) {
 	limit := q.pageSize()
 	rows, err := s.pool.Query(ctx, `SELECT payload_json FROM kt_sandboxes
-		WHERE COALESCE(NULLIF(payload_json->>'tenantId',''),'local') = $1
+		WHERE payload_json->>'tenantId' = $1
 		AND sandbox_id COLLATE "C" >= $2 AND ($3='' OR state=$3)
 		AND ($4='' OR payload_json->>'templateId'=$4)
-		ORDER BY sandbox_id COLLATE "C" LIMIT $5`, ownerID(q.TenantID), q.Cursor, string(q.State), q.TemplateID, limit+1)
+		ORDER BY sandbox_id COLLATE "C" LIMIT $5`, q.TenantID, q.Cursor, string(q.State), q.TemplateID, limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -53,7 +53,7 @@ func (m *MemoryMetadataStore) ListSandboxPage(_ context.Context, q SandboxPageQu
 	defer m.mu.RUnlock()
 	var ids []string
 	for id, sb := range m.sandboxes {
-		if ownerID(sb.TenantID) == ownerID(q.TenantID) && id >= q.Cursor &&
+		if sb.TenantID == q.TenantID && id >= q.Cursor &&
 			(q.State == "" || sb.State == q.State) && (q.TemplateID == "" || sb.TemplateID == q.TemplateID) {
 			ids = append(ids, id)
 		}

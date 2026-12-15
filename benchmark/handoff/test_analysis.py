@@ -75,8 +75,7 @@ class TimelineTest(unittest.TestCase):
                 }
             ],
             "spans": [
-                {"tid": "t", "name": n, "start": stamp(a), "end": stamp(b)}
-                for n, a, b in times
+                {"tid": "t", "name": n, "start": stamp(a), "end": stamp(b)} for n, a, b in times
             ],
         }
         (row,) = split(w)

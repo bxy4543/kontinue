@@ -37,7 +37,11 @@ func TestLazyReaderVerifiesLocalAndRemoteChunkContent(t *testing.T) {
 	good := []byte("valid chunk")
 	sum := blake3.Sum256(good)
 	hash := hex.EncodeToString(sum[:])
-	mf := &protocol.SnapshotManifest{PagesImgTotalSize: int64(len(good)), ChunkSize: int32(len(good)), Chunks: []protocol.ChunkRef{{Offset: 0, Length: int32(len(good)), Blake3Hash: hash}}}
+	mf := &protocol.SnapshotManifest{
+		PagesImgTotalSize: int64(len(good)),
+		ChunkSize:         int32(len(good)),
+		Chunks:            []protocol.ChunkRef{{Offset: 0, Length: int32(len(good)), Blake3Hash: hash}},
+	}
 
 	local := t.TempDir()
 	localPath := filepath.Join(local, storage.ChunkKey(hash))
@@ -47,7 +51,12 @@ func TestLazyReaderVerifiesLocalAndRemoteChunkContent(t *testing.T) {
 	if err := os.WriteFile(localPath, []byte("corrupted local"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := NewLazyPageReader(t.Context(), LazyReaderOptions{Manifest: mf, LocalCASDir: local, BackingFile: filepath.Join(t.TempDir(), "pages"), RemoteStore: fixedChunkBackend{data: good}})
+	r, err := NewLazyPageReader(t.Context(), LazyReaderOptions{
+		Manifest:    mf,
+		LocalCASDir: local,
+		BackingFile: filepath.Join(t.TempDir(), "pages"),
+		RemoteStore: fixedChunkBackend{data: good},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +66,12 @@ func TestLazyReaderVerifiesLocalAndRemoteChunkContent(t *testing.T) {
 	}
 	_ = r.Close()
 
-	badReader, err := NewLazyPageReader(t.Context(), LazyReaderOptions{Manifest: mf, LocalCASDir: t.TempDir(), BackingFile: filepath.Join(t.TempDir(), "pages"), RemoteStore: fixedChunkBackend{data: []byte("corrupt remote")}})
+	badReader, err := NewLazyPageReader(t.Context(), LazyReaderOptions{
+		Manifest:    mf,
+		LocalCASDir: t.TempDir(),
+		BackingFile: filepath.Join(t.TempDir(), "pages"),
+		RemoteStore: fixedChunkBackend{data: []byte("corrupt remote")},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +162,24 @@ func TestConcurrentFaultsWithRepeatedChunkAtDifferentOffsets(t *testing.T) {
 	remote := gatedBlob{entered: make(chan struct{}, 2), release: make(chan struct{})}
 	sum := blake3.Sum256([]byte("same"))
 	hash := hex.EncodeToString(sum[:])
-	mf := &protocol.SnapshotManifest{PagesImgTotalSize: 8, ChunkSize: 4, Chunks: []protocol.ChunkRef{
-		{Offset: 0, Length: 4, Blake3Hash: hash}, {Index: 1, Offset: 4, Length: 4, Blake3Hash: hash},
-	}}
-	r, err := NewLazyPageReader(t.Context(), LazyReaderOptions{Manifest: mf, LocalCASDir: t.TempDir(), BackingFile: filepath.Join(t.TempDir(), "pages"), RemoteStore: remote})
+	mf := &protocol.SnapshotManifest{
+		PagesImgTotalSize: 8,
+		ChunkSize:         4,
+		Chunks: []protocol.ChunkRef{
+			{Offset: 0, Length: 4, Blake3Hash: hash}, {
+				Index:      1,
+				Offset:     4,
+				Length:     4,
+				Blake3Hash: hash,
+			},
+		},
+	}
+	r, err := NewLazyPageReader(t.Context(), LazyReaderOptions{
+		Manifest:    mf,
+		LocalCASDir: t.TempDir(),
+		BackingFile: filepath.Join(t.TempDir(), "pages"),
+		RemoteStore: remote,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +226,14 @@ func TestIncompletePageMapCannotBecomeAZeroPage(t *testing.T) {
 	}
 	defer manager.Close()
 	bad := protocol.SnapshotManifest{
-		SnapshotID: "map-proof", SchemaVersion: 1, IncludeMemory: true, ChunkSize: 4,
-		PagesImgTotalSize: 4, DirtyMemoryBytes: 4, DirtyChunkCount: 1,
-		Chunks: []protocol.ChunkRef{{Length: 4}},
+		SnapshotID:        "map-proof",
+		SchemaVersion:     1,
+		IncludeMemory:     true,
+		ChunkSize:         4,
+		PagesImgTotalSize: 4,
+		DirtyMemoryBytes:  4,
+		DirtyChunkCount:   1,
+		Chunks:            []protocol.ChunkRef{{Length: 4}},
 	}
 	if _, err := remote.PutManifest(ctx, bad.SnapshotID, &bad); err != nil {
 		t.Fatal(err)

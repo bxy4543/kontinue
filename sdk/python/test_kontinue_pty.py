@@ -65,16 +65,23 @@ class PtyHandler(socketserver.BaseRequestHandler):
         reconnect = query.get("pid") == ["42"]
         self.server.reconnect_seen = reconnect
         headers = dict(line.split(": ", 1) for line in head.split("\r\n")[1:])
-        self.server.credentials = (headers.get("X-Kontinue-Sandbox-ID"), headers.get("X-Kontinue-Token"))
+        self.server.credentials = (
+            headers.get("X-Kontinue-Sandbox-ID"),
+            headers.get("X-Kontinue-Token"),
+        )
         key = headers["Sec-WebSocket-Key"]
-        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
-        self.request.sendall((
-            "HTTP/1.1 101 Switching Protocols\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Accept: {accept}\r\n"
-            "Sec-WebSocket-Protocol: kontinue\r\n\r\n"
-        ).encode())
+        accept = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        ).decode()
+        self.request.sendall(
+            (
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Accept: {accept}\r\n"
+                "Sec-WebSocket-Protocol: kontinue\r\n\r\n"
+            ).encode()
+        )
         write_frame(self.request, b'{"type":"ready","pid":42}')
         if reconnect:
             write_frame(self.request, b"resumed")
@@ -82,7 +89,7 @@ class PtyHandler(socketserver.BaseRequestHandler):
             opcode, payload = read_frame(self.request)
             if opcode == 8:
                 return
-            if payload.startswith(b'{'):
+            if payload.startswith(b"{"):
                 try:
                     message = json.loads(payload)
                 except json.JSONDecodeError:

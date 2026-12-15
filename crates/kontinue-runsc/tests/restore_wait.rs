@@ -9,11 +9,7 @@ fn background_wait_is_opt_in() {
     let dir = std::env::temp_dir().join(format!("kt-runsc-wait-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let native = dir.join("runsc");
-    fs::write(
-        &native,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n",
-    )
-    .unwrap();
+    fs::write(&native, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n").unwrap();
     fs::set_permissions(&native, fs::Permissions::from_mode(0o700)).unwrap();
     for arm in ["default", "diagnostic"] {
         let mut wrapper = Command::new(env!("CARGO_BIN_EXE_kontinue-runsc"));

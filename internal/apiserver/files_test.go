@@ -23,6 +23,19 @@ import (
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
 
+func testSigningKeys(t *testing.T, key string) *config.ProjectedFile[config.SecretList] {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "keys.json")
+	data, err := json.Marshal([]string{key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return config.NewSecretListFile(path)
+}
+
 func TestSignedFileURLBindsSandboxOperationPathAndExpiry(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
 	if err := meta.CreateSandbox(context.Background(), &store.SandboxRecord{
@@ -33,9 +46,16 @@ func TestSignedFileURLBindsSandboxOperationPathAndExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLSecret: "test-secret"})
+	s := NewServer(ServerConfig{
+		Meta:           meta,
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: testSigningKeys(t, "test-secret"),
+	})
 	ctx := context.WithValue(context.Background(), principalKey{}, principal{tenant: localTenant})
-	issued, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "download", ExpiresInSeconds: 60})
+	if _, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "download"}); err == nil {
+		t.Fatal("accepted download alias")
+	}
+	issued, err := s.createSignedFileURL(ctx, "box", SignedFileURLRequest{Path: "/tmp/data.bin", Operation: "read", ExpiresInSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,19 +109,40 @@ func TestSignedFileUploadAcrossReplicasHoldsAdmissionAndRejectsReusedID(t *testi
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
 	defer unblock()
-	sbx := &store.SandboxRecord{SandboxID: "fixture", TenantID: "first", State: store.SandboxStateRunning, AccessToken: "first-token", ExecutionID: 1,
-		LifecycleID: "l1", CurrentSlotID: "slot", CurrentNodeID: "node", PodIP: strings.TrimPrefix(guest.URL, "http://")}
+	sbx := &store.SandboxRecord{
+		SandboxID:     "fixture",
+		TenantID:      "first",
+		State:         store.SandboxStateRunning,
+		AccessToken:   "first-token",
+		ExecutionID:   1,
+		LifecycleID:   "l1",
+		CurrentSlotID: "slot",
+		CurrentNodeID: "node",
+		PodIP:         strings.TrimPrefix(guest.URL, "http://"),
+	}
 	if err := meta.CreateSandbox(ctx, sbx); err != nil {
 		t.Fatal(err)
 	}
-	route := protocol.RouteRecord{SandboxID: sbx.SandboxID, ExecutionID: 1, SlotID: "slot", LifecycleID: "l1", NodeID: "node", PodIP: sbx.PodIP}
+	route := protocol.RouteRecord{
+		SandboxID:   sbx.SandboxID,
+		ExecutionID: 1,
+		SlotID:      "slot",
+		LifecycleID: "l1",
+		NodeID:      "node",
+		PodIP:       sbx.PodIP,
+	}
 	if err := catalog.ReportExecution(ctx, route, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
 	}
 	if err := catalog.PublishRoute(ctx, route); err != nil {
 		t.Fatal(err)
 	}
-	cfg := ServerConfig{Meta: meta, Catalog: catalog, TenantKeys: TenantKeys{sha256.Sum256([]byte("tenant-key")): "first"}, FileURLSecret: "across-replicas"}
+	cfg := ServerConfig{
+		Meta:           meta,
+		Catalog:        catalog,
+		TenantKeys:     TenantKeys{sha256.Sum256([]byte("tenant-key")): "first"},
+		FileURLKeyFile: testSigningKeys(t, "across-replicas"),
+	}
 	issuer, transfer := NewServer(cfg), NewServer(cfg)
 	defer issuer.Close()
 	defer transfer.Close()
@@ -142,7 +183,12 @@ func TestSignedFileUploadAcrossReplicasHoldsAdmissionAndRejectsReusedID(t *testi
 	if err := meta.DeleteSandbox(ctx, sbx.SandboxID); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: sbx.SandboxID, TenantID: "second", AccessToken: "other-token", State: store.SandboxStateSuspended}); err != nil {
+	if err := meta.CreateSandbox(ctx, &store.SandboxRecord{
+		SandboxID:   sbx.SandboxID,
+		TenantID:    "second",
+		AccessToken: "other-token",
+		State:       store.SandboxStateSuspended,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if status := upload(); status != http.StatusUnauthorized {
@@ -150,18 +196,27 @@ func TestSignedFileUploadAcrossReplicasHoldsAdmissionAndRejectsReusedID(t *testi
 	}
 }
 
-func TestLegacySignedURLRequiresSandboxToPredateIssuanceWindow(t *testing.T) {
-	s := NewServer(ServerConfig{Meta: store.NewMemoryMetadataStore(), Catalog: store.NewMemoryRuntimeCatalog(), FileURLSecret: "legacy"})
+func TestRejectUnversionedFileURL(t *testing.T) {
+	s := NewServer(ServerConfig{
+		Meta:           store.NewMemoryMetadataStore(),
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: testSigningKeys(t, "legacy"),
+	})
 	defer s.Close()
 	expiry := time.Now().Unix() + 60
-	box := &store.SandboxRecord{SandboxID: "fixture", AccessToken: "token", CreatedAt: time.Now().Add(-2 * time.Hour)}
-	query := url.Values{"operation": {"read"}, "path": {"/data"}, "expiresAt": {strconv.FormatInt(expiry, 10)},
-		"signature": {base64.RawURLEncoding.EncodeToString(fileURLMAC([]byte("legacy"), box.SandboxID, "read", "/data", expiry, ""))}}
-	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/fixture/files?"+query.Encode(), nil)
-	if _, _, err := s.verifyFileURL(r, box); err != nil {
-		t.Fatal(err)
+	box := &store.SandboxRecord{
+		TenantID:    "local",
+		SandboxID:   "fixture",
+		AccessToken: "token",
+		CreatedAt:   time.Now().Add(-2 * time.Hour),
 	}
-	box.CreatedAt = time.Now()
+	query := url.Values{
+		"operation": {"read"},
+		"path":      {"/data"},
+		"expiresAt": {strconv.FormatInt(expiry, 10)},
+		"signature": {base64.RawURLEncoding.EncodeToString(fileURLMAC([]byte("legacy"), box.SandboxID, "read", "/data", expiry, box.AccessToken))},
+	}
+	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/fixture/files?"+query.Encode(), nil)
 	if _, _, err := s.verifyFileURL(r, box); !errors.Is(err, errCredential) {
 		t.Fatalf("accepted ambiguous legacy URL: %v", err)
 	}
@@ -191,9 +246,17 @@ func TestFileURLKeyRotationAcrossExistingLinks(t *testing.T) {
 	if err := meta.CreateSandbox(t.Context(), box); err != nil {
 		t.Fatal(err)
 	}
-	legacy := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLSecret: "original"})
-	defer legacy.Close()
-	s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), FileURLKeyFile: file, FileURLSecret: "unused"})
+	firstReplica := NewServer(ServerConfig{
+		Meta:           meta,
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: testSigningKeys(t, "original"),
+	})
+	defer firstReplica.Close()
+	s := NewServer(ServerConfig{
+		Meta:           meta,
+		Catalog:        store.NewMemoryRuntimeCatalog(),
+		FileURLKeyFile: file,
+	})
 	defer s.Close()
 	issue := func(server *Server) *http.Request {
 		t.Helper()
@@ -210,18 +273,18 @@ func TestFileURLKeyRotationAcrossExistingLinks(t *testing.T) {
 			t.Fatalf("verification error %v, expected %v", err, want)
 		}
 	}
-	old := issue(legacy)
+	old := issue(firstReplica)
 	check(old, nil)
 	publish(`["original","replacement"]`)
 	overlap := issue(s)
-	if _, _, err := legacy.verifyFileURL(overlap, box); err != nil {
+	if _, _, err := firstReplica.verifyFileURL(overlap, box); err != nil {
 		t.Fatal("first key did not sign")
 	}
 	publish(`["replacement","original"]`)
 	next := issue(s)
 	check(old, nil)
 	check(next, nil)
-	if _, _, err := legacy.verifyFileURL(next, box); !errors.Is(err, errCredential) {
+	if _, _, err := firstReplica.verifyFileURL(next, box); !errors.Is(err, errCredential) {
 		t.Fatal("new link accepted by old key")
 	}
 	publish(`["replacement"]`)

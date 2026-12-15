@@ -46,6 +46,8 @@ spec:
           {{- if $api }}
           args:
             - --carrier-namespace=kontinue-sandboxes
+            - "--idle-refill-limit={{ $.Values.apiserver.idleRefillLimit }}"
+            - "--active-refill-limit={{ $.Values.apiserver.activeRefillLimit }}"
             - {{ printf "--carrier-image=%s" $.Values.images.carrier | quote }}
             - --require-egress-policy=true
             - {{ printf "--volume-store-id=%s" $.Values.worker.volumeStoreID | quote }}

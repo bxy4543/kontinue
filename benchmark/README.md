@@ -1,5 +1,9 @@
 # Kontinue benchmark
 
+The [Carrier refill study](refill/README.md) compares cold starts with and without concurrent background starts, including the per-node limit sweep and recovery checks.
+
+The [development refactor comparison](review-20261205/README.md) measures first-command latency against `86c8b07` under consecutive bursts and with a full Carrier pool. It includes per-request timings and pool hit counts.
+
 The [December 2026 stock runtime baseline](handoff/kind-20261205.zh.md) covers 640 creates on a fresh two-worker Kind cluster. Each request used an idle Carrier Pod and restored a locally cached snapshot after the request arrived. First-command P95 was 163.17 ms immediately after the Carrier pool refilled and 199.69 ms with an additional 690 ms idle interval before each burst.
 
 Measure what a tenant waits for when creating, suspending, forking or waking a sandbox. The runner uses the repository's Python SDK against the lifecycle API and Gateway. It records each observation, including failures, and checks that the API returns HTTP 404 for every sandbox reserved by the run.

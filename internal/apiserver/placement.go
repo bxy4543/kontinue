@@ -43,12 +43,12 @@ type PlacementRequest struct {
 }
 
 type PlacementDecision struct {
-	worker       *activationWorker
-	Writer       string
-	Node         protocol.NodeHeartbeat
-	Slot         protocol.CarrierSlot
-	RestoreMode  string
-	ColdFallback bool
+	worker      *activationWorker
+	Writer      string
+	Node        protocol.NodeHeartbeat
+	Slot        protocol.CarrierSlot
+	RestoreMode string
+	Allocation  string
 }
 
 // ColdSlotAllocator checks Kubernetes eligibility and provisions direct-bound Carriers when warm capacity is exhausted.
@@ -160,7 +160,7 @@ func (p *PlacementEngine) selectAndClaimSlot(ctx context.Context, req PlacementR
 				mode = protocol.RestoreModeFilesystemOnly
 			}
 		}
-		// Add small jitter (0..1.0) so equal-score nodes balance burst traffic evenly instead ofherd-piling node 0!
+		// Add small jitter (0..1.0) so equal-score nodes balance burst traffic evenly instead ofherd-piling node 0.
 		score := memoryHeadroomScore(n) + rand.Float64()
 		if req.OriginNodeID != "" && n.NodeID == req.OriginNodeID {
 			score += 1000.0
@@ -168,7 +168,13 @@ func (p *PlacementEngine) selectAndClaimSlot(ctx context.Context, req PlacementR
 		if req.SnapshotID != "" && slices.Contains(n.L1Snapshots, req.SnapshotID) {
 			score += 500.0
 		}
-		candidate := scoredNode{hb: n, score: score, mode: mode, pinned: req.SnapshotID != "" && slices.Contains(n.L1Snapshots, req.SnapshotID), origin: n.NodeID == req.OriginNodeID}
+		candidate := scoredNode{
+			hb:     n,
+			score:  score,
+			mode:   mode,
+			pinned: req.SnapshotID != "" && slices.Contains(n.L1Snapshots, req.SnapshotID),
+			origin: n.NodeID == req.OriginNodeID,
+		}
 		byNode[n.NodeID] = candidate
 		switch {
 		case mode == protocol.RestoreModeFilesystemOnly:
@@ -202,8 +208,14 @@ func (p *PlacementEngine) selectAndClaimSlot(ctx context.Context, req PlacementR
 				return nil, err
 			}
 		}
-		span.SetAttributes(attribute.String(telemetry.AttrNodeID, cand.hb.NodeID), attribute.String(telemetry.AttrSlotID, reservation.Slot.SlotID), attribute.String(telemetry.AttrRestoreMode, cand.mode), attribute.Bool("carrier.cold_fallback", reservation.Cold))
-		return &PlacementDecision{Node: cand.hb, Slot: reservation.Slot, Writer: reservation.Writer, RestoreMode: cand.mode, ColdFallback: reservation.Cold}, nil
+		span.SetAttributes(attribute.String(telemetry.AttrNodeID, cand.hb.NodeID), attribute.String(telemetry.AttrSlotID, reservation.Slot.SlotID), attribute.String(telemetry.AttrRestoreMode, cand.mode), attribute.String("carrier.allocation", reservation.Allocation))
+		return &PlacementDecision{
+			Node:        cand.hb,
+			Slot:        reservation.Slot,
+			Writer:      reservation.Writer,
+			RestoreMode: cand.mode,
+			Allocation:  reservation.Allocation,
+		}, nil
 	}
 	// Cordon applies to new work. A lifecycle with an assignment or an already
 	// submitted cold Pod must finish on its original node, including on replay.
@@ -324,7 +336,7 @@ func (p *PlacementEngine) selectAndClaimSlot(ctx context.Context, req PlacementR
 				if err := req.fence(ctx); err != nil {
 					return nil, err
 				}
-				r, err := p.catalog.ReserveIdleSlot(ctx, first.hb.NodeID, req.Tier, req.LifecycleID, false)
+				r, err := p.catalog.ReserveIdleSlot(ctx, first.hb.NodeID, req.Tier, req.LifecycleID)
 				if err == nil {
 					return decision(r)
 				}
