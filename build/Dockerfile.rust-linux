@@ -6,13 +6,22 @@ WORKDIR /workspace
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
+FROM source AS tests
+COPY pkg/protocol/testdata ./pkg/protocol/testdata
+RUN cargo test --locked --workspace
+
 FROM source AS guest-builder
-RUN cargo build --locked --release -p ktd
+RUN cargo build --locked --release -p ktd -p kontinue-carrier
 
 FROM alpine:3.20 AS guest-artifacts
 COPY --from=guest-builder /workspace/target/release/ktd /out/ktd
 
-FROM source AS builder
+FROM scratch AS carrier
+COPY --from=guest-builder /workspace/target/release/kontinue-carrier /kontinue-carrier
+USER 65535:65535
+ENTRYPOINT ["/kontinue-carrier"]
+
+FROM guest-builder AS builder
 RUN cargo build --locked --release --workspace
 
 FROM alpine:3.20 AS artifacts

@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,7 +63,12 @@ func TestNodeActivatingUsesPendingPlacement(t *testing.T) {
 		ctx := t.Context()
 		node := rand.Text()
 		slot := protocol.CarrierSlot{NodeID: node}
-		sb := &store.SandboxRecord{SandboxID: rand.Text(), State: store.SandboxStateCreating, CurrentNodeID: node}
+		sb := &store.SandboxRecord{
+			TenantID:      "local",
+			SandboxID:     rand.Text(),
+			State:         store.SandboxStateCreating,
+			CurrentNodeID: node,
+		}
 		if err := meta.CreateSandbox(ctx, sb); err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +90,12 @@ func TestNodeActivatingUsesPendingPlacement(t *testing.T) {
 			check(node, state != store.SandboxStateRunning)
 			check(node+"-other", false)
 		}
-		tpl := &store.TemplateRecord{TemplateID: rand.Text(), Phase: "Starting", Build: &store.TemplateBuild{Slot: slot}}
+		tpl := &store.TemplateRecord{
+			TenantID:   "local",
+			TemplateID: rand.Text(),
+			Phase:      "Starting",
+			Build:      &store.TemplateBuild{Slot: slot},
+		}
 		if err := meta.CreateTemplate(ctx, tpl); err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +118,12 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sb := &store.SandboxRecord{SandboxID: "foreground", State: store.SandboxStateCreating, PendingPlacement: &store.ActivationPlacement{Slot: protocol.CarrierSlot{NodeID: "busy"}}}
+	sb := &store.SandboxRecord{
+		TenantID:         "local",
+		SandboxID:        "foreground",
+		State:            store.SandboxStateCreating,
+		PendingPlacement: &store.ActivationPlacement{Slot: protocol.CarrierSlot{NodeID: "busy"}},
+	}
 	if err := meta.CreateSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +149,7 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(node)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/pool/pods":
 			query := r.URL.Query()
-			if query.Get("labelSelector") != protocol.LabelRole+"="+protocol.RoleCarrierPod+",!"+protocol.LabelColdLifecycle {
+			if query.Get("labelSelector") != protocol.LabelRole+"="+protocol.RoleCarrierPod {
 				t.Errorf("unexpected spare Pod selector %s", query.Get("labelSelector"))
 			}
 			node := strings.TrimPrefix(query.Get("fieldSelector"), "spec.nodeName=")
@@ -153,11 +170,22 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	kube, err := kubernetes.NewForConfig(&rest.Config{Host: api.URL, ContentConfig: rest.ContentConfig{ContentType: "application/json"}, QPS: 100, Burst: 100})
+	kube, err := kubernetes.NewForConfig(&rest.Config{
+		Host:          api.URL,
+		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
+		QPS:           100,
+		Burst:         100,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := ReplenisherConfig{Namespace: "pool", MinIdlePerNode: 5, ActiveRefillLimit: 2, Leader: meta}
+	cfg := ReplenisherConfig{
+		Namespace:         "pool",
+		MinIdlePerNode:    5,
+		ActiveRefillLimit: 2,
+		IdleRefillLimit:   4,
+		Leader:            meta,
+	}
 	pool := NewCarrierPoolReplenisher(kube, catalog, cfg)
 	check := func(wantBusy, wantIdle int) {
 		t.Helper()
@@ -167,24 +195,32 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 			t.Fatalf("Pod creates = %v; want busy=%d idle=%d", created, wantBusy, wantIdle)
 		}
 	}
+	if err := catalog.ExpectColdCarrier(ctx, "waiting", "idle", "default", "not-created-yet", time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	pool.reconcilePoolWatermarks(ctx)
-	check(1, 5)
+	check(1, 2)
+	if err := catalog.FinishReservation(ctx, "waiting", true); err != nil {
+		t.Fatal(err)
+	}
+	pool.reconcilePoolWatermarks(ctx)
+	check(1, 4)
 	// A new leader and an optional cold-burst spare must see the same starting Pods.
 	pool = NewCarrierPoolReplenisher(kube, catalog, cfg)
 	pool.reconcilePoolWatermarks(ctx)
 	pool.createSpares(ctx, "busy", "other-tier", 2, false)
-	check(1, 5)
+	check(1, 4)
 	mu.Lock()
 	pods["busy"][0].Status.Conditions = ready.Status.Conditions
 	mu.Unlock()
 	pool.reconcilePoolWatermarks(ctx)
-	check(2, 5)
+	check(2, 4)
 	sb.State = store.SandboxStateRunning
 	if err := meta.SaveSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
 	pool.reconcilePoolWatermarks(ctx)
-	check(5, 5)
+	check(4, 4)
 
 	sb.State = store.SandboxStateResuming
 	if err := meta.SaveSandbox(ctx, sb); err != nil {
@@ -198,8 +234,90 @@ func TestActiveRefillAccountsForStartingPodsAcrossTiersAndSweeps(t *testing.T) {
 	if err != context.Canceled {
 		t.Fatalf("cold request did not reach its registration wait: %v", err)
 	}
-	check(6, 5)
+	check(5, 4)
 	if slot, err := catalog.ExpectedColdCarrier(ctx, "cold-life"); slot == "" || err != nil {
 		t.Fatalf("missing dedicated cold reservation: %q, %v", slot, err)
+	}
+	// Publishing a spare releases its permit even before PodReady. Claiming
+	// it triggers another check without waiting for the periodic sweep.
+	mu.Lock()
+	slotID := "slot-" + pods["idle"][0].Name
+	mu.Unlock()
+	cfg.PollInterval = time.Hour
+	pool = NewCarrierPoolReplenisher(kube, catalog, cfg)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pool.Start(ctx)
+	if err := catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{NodeID: "idle", SlotID: slotID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.ReserveIdleSlot(ctx, "idle", protocol.DefaultCarrierTier, "claimed"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := created["idle"]
+		mu.Unlock()
+		if n == 5 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("pool event did not replace claimed slot")
+
+}
+
+func TestAlternativeRechecksEligibilityAndFence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var cordoned atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(corev1.Node{Spec: corev1.NodeSpec{Unschedulable: cordoned.Load()}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}})
+	}))
+	defer api.Close()
+	kube, err := kubernetes.NewForConfig(&rest.Config{Host: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := store.NewMemoryRuntimeCatalog()
+	pool := NewCarrierPoolReplenisher(kube, cat, ReplenisherConfig{})
+	if err := cat.ExpectColdCarrier(ctx, "life", "node", "tier", "original", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.RegisterIdleSlot(ctx, protocol.CarrierSlot{NodeID: "node", Tier: "tier", SlotID: "spare"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.awaitReservation(ctx, "node", "tier", "life", func(ctx context.Context, ready func(context.Context) error) error {
+		if err := ready(ctx); err != nil {
+			return err
+		}
+		return store.ErrStaleExecutionFence
+	})
+	if !errors.Is(err, store.ErrStaleExecutionFence) {
+		t.Fatal(err)
+	}
+	writer, _ := cat.WriterID(ctx)
+	calls := 0
+	winner, err := pool.awaitReservation(ctx, "node", "tier", "life", func(ctx context.Context, ready func(context.Context) error) error {
+		calls++
+		if calls == 2 {
+			_, err := cat.RegisterColdCarrier(ctx, protocol.CarrierSlot{NodeID: "node", Tier: "tier", SlotID: "original"}, "life", writer)
+			if err != nil {
+				return err
+			}
+		}
+		if err := ready(ctx); err != nil {
+			return err
+		}
+		cordoned.Store(true)
+		return nil
+	})
+	if err != nil || winner.Slot.SlotID != "original" || calls != 2 {
+		t.Fatal(winner, err, calls)
+	}
+	if n, err := cat.CountIdleSlots(ctx, "node", "tier"); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
 }

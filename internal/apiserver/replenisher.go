@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +15,6 @@ import (
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/kontinue-sh/kontinue/pkg/telemetry"
 	"go.opentelemetry.io/otel/attribute"
-	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
@@ -27,7 +26,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-const DefaultActiveRefillLimit = 2
+const DefaultActiveRefillLimit = 1
+const DefaultIdleRefillLimit = 2
 
 // DefaultCarrierImage is shared by the server flag and the Carrier pool.
 const DefaultCarrierImage = "ghcr.io/lingdie/kontinue/carrier:dev"
@@ -42,6 +42,7 @@ type ReplenisherConfig struct {
 	MinIdlePerNode int
 	// ActiveRefillLimit bounds spare Pods starting across all tiers on a node with a foreground activation.
 	ActiveRefillLimit int
+	IdleRefillLimit   int
 	// IdleBurstBuffer is extra idle capacity above MinIdlePerNode used as the
 	// asynchronous top-up target (TargetIdle = MinIdle + IdleBurstBuffer).
 	IdleBurstBuffer int
@@ -58,8 +59,10 @@ type CarrierPoolReplenisher struct {
 	catalog store.RuntimeCatalog
 	cfg     ReplenisherConfig
 	// createSem bounds concurrent Pod creates so cold-burst storms do not stall CNI/PLEG.
-	createSem chan struct{}
-	refillMu  sync.Mutex
+	createSem  chan struct{}
+	refillMu   sync.Mutex
+	policies   poolPolicyCache
+	refillTime telemetry.DurationHistogram
 }
 
 func NewCarrierPoolReplenisher(kube kubernetes.Interface, catalog store.RuntimeCatalog, cfg ReplenisherConfig) *CarrierPoolReplenisher {
@@ -74,6 +77,9 @@ func NewCarrierPoolReplenisher(kube kubernetes.Interface, catalog store.RuntimeC
 	}
 	if cfg.MinIdlePerNode <= 0 {
 		cfg.MinIdlePerNode = 4
+	}
+	if cfg.IdleRefillLimit <= 0 {
+		cfg.IdleRefillLimit = DefaultIdleRefillLimit
 	}
 	if cfg.ActiveRefillLimit <= 0 {
 		cfg.ActiveRefillLimit = DefaultActiveRefillLimit
@@ -133,131 +139,6 @@ func (r *CarrierPoolReplenisher) DeleteTaintedPod(ctx context.Context, namespace
 	return err
 }
 
-func (r *CarrierPoolReplenisher) Start(ctx context.Context) {
-	if r == nil || r.kube == nil {
-		return
-	}
-	go func() {
-		ticker := time.NewTicker(r.cfg.PollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				r.reconcilePoolWatermarks(ctx)
-			}
-		}
-	}()
-}
-
-func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
-	release, ok := r.tryRefill(ctx)
-	if !ok {
-		return
-	}
-	defer release()
-	nodes, err := r.catalog.ListHealthyNodes(ctx)
-	if err != nil {
-		return
-	}
-	policies, err := r.poolPolicies(ctx)
-	if err != nil {
-		log.Printf("skip Carrier refill: list SandboxPools: %v", err)
-		return
-	}
-	var wg sync.WaitGroup
-	nodeScans := make(chan struct{}, 16)
-	for _, n := range nodes {
-		nodeScans <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-nodeScans }()
-			r.reconcileNode(ctx, n.NodeID, policies)
-		})
-	}
-	wg.Wait()
-}
-
-// A single writer admits speculative Pods, including extras for cold requests.
-// A new leader reconstructs the in-flight count from Kubernetes.
-func (r *CarrierPoolReplenisher) tryRefill(ctx context.Context) (func(), bool) {
-	if !r.refillMu.TryLock() {
-		return nil, false
-	}
-	if r.cfg.Leader == nil {
-		return r.refillMu.Unlock, true
-	}
-	release, ok, err := r.cfg.Leader.TryLeader(ctx, protocol.LeaderReplenisher)
-	if err != nil || !ok {
-		r.refillMu.Unlock()
-		return nil, false
-	}
-	return func() {
-		release()
-		r.refillMu.Unlock()
-	}, true
-}
-
-func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier string, count int, watermarks bool) {
-	pods, err := r.kube.CoreV1().Pods(r.cfg.Namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "spec.nodeName=" + node,
-		LabelSelector: protocol.LabelRole + "=" + protocol.RoleCarrierPod + ",!" + protocol.LabelColdLifecycle,
-	})
-	if err != nil {
-		return
-	}
-	starting := 0
-	for _, pod := range pods.Items {
-		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
-			continue
-		}
-		ready := false
-		for _, condition := range pod.Status.Conditions {
-			if condition.Type == corev1.PodReady {
-				ready = condition.Status == corev1.ConditionTrue
-				break
-			}
-		}
-		if !ready {
-			starting++
-			if watermarks && pod.Labels[protocol.LabelCarrierTier] == tier {
-				count--
-			}
-		}
-	}
-	for count > 0 && ctx.Err() == nil {
-		// Recheck between small batches: an idle node can start serving a burst
-		// while Kubernetes is accepting Pod creates from this same sweep.
-		batch := min(count, r.cfg.ActiveRefillLimit)
-		if r.cfg.Leader != nil {
-			active, err := r.cfg.Leader.NodeActivating(ctx, node)
-			if err != nil {
-				return
-			}
-			if active {
-				batch = min(batch, r.cfg.ActiveRefillLimit-starting)
-			}
-		}
-		if batch <= 0 {
-			return
-		}
-		var creates errgroup.Group
-		for range batch {
-			creates.Go(func() error {
-				_, err := r.createDirectBoundPod(ctx, node, tier, "")
-				return err
-			})
-		}
-		// A node may have been cordoned, or a create may have an ambiguous
-		// result. Rebuild the count from Kubernetes on the next sweep.
-		if err := creates.Wait(); err != nil {
-			return
-		}
-		starting += batch
-		count -= batch
-	}
-}
-
 // NodeAvailable checks the Kubernetes scheduling decision before a fresh sandbox
 // claim or direct-bound Pod creation. Existing allocations can still drain.
 func (r *CarrierPoolReplenisher) NodeAvailable(ctx context.Context, nodeID string) (bool, error) {
@@ -295,7 +176,12 @@ func carrierNodeEligible(node *corev1.Node) bool {
 }
 
 func carrierToleration() corev1.Toleration {
-	return corev1.Toleration{Key: "dedicated", Operator: corev1.TolerationOpEqual, Value: "kontinue-sandbox", Effect: corev1.TaintEffectNoSchedule}
+	return corev1.Toleration{
+		Key:      "dedicated",
+		Operator: corev1.TolerationOpEqual,
+		Value:    "kontinue-sandbox",
+		Effect:   corev1.TaintEffectNoSchedule,
+	}
 }
 
 func (r *CarrierPoolReplenisher) PendingColdNode(ctx context.Context, tier, life string) (string, error) {
@@ -351,85 +237,60 @@ func (r *CarrierPoolReplenisher) AllocateColdCarrierSlot(ctx context.Context, no
 
 	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if wait != nil {
-		for {
-			if err := wait(waitCtx, func(ctx context.Context) error {
-				return r.waitForCarrier(ctx, node.NodeID, tier, lifecycleID)
-			}); err != nil {
-				retErr = err
-				return nil, err
-			}
-			slot, err := r.reserveReadyCarrier(waitCtx, node.NodeID, tier, lifecycleID)
+	slot, retErr := r.awaitReservation(waitCtx, node.NodeID, tier, lifecycleID, wait)
+	if retErr == nil {
+		span.SetAttributes(attribute.String(telemetry.AttrSlotID, slot.Slot.SlotID))
+	}
+	return slot, retErr
+}
+
+// The wait callback drops the lifecycle lock, then reacquires it and checks
+// the execution fence. Only read while unlocked. A lost race rejoins the
+// same wait with its original deadline and never submits another Pod.
+func (r *CarrierPoolReplenisher) awaitReservation(ctx context.Context, node, tier, life string, wait placementWait) (*store.SlotReservation, error) {
+	var expected string
+	ready := func(ctx context.Context) error {
+		var err error
+		expected, err = r.waitForCarrier(ctx, node, tier, life)
+		return err
+	}
+	for {
+		var err error
+		if wait == nil {
+			err = ready(ctx)
+		} else {
+			err = wait(ctx, ready)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if expected == "" {
+			return r.reservedCarrier(ctx, life)
+		}
+		// Cordon blocks a fresh claim, but cannot revoke a submitted Pod.
+		available, err := r.NodeAvailable(ctx, node)
+		if err != nil {
+			return nil, err
+		}
+		if available {
+			slot, err := r.catalog.ReserveColdAlternative(ctx, node, tier, life, expected)
 			if !errors.Is(err, store.ErrNoIdleCarrierSlot) {
-				retErr = err
 				return slot, err
 			}
-			// A shared idle slot may have been taken while we re-acquired
-			// the lock. Rejoin the original wait while the Pod is expected.
-			expected, err := r.catalog.ExpectedColdCarrier(waitCtx, lifecycleID)
-			if err != nil {
-				retErr = err
-				return nil, err
-			}
-			if expected == "" {
-				retErr = store.ErrNoIdleCarrierSlot
-				return nil, retErr
-			}
-		}
-	}
-	waitCtx, waitSpan := telemetry.StartSpan(waitCtx, "kontinue-apiserver", "replenisher.wait_slot_ready",
-		attribute.String(telemetry.AttrNodeID, node.NodeID),
-	)
-	defer func() { telemetry.EndSpan(waitSpan, retErr) }()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		slot, err := r.reserveReadyCarrier(waitCtx, node.NodeID, tier, lifecycleID)
-		if err == nil {
-			span.SetAttributes(attribute.String(telemetry.AttrSlotID, slot.Slot.SlotID))
-			return slot, nil
-		}
-		if !errors.Is(err, store.ErrNoIdleCarrierSlot) {
-			retErr = err
-			return nil, retErr
-		}
-		select {
-		case <-waitCtx.Done():
-			retErr = fmt.Errorf("waiting for a Carrier on %s: %w", node.NodeID, waitCtx.Err())
-			return nil, retErr
-		case <-ticker.C:
 		}
 	}
 }
 
-// Discovery reserves an expected Pod for its lifecycle even after a cordon.
-// An older worker may publish a shared idle slot instead. Taking that slot is
-// a fresh assignment and must consult current Kubernetes node state.
-func (r *CarrierPoolReplenisher) reserveReadyCarrier(ctx context.Context, node, tier, life string) (*store.SlotReservation, error) {
-	reservation, err := r.catalog.LookupReservation(ctx, life)
-	if err != nil || reservation != nil {
-		return reservation, err
-	}
-	available, err := r.hasEligibleIdleSlot(ctx, node, tier)
-	if err != nil {
-		return nil, err
-	}
-	if !available {
+func (r *CarrierPoolReplenisher) reservedCarrier(ctx context.Context, life string) (*store.SlotReservation, error) {
+	slot, err := r.catalog.LookupReservation(ctx, life)
+	if err == nil && slot == nil {
 		return nil, store.ErrNoIdleCarrierSlot
 	}
-	return r.catalog.ReserveIdleSlot(ctx, node, tier, life, true)
-}
-
-func (r *CarrierPoolReplenisher) hasEligibleIdleSlot(ctx context.Context, node, tier string) (bool, error) {
-	n, err := r.catalog.CountIdleSlots(ctx, node, tier)
-	if err != nil || n == 0 {
-		return false, err
-	}
-	return r.NodeAvailable(ctx, node)
+	return slot, err
 }
 
 // Read-only so cancellation or deletion can win while no lifecycle lock is held.
-func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, tier, life string) (retErr error) {
+func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, tier, life string) (expected string, retErr error) {
 	ctx, span := telemetry.StartSpan(ctx, "kontinue-apiserver", "replenisher.wait_slot_ready", attribute.String(telemetry.AttrNodeID, nodeID))
 	defer func() { telemetry.EndSpan(span, retErr) }()
 	ticker := time.NewTicker(20 * time.Millisecond)
@@ -437,18 +298,24 @@ func (r *CarrierPoolReplenisher) waitForCarrier(ctx context.Context, nodeID, tie
 	for {
 		slot, err := r.catalog.ExpectedColdCarrier(ctx, life)
 		if err != nil || slot == "" {
-			// Discovery consumes the expectation and records the reservation
-			// atomically. Deletion can also clear it.
-			return err
+			return "", err
 		}
-		// During a rolling upgrade an older worker can publish to the idle pool.
-		available, err := r.hasEligibleIdleSlot(ctx, nodeID, tier)
-		if err != nil || available {
-			return err
+		idle, err := r.catalog.CountIdleSlots(ctx, nodeID, tier)
+		if err != nil {
+			return "", err
+		}
+		if idle > 0 {
+			eligible, err := r.NodeAvailable(ctx, nodeID)
+			if err != nil {
+				return "", err
+			}
+			if eligible {
+				return slot, nil
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		case <-ticker.C:
 		}
 	}
@@ -480,16 +347,26 @@ func (r *CarrierPoolReplenisher) createDirectBoundPod(ctx context.Context, nodeI
 		retErr = store.ErrNoIdleCarrierSlot
 		return nil, retErr
 	}
+	// A worker can stop reporting while policy reads, the create semaphore
+	// or Kubernetes node checks are in flight. A Ready node alone cannot
+	// discover a spare. Dedicated requests keep their own placement fence.
+	if life == "" {
+		if _, err := r.catalog.GetNodeHeartbeat(ctx, nodeID); err != nil {
+			retErr = fmt.Errorf("recheck Carrier worker heartbeat: %w", err)
+			return nil, retErr
+		}
+	}
 	pod := newCarrierPod(r.cfg.Namespace, r.cfg.CarrierImage, nodeID, tier)
 	if life != "" {
 		pod.Labels[protocol.LabelColdLifecycle] = life
 		pod.Labels[protocol.LabelColdNetworkOnly] = "true"
 		// Keep this request's capacity out of the shared idle pool while it waits.
-		if err := r.catalog.ExpectColdCarrier(ctx, life, "slot-"+pod.Name, 45*time.Second); err != nil {
+		if err := r.catalog.ExpectColdCarrier(ctx, life, nodeID, pod.Labels[protocol.LabelCarrierTier], "slot-"+pod.Name, 45*time.Second); err != nil {
 			retErr = err
 			return nil, err
 		}
 	}
+	pod.Labels[protocol.LabelCarrierSubmitted] = strconv.FormatInt(time.Now().UnixMilli(), 10)
 	created, err := r.kube.CoreV1().Pods(r.cfg.Namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
 		retErr = err

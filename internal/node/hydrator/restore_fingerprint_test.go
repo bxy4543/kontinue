@@ -36,7 +36,11 @@ func (d *stagedLayerDriver) SwapAndStartSandboxContainer(_ context.Context, opts
 }
 
 func TestActivationChecksResolvedManifestBeforeClaim(t *testing.T) {
-	node := protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "runsc version new"}
+	node := protocol.CompatibilityFingerprint{
+		Architecture:   "amd64",
+		CPUProfileHash: "cpu",
+		RunscVersion:   "runsc version new",
+	}
 	for _, tc := range []struct {
 		name, mode, arch, version string
 		memory, layer, start      bool
@@ -55,14 +59,31 @@ func TestActivationChecksResolvedManifestBeforeClaim(t *testing.T) {
 				t.Fatal(err)
 			}
 			views := t.TempDir()
-			manager, err := arena.NewManager(arena.ManagerConfig{L1TmpfsDir: t.TempDir(), L2CASDir: t.TempDir(), ViewsDir: views, RemoteStore: remote})
+			manager, err := arena.NewManager(arena.ManagerConfig{
+				L1TmpfsDir:  t.TempDir(),
+				L2CASDir:    t.TempDir(),
+				ViewsDir:    views,
+				RemoteStore: remote,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer manager.Shutdown()
 			driver := &stagedLayerDriver{}
-			s := NewService(ServiceConfig{ScratchDir: t.TempDir(), Driver: driver, Arena: manager, Fingerprint: node})
-			req := &protocol.ActivateSlotRequest{Slot: protocol.CarrierSlot{SlotID: "slot"}, SandboxID: "box", ExecutionID: 1, LifecycleID: "life", SnapshotID: "snap", RestoreMode: tc.mode}
+			s := NewService(ServiceConfig{
+				ScratchDir:  t.TempDir(),
+				Driver:      driver,
+				Arena:       manager,
+				Fingerprint: node,
+			})
+			req := &protocol.ActivateSlotRequest{
+				Slot:        protocol.CarrierSlot{SlotID: "slot"},
+				SandboxID:   "box",
+				ExecutionID: 1,
+				LifecycleID: "life",
+				SnapshotID:  "snap",
+				RestoreMode: tc.mode,
+			}
 			if _, err := s.ActivateSlot(ctx, req); status.Code(err) != codes.Unavailable || s.ActiveCount() != 0 {
 				t.Fatalf("manifest not yet available: got %v, claims=%d", err, s.ActiveCount())
 			}

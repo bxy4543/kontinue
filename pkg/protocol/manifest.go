@@ -30,15 +30,13 @@ const (
 )
 
 // CompatibilityFingerprint captures node CPU and runtime attributes required for safe memory restore.
-// Note: GPUDriverVersion is reserved as an optional field for future post-MVP cuda-checkpoint extensions.
 type CompatibilityFingerprint struct {
-	Architecture     string   `json:"architecture"`
-	CPUProfileHash   string   `json:"cpuProfileHash"`
-	CPUFeatures      []string `json:"cpuFeatures,omitempty"`
-	RunscVersion     string   `json:"runscVersion"`
-	KernelRelease    string   `json:"kernelRelease,omitempty"`
-	Arm64NoPauth     *bool    `json:"arm64NoPauth,omitempty"`
-	GPUDriverVersion string   `json:"gpuDriverVersion,omitempty"`
+	Architecture   string   `json:"architecture"`
+	CPUProfileHash string   `json:"cpuProfileHash"`
+	CPUFeatures    []string `json:"cpuFeatures,omitempty"`
+	RunscVersion   string   `json:"runscVersion"`
+	KernelRelease  string   `json:"kernelRelease,omitempty"`
+	Arm64NoPauth   *bool    `json:"arm64NoPauth,omitempty"`
 }
 
 // SameArchitecture is the minimum requirement for applying a snapshot's filesystem layer.

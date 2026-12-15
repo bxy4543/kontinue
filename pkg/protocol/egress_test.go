@@ -10,14 +10,20 @@ import (
 )
 
 func TestRestrictEgressPreservesExactlyTheCommonDestinations(t *testing.T) {
-	parent := &EgressPolicy{Deny: []string{"192.0.2.128/25"}, Allow: []EgressRule{
-		{"192.0.2.0/24", "tcp", []uint16{80, 443}}, {"198.51.100.16/28", "tcp", []uint16{80}},
-		{"2001:db8::/64", "udp", []uint16{53, 443}}, {"198.51.100.0/24", "udp", []uint16{443}},
-	}}
-	child := &EgressPolicy{Deny: []string{"192.0.2.0/27", "2001:db8::80/121"}, Allow: []EgressRule{
-		{"192.0.2.0/24", "tcp", []uint16{80, 22}}, {"0.0.0.0/0", "tcp", []uint16{443}},
-		{"198.51.100.0/24", "tcp", []uint16{80}}, {"2001:db8::/120", "udp", []uint16{53}},
-	}}
+	parent := &EgressPolicy{
+		Deny: []string{"192.0.2.128/25"},
+		Allow: []EgressRule{
+			{"192.0.2.0/24", "tcp", []uint16{80, 443}}, {"198.51.100.16/28", "tcp", []uint16{80}},
+			{"2001:db8::/64", "udp", []uint16{53, 443}}, {"198.51.100.0/24", "udp", []uint16{443}},
+		},
+	}
+	child := &EgressPolicy{
+		Deny: []string{"192.0.2.0/27", "2001:db8::80/121"},
+		Allow: []EgressRule{
+			{"192.0.2.0/24", "tcp", []uint16{80, 22}}, {"0.0.0.0/0", "tcp", []uint16{443}},
+			{"198.51.100.0/24", "tcp", []uint16{80}}, {"2001:db8::/120", "udp", []uint16{53}},
+		},
+	}
 	allows := func(p *EgressPolicy, addr netip.Addr, proto string, port uint16) bool {
 		for _, cidr := range p.Deny {
 			if netip.MustParsePrefix(cidr).Contains(addr) {

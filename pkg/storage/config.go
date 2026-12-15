@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
@@ -75,8 +75,11 @@ func OpenBackend(ctx context.Context, endpoint, localRoot string) (Backend, erro
 		if err != nil {
 			return nil, fmt.Errorf("configure CAS credentials: %w", err)
 		}
-		backend.s3 = &s3Auth{credentials: creds, region: region,
-			signer: v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true })}
+		backend.s3 = &s3Auth{
+			credentials: creds,
+			region:      region,
+			signer:      v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true }),
+		}
 	}
 	return backend, nil
 }

@@ -2,6 +2,10 @@
 
 [项目首页](../README.zh.md) · [安装指南](../deploy/production/README.md) · [English](OPERATIONS.md)
 
+## 开发版本部署
+
+控制面、工作节点、运行时和 SDK 请使用同一版本。首次初始化空数据库时，PostgreSQL 会记录表结构文件的摘要。摘要不匹配时需要使用新的数据库，服务启动时不会迁移或清空已有数据。如果还需要旧快照，请保留原部署及其存储。新部署应使用独立的 Redis、对象存储和节点数据目录。
+
 ## 工作节点维护
 
 用 `kubectl cordon <node>` 停止向节点分配新沙箱和创建新 Carrier Pod。已有客体可以继续提供服务和创建检查点。请求重试时，先前已分配的生命周期操作仍在原节点完成。要迁移客体，先挂起，再在兼容且可调度的节点上恢复。维护完成后运行 `kubectl uncordon <node>`。
@@ -34,7 +38,7 @@ Kubernetes 清单在工作节点挂载 `kontinue-carrier-egress` ConfigMap，默
 }
 ```
 
-分叉默认继承源沙箱的策略。在 `POST /v1/sandboxes/{id}/fork` 中设置 `children[].egressPolicy`，可以进一步收紧指定子沙箱的策略。显式快照保存源策略、执行代次和 Carrier 层级。源沙箱及其模板删除后，仍可按快照 ID 恢复。旧快照优先沿用原模板的层级，找不到时采用请求指定的层级或系统默认值。恢复请求省略策略时继承原策略，提供更宽的策略时取交集，`{"allow":[]}` 会阻止所有新建出站连接。沙箱和快照的响应都包含已保存的沙箱级规则。每份策略（含计算出的交集）允许的 allow 与 deny 条目合计最多 256 条，每条 allow 最多 64 个端口。
+分叉默认继承源沙箱的策略。在 `POST /v1/sandboxes/{id}/fork` 中设置 `children[].egressPolicy`，可以进一步收紧指定子沙箱的策略。显式快照保存源策略、执行代次和 Carrier 层级。源沙箱及其模板删除后，仍可按快照 ID 恢复。按快照 ID 恢复时，默认使用快照记录的 Carrier 层级，也可以在请求中指定层级。恢复请求省略策略时继承原策略，提供更宽的策略时取交集，`{"allow":[]}` 会阻止所有新建出站连接。沙箱和快照的响应都包含已保存的沙箱级规则。每份策略（含计算出的交集）允许的 allow 与 deny 条目合计最多 256 条，每条 allow 最多 64 个端口。
 
 Go、Python 和 TypeScript SDK 均可在创建或分叉时传入策略。所有节点都缺少沙箱级策略支持时，受限请求返回 HTTP 503，并保留原 ID，等待可执行策略的节点。即使设置 `--require-egress-policy=false`，带沙箱级限制的请求仍须满足这个条件。
 
@@ -46,7 +50,7 @@ API 默认启用 `--require-egress-policy=true`。它选择已声明支持 Carri
 
 ## 租户认证与令牌轮换
 
-通过 `--tenant-keys-file` 或 `KONTINUE_TENANT_KEYS_FILE`，让 API 读取挂载的 Secret 目录中的 `tenants.json`。每个租户可映射到一个 bearer token 或一组可接受的 token。轮换时先同时发布新旧令牌，确认每个 API 副本都接受新令牌，再切换客户端并移除旧令牌。每次完整提交文件，副本会跟随 kubelet 投射后的原子替换更新。文件缺失或无效时，API 拒绝租户请求，就绪检查失败，直至修复。本地开发如需明确关闭租户认证，可使用 `--allow-unauthenticated-tenants`。
+通过 `--tenant-keys-file` 或 `KONTINUE_TENANT_KEYS_FILE`，让 API 读取挂载的 Secret 目录中的 `tenants.json`。每个租户对应一个非空的 bearer token 数组。轮换时先同时发布新旧令牌，确认每个 API 副本都接受新令牌，再切换客户端并移除旧令牌。每次完整提交文件，副本会跟随 kubelet 投射后的原子替换更新。文件缺失或无效时，API 拒绝租户请求，就绪检查失败，直至修复。本地开发如需明确关闭租户认证，可使用 `--allow-unauthenticated-tenants`。
 
 ## 运维人员查询链路
 
@@ -54,9 +58,29 @@ API、网关和工作节点通过 `GET /debug/traces` 提供运维链路查询�
 
 轮换时同时发布新旧令牌，在每个服务实例上验证读取，切换链路查询客户端，然后移除旧令牌。在运行 `ktctl trace` 的机器上设置 `KONTINUE_TRACE_TOKEN`。运维访问可走 Kubernetes 端口转发或 HTTPS Ingress。
 
+## Carrier 容量与延迟
+
+使用上节的运维令牌抓取各 API 和节点服务的 `GET /debug/carrier-metrics`。CRI shim 仅在本地管理套接字提供相同路径。三个端点均返回 Prometheus 文本，请避免向租户暴露。
+
+- API 按节点提供默认 tier 的空闲数 `kontinue_carrier_idle`、全部 tier 正在启动的备用 Pod 数 `kontinue_carrier_spares_starting` 和前台冷请求数 `kontinue_carrier_cold_requests`。多个副本读取同一份状态，按节点取最大值。冷请求包含预留成功到分配持久化之间的短暂交接，遗留意图在 45 秒后过期。
+- 按分配方式汇总各 API 副本的 `kontinue_carrier_allocations_total` 增量。[分配路径](TEMPLATE_TO_SANDBOX.zh.md)说明了三种取值。计数发生在分配落库后、激活之前，进程恰好在此时退出可能漏计。
+- `kontinue_carrier_refill_seconds` 记录补池主副本首次观察到缺口至再次观察到容量达标的时间。Redis 保存起点，主副本切换后仍可继续计时，最长保留一天。两次观察之间的短暂缺口可能漏计。
+- 节点直方图 `kontinue_carrier_submit_to_publication_seconds` 记录提交 Pod 到首次发布槽位的耗时。请同步 API 和节点时钟。节点进程启动前已提交的 Pod 和负时间差不计入。
+- shim 的 `kontinue_carrier_run_pod_sandbox_seconds` 和 `kontinue_carrier_run_pod_sandbox_failure_seconds` 分别记录 Carrier 的上游 CRI 调用成功和失败耗时。在 Kind 节点内可运行 `curl --unix-socket /run/kontinue/cri-shim-admin.sock http://localhost/debug/carrier-metrics`。
+
+计算分位数时，先按 `le` 汇总各桶速率，再使用 `histogram_quantile`。进程重启会重置本地计数。请允许 Redis 在 `kt:pool:changed` 上发布和订阅消息，通知丢失时由周期巡检补偿。部署时同步更新 API、节点服务、Redis 目录格式和宿主机 shim。
+
+### 按节点设置 Carrier 热池容量
+
+升级 API 前，先安装 [SandboxPool CRD](../deploy/production/crds/kontinue.sh_sandboxpools.yaml) 并更新 [Carrier 管理角色](../deploy/00-namespace-rbac.yaml)。仅向负责容量管理的运维人员授予策略写权限。在 Carrier 所在命名空间应用[示例配置](../examples/sandboxpool.yaml) 后，每个匹配的工作节点会维持 8 个默认层级的空闲 Carrier。
+
+主副本每 5 秒读取一次策略。节点必须匹配选择器中的全部标签，省略选择器时匹配所有节点。多条策略命中时取最大目标值，该值已包含突发缓冲。未命中策略或未安装 CRD 时，目标值为 `--min-idle-slots` 加 `--idle-burst-buffer`。其他读取错误会暂停后台补池，直到策略刷新成功。槽位事件最多复用一个巡检周期内的读取结果。
+
+目标设为 0 会同时停止周期补池和事件补池。调低目标后，已有 Pod 会随使用自然消耗。冷分配和放置策略不受影响。正在启动的备用 Pod 计入目标，空闲和前台激活时的并发上限仍然有效。提交备用 Pod 前，控制器会检查 Kubernetes 节点状态和工作节点心跳。
+
 ## 文件签名 URL 的密钥轮换
 
-所有 API 副本须使用同一组签名密钥。设置 `KONTINUE_FILE_URL_KEYS_FILE` 指向挂载的 Secret 目录中的 JSON 字符串数组。第一把密钥为新 URL 签名，所有密钥都可用于验证上传与下载。文件缺失或无效时，签名文件传输、链接创建和就绪检查都会返回 HTTP 503。使用单个静态密钥时也可设置 `KONTINUE_FILE_URL_SECRET`。
+所有 API 副本须使用同一组签名密钥。设置 `KONTINUE_FILE_URL_KEYS_FILE` 指向挂载的 Secret 目录中的 JSON 字符串数组。第一把密钥为新 URL 签名，所有密钥都可用于验证上传与下载。文件缺失或无效时，签名文件传输、链接创建和就绪检查都会返回 HTTP 503。
 
 为使已有链接在轮换中继续有效，先把当前密钥放在首位，以真实密钥发布 `["old", "new"]`。确认每个副本已收到更新，再发布 `["new", "old"]`。最后一个副本切换签名密钥后等待一小时，让旧链接过期，然后移除旧密钥。如果因密钥泄露而直接移除它，各副本收到更新后会立即拒绝相应签名的链接。
 
@@ -88,9 +112,19 @@ AWS SDK 通过凭据缓存为每次请求获取签名凭据。可使用工作负
 
 恢复 PostgreSQL 和存储桶后，可运行 `ktctl verify-snapshots`，读取并校验已恢复元数据引用的检查点文件和内存分块。跨集群演练还会验证客体进程内存、卷数据和已有凭据。[灾难恢复流程](./DISASTER_RECOVERY.md)
 
+## SDK 重试、本地预览与命令状态
+
+Go、Python 和 TypeScript SDK 在每次创建或分叉时生成一个 `Idempotency-Key`，自动重试期间沿用同一个键。跨调用重试时，请传入原来的键和请求参数。未携带幂等键的写请求只发送一次。参数用法见 [SDK 示例](../sdk/README.md#retries-and-fork-volumes)。
+
+网关运行在 `localhost` 或 `127.0.0.1` 时，在 SDK 返回的预览地址后追加应用路径。网关会移除 `/<端口>-<沙箱 ID>` 前缀，校验沙箱令牌后再转发请求。
+
+命令超时会返回退出码 124，并在命令结果、进程日志和流式退出事件中设置 `timedOut: true`（Python 中为 `timed_out`）。程序也可能自行返回 124，判断超时应以该字段为准。若命令被 Unix 信号终止，退出码为 128 加信号编号。模板预热可用 120 秒，调用方还应为资源准备和快照捕获预留时间。调用方设置的更短期限仍然生效。
+
 ## 在 Kubernetes 上分叉沙箱
 
-连接中断后重试 `POST /v1/sandboxes/{id}/fork` 时，使用原来的 `Idempotency-Key`，API 会返回原来的分支标识。每次新分叉为匹配的订阅记录一个 `sandbox.forked` 事件，API 恢复后也遵循这个规则。接收方可以按事件 ID 去重。从旧版分叉通知处理逻辑升级时，先完成在途分叉并切换全部 API 副本，再恢复流量。
+子沙箱省略 `volumes` 时继承父沙箱挂载，空数组表示清除全部继承挂载，非空数组表示替换挂载列表。挂起或运行中分叉失败后，控制面会保留待处理的快照记录，直到工作节点确认释放。该执行实例随后发来的快照发布请求会被拒绝。
+
+连接中断后重试 `POST /v1/sandboxes/{id}/fork` 时，使用原来的 `Idempotency-Key`，API 会返回原来的分支标识。每次新分叉为匹配的订阅记录一个 `sandbox.forked` 事件，API 恢复后也遵循这个规则。接收方可以按事件 ID 去重。
 
 默认每个新 fork 请求最多创建 64 个子沙箱，可通过 `--max-fork-children` 调整。超限请求在占用名称和捕获父沙箱之前返回 HTTP 422。调低上限后，已受理的操作和携带原幂等键的重试仍可完成。每个 API 副本默认在并发的 fork 请求之间合计最多并行处理 8 个分支，可按工作节点容量设置 `--fork-parallelism`。
 
@@ -108,7 +142,7 @@ Redis 就绪检查通过 Lua 脚本执行 `INFO replication`，读取主从角�
 
 ## Kubernetes 上的 Redis 连接
 
-API Server、网关和工作节点支持 `REDIS_URL`（如 `rediss://redis.example.internal:6379/0`）以及原有的 `REDIS_ADDR=host:port`。显式指定的 `--redis-addr` 优先，其次是 `REDIS_URL`、`REDIS_ADDR`。可通过 `REDIS_USERNAME` 和 `REDIS_PASSWORD` 提供 ACL 凭据，或在 Secret 中提供含凭据的连接 URL。
+API Server、网关和工作节点统一使用 `REDIS_URL`，例如 `rediss://redis.example.internal:6379/0`。命令行参数 `--redis-url` 优先于环境变量。可通过 `REDIS_USERNAME` 和 `REDIS_PASSWORD` 提供 ACL 凭据，或在 Secret 中提供含凭据的连接 URL。
 
 使用 `rediss://` 启用 TLS。客户端用系统信任库或 `REDIS_CA_FILE` 指定的 PEM 包校验服务端主机名。双向 TLS 还需挂载 `REDIS_CLIENT_CERT_FILE` 和 `REDIS_CLIENT_KEY_FILE`。使用旧式 host:port 端点时，提供 CA 或客户端证书文件也会启用 TLS。轮换文件后需滚动更新服务。
 

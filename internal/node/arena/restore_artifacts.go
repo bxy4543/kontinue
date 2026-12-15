@@ -34,7 +34,11 @@ func (m *Manager) StageFilesystemLayer(ctx context.Context, mf *protocol.Snapsho
 		}
 	}()
 	path = filepath.Join(targetDir, protocol.RootfsUpperTar)
-	blob := checkpointBlob{key: storage.ArtifactKey(mf.SnapshotID, protocol.RootfsUpperTar), hash: mf.RootfsUpperTarHash, size: mf.RootfsUpperTarSize}
+	blob := checkpointBlob{
+		key:  storage.ArtifactKey(mf.SnapshotID, protocol.RootfsUpperTar),
+		hash: mf.RootfsUpperTarHash,
+		size: mf.RootfsUpperTarSize,
+	}
 	if err := m.stageRestoreArtifact(ctx, blob, path, false); err != nil {
 		return "", err
 	}
@@ -43,8 +47,16 @@ func (m *Manager) StageFilesystemLayer(ctx context.Context, mf *protocol.Snapsho
 
 func coreBlobs(mf *protocol.SnapshotManifest) [2]checkpointBlob {
 	return [2]checkpointBlob{
-		{key: storage.ArtifactKey(mf.SnapshotID, protocol.GVisorCheckpointImg), hash: mf.CheckpointImgHash, size: mf.CheckpointImgSize},
-		{key: storage.ArtifactKey(mf.SnapshotID, protocol.GVisorPagesMetaImg), hash: mf.PagesMetaImgHash, size: mf.PagesMetaImgSize},
+		{
+			key:  storage.ArtifactKey(mf.SnapshotID, protocol.GVisorCheckpointImg),
+			hash: mf.CheckpointImgHash,
+			size: mf.CheckpointImgSize,
+		},
+		{
+			key:  storage.ArtifactKey(mf.SnapshotID, protocol.GVisorPagesMetaImg),
+			hash: mf.PagesMetaImgHash,
+			size: mf.PagesMetaImgSize,
+		},
 	}
 }
 

@@ -48,9 +48,28 @@ func TestCRIRuntimeDriverPreservesTeardownFailuresForRetry(t *testing.T) {
 		wantStops    int
 		wantRemovals int
 	}{
-		{name: "stop failure", runtime: &teardownRuntime{stopErr: stopErr}, wantErr: stopErr, wantStops: 1},
-		{name: "remove failure", runtime: &teardownRuntime{removeErr: removeErr}, wantErr: removeErr, wantStops: 1, wantRemovals: 1},
-		{name: "already gone", runtime: &teardownRuntime{stopErr: status.Error(codes.NotFound, "missing"), removeErr: status.Error(codes.NotFound, "missing")}, wantStops: 1, wantRemovals: 1},
+		{
+			name:      "stop failure",
+			runtime:   &teardownRuntime{stopErr: stopErr},
+			wantErr:   stopErr,
+			wantStops: 1,
+		},
+		{
+			name:         "remove failure",
+			runtime:      &teardownRuntime{removeErr: removeErr},
+			wantErr:      removeErr,
+			wantStops:    1,
+			wantRemovals: 1,
+		},
+		{
+			name: "already gone",
+			runtime: &teardownRuntime{
+				stopErr:   status.Error(codes.NotFound, "missing"),
+				removeErr: status.Error(codes.NotFound, "missing"),
+			},
+			wantStops:    1,
+			wantRemovals: 1,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +92,9 @@ func TestCRIRuntimeDriverDoesNotStartBesideAnUnremovedPlaceholder(t *testing.T) 
 	runtime := &teardownRuntime{stopErr: status.Error(codes.Unavailable, "runtime is restarting")}
 	d := NewCRIRuntimeDriver(runtime, nil, "", "")
 	_, _, err := d.SwapAndStartSandboxContainer(context.Background(), SwapContainerOptions{
-		ContainerID: "kt-active", SandboxID: "box", Slot: protocol.CarrierSlot{PlaceholderID: "placeholder"},
+		ContainerID: "kt-active",
+		SandboxID:   "box",
+		Slot:        protocol.CarrierSlot{PlaceholderID: "placeholder"},
 	})
 	if err == nil {
 		t.Fatal("started a replacement while the placeholder could not be stopped")

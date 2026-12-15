@@ -201,10 +201,17 @@ func OperatorCredentialsFromEnv() OperatorCredentials {
 type TraceSource func(context.Context, url.Values) ([]RecordedSpan, error)
 
 func (c OperatorCredentials) Handler(f *FlightRecorder, sources ...TraceSource) http.HandlerFunc {
-	if f == nil || (len(c.tokens) == 0 && c.file == nil) {
+	if f == nil {
 		return http.NotFound
 	}
-	handler := f.Handler(sources...)
+	return c.Protect(f.Handler(sources...))
+}
+
+// Protect requires a current operator token for read-only diagnostics.
+func (c OperatorCredentials) Protect(handler http.HandlerFunc) http.HandlerFunc {
+	if len(c.tokens) == 0 && c.file == nil {
+		return http.NotFound
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		tokens := c.tokens
 		if c.file != nil {

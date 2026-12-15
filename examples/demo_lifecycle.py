@@ -69,10 +69,9 @@ def main():
             "baseImage": os.environ.get("BASE_IMAGE", "ghcr.io/lingdie/kontinue/python-agent:dev"),
             "warmupScript": (
                 "python3 -c 'import json; "
-                "open(\"/root/golden_env.json\", \"w\").write(json.dumps({\"framework\": \"kontinue\", \"prewarmed\": True}))'"
+                'open("/root/golden_env.json", "w").write(json.dumps({"framework": "kontinue", "prewarmed": True}))\''
             ),
             "pinInL1Tmpfs": True,
-            "traceHotPages": True,
         },
     )
     tpl_id = tpl["templateId"]
@@ -102,7 +101,9 @@ def main():
     sbx_id = sbx["sandboxId"]
     token = sbx["accessToken"]
     print(f"  Clone Latency    : {ms:.1f} ms (HTTP {status}) | X-Trace-ID: {trace_id}")
-    print(f"  Sandbox ID       : {sbx_id} (Node={sbx['currentNodeId']}, Carrier={sbx['carrierPodName']})")
+    print(
+        f"  Sandbox ID       : {sbx_id} (Node={sbx['currentNodeId']}, Carrier={sbx['carrierPodName']})"
+    )
 
     # Retry with same Idempotency-Key -> guaranteed exact replay, no duplicate sandbox!
     _, replay_sbx, _, replay_ms = http_call(
@@ -112,7 +113,9 @@ def main():
         headers={"Idempotency-Key": idem_key},
     )
     assert replay_sbx["sandboxId"] == sbx_id
-    print(f"  Idempotent Replay: {replay_ms:.1f} ms -> returned identical sandboxId={replay_sbx['sandboxId']}")
+    print(
+        f"  Idempotent Replay: {replay_ms:.1f} ms -> returned identical sandboxId={replay_sbx['sandboxId']}"
+    )
 
     gw_headers = {
         "X-Kontinue-Sandbox-ID": sbx_id,
@@ -142,6 +145,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 """
     import base64
+
     http_call(
         "PUT",
         f"{GATEWAY_BASE}/v1/files",
@@ -161,14 +165,16 @@ http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
             "command": [
                 "/bin/sh",
                 "-c",
-                "python3 -c 'import json, os; g=json.load(open(\"/root/golden_env.json\")); "
-                "g[\"injected_user\"]=os.environ[\"AGENT_USER\"]; "
-                "open(\"/root/report.json\",\"w\").write(json.dumps(g)); print(json.dumps(g))'",
+                'python3 -c \'import json, os; g=json.load(open("/root/golden_env.json")); '
+                'g["injected_user"]=os.environ["AGENT_USER"]; '
+                'open("/root/report.json","w").write(json.dumps(g)); print(json.dumps(g))\'',
             ]
         },
         headers=gw_headers,
     )
-    print(f"  Foreground Exec ({exec_ms:.1f} ms): exit={exec_res['exitCode']} stdout={exec_res['stdout'].strip()}")
+    print(
+        f"  Foreground Exec ({exec_ms:.1f} ms): exit={exec_res['exitCode']} stdout={exec_res['stdout'].strip()}"
+    )
 
     _, downloaded, _, _ = http_call(
         "GET",
@@ -219,13 +225,18 @@ http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
         body={"count": 2},
     )
     fork_a, fork_b = forks[0], forks[1]
-    print(f"  Spawned 2 live forks in {fork_ms:.1f} ms: {fork_a['sandboxId']}, {fork_b['sandboxId']}")
+    print(
+        f"  Spawned 2 live forks in {fork_ms:.1f} ms: {fork_a['sandboxId']}, {fork_b['sandboxId']}"
+    )
 
     # Hit Fork A's port 8000: its in-memory Python server was already at hits=2, so this request returns hits=3!
     _, fork_a_web, _, _ = http_call(
         "GET",
         f"{GATEWAY_BASE}/",
-        headers={"Host": f"8000-{fork_a['sandboxId']}.sandbox.local", "X-Kontinue-Token": fork_a["accessToken"]},
+        headers={
+            "Host": f"8000-{fork_a['sandboxId']}.sandbox.local",
+            "X-Kontinue-Token": fork_a["accessToken"],
+        },
     )
     assert fork_a_web["hits"] == web_state["hits"] + 1
     print(f"  Fork A port 8000 response -> {fork_a_web} (inherited live PID + hits=2 -> 3!)")
@@ -236,7 +247,9 @@ http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
     step(6, "1-to-1 Suspend / Scale-to-Zero (POST /v1/sandboxes/{id}/suspend)")
     _, susp_snap, _, susp_ms = http_call("POST", f"{API_BASE}/v1/sandboxes/{sbx_id}/suspend")
     _, sbx_info, _, _ = http_call("GET", f"{API_BASE}/v1/sandboxes/{sbx_id}")
-    print(f"  Suspended in {susp_ms:.1f} ms -> Snapshot={susp_snap['snapshotId']}, State={sbx_info['state']}, PodIP='{sbx_info.get('podIp', '')}' (0 RAM used!)")
+    print(
+        f"  Suspended in {susp_ms:.1f} ms -> Snapshot={susp_snap['snapshotId']}, State={sbx_info['state']}, PodIP='{sbx_info.get('podIp', '')}' (0 RAM used!)"
+    )
 
     # -------------------------------------------------------------------------
     # 7. Traffic-Triggered Auto-Resume (Wake Suspended Web App on HTTP GET!)
@@ -248,10 +261,17 @@ http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
         headers=preview_headers,
     )
     _, sbx_after, _, _ = http_call("GET", f"{API_BASE}/v1/sandboxes/{sbx_id}")
-    assert resumed_web["hits"] == web_state["hits"] + 1 and sbx_after["executionId"] == sbx["executionId"] + 1
+    assert (
+        resumed_web["hits"] == web_state["hits"] + 1
+        and sbx_after["executionId"] == sbx["executionId"] + 1
+    )
     print(f"  Auto-Resumed & Served HTTP in {wake_ms:.1f} ms! | X-Trace-ID: {wake_trace}")
-    print(f"  Web App Response : {resumed_web} (in-memory counter continued 2 -> 3 across hibernation!)")
-    print(f"  New ExecutionID  : {sbx_after['executionId']} (New Carrier Pod={sbx_after['carrierPodName']}, New PodIP={sbx_after['podIp']})")
+    print(
+        f"  Web App Response : {resumed_web} (in-memory counter continued 2 -> 3 across hibernation!)"
+    )
+    print(
+        f"  New ExecutionID  : {sbx_after['executionId']} (New Carrier Pod={sbx_after['carrierPodName']}, New PodIP={sbx_after['podIp']})"
+    )
 
     # -------------------------------------------------------------------------
     # 8. Cleanup & Trace Waterfall Inspection
@@ -261,11 +281,20 @@ http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
         http_call("DELETE", f"{API_BASE}/v1/sandboxes/{target_id}")
         print(f"  Deleted sandbox {target_id}")
 
-    ktctl_bin = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "ktctl")
+    ktctl_bin = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "ktctl"
+    )
     if os.path.exists(ktctl_bin) and os.environ.get("KONTINUE_TRACE_TOKEN"):
         print("\n--- Full Lifecycle Trace Waterfall (ktctl trace) ---")
         out = subprocess.check_output(
-            [ktctl_bin, "trace", "--sandbox-id", sbx_id, "--endpoints", f"{GATEWAY_BASE},{API_BASE}"],
+            [
+                ktctl_bin,
+                "trace",
+                "--sandbox-id",
+                sbx_id,
+                "--endpoints",
+                f"{GATEWAY_BASE},{API_BASE}",
+            ],
             text=True,
         )
         print(out.strip())

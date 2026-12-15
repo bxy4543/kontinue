@@ -22,7 +22,7 @@ func OpenTenantKeys(path string) (*config.ProjectedFile[TenantKeys], error) {
 }
 
 func parseTenantKeys(raw []byte) (TenantKeys, error) {
-	var entries map[string]json.RawMessage
+	var entries map[string][]string
 	if err := json.Unmarshal(raw, &entries); err != nil {
 		return nil, errors.New("invalid tenant credentials file")
 	}
@@ -30,19 +30,12 @@ func parseTenantKeys(raw []byte) (TenantKeys, error) {
 		return nil, errors.New("tenant credentials file is empty")
 	}
 	keys := make(TenantKeys, len(entries))
-	for tenant, value := range entries {
+	for tenant, tokens := range entries {
 		if strings.TrimSpace(tenant) == "" {
 			return nil, errors.New("empty tenant identifier")
 		}
-		var tokens []string
-		if len(value) > 0 && value[0] == '"' {
-			var token string
-			if err := json.Unmarshal(value, &token); err != nil {
-				return nil, errors.New("invalid tenant credential")
-			}
-			tokens = []string{token}
-		} else if err := json.Unmarshal(value, &tokens); err != nil || len(tokens) == 0 {
-			return nil, errors.New("tenant requires a bearer token or a nonempty list of bearer tokens")
+		if len(tokens) == 0 {
+			return nil, errors.New("tenant requires a nonempty list of bearer tokens")
 		}
 		for _, token := range tokens {
 			if strings.TrimSpace(token) == "" {
@@ -75,10 +68,7 @@ func visible(ctx context.Context, owner string) bool {
 	if !ok {
 		return true
 	} // internal worker
-	if owner == "" {
-		owner = localTenant
-	} // records created before tenant ownership
-	return owner == p.tenant
+	return owner != "" && owner == p.tenant
 }
 
 var errCredential = errors.New("invalid sandbox credential")

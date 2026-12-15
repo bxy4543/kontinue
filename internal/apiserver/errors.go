@@ -2,7 +2,7 @@ package apiserver
 
 import (
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -42,14 +42,6 @@ var (
 	workerUnavailable        = lifecycleProblem{http.StatusServiceUnavailable, publicError{"worker_unavailable", "a worker is temporarily unavailable"}}
 	lifecycleInternalError   = lifecycleProblem{http.StatusInternalServerError, publicError{"internal_error", "the lifecycle request could not be completed"}}
 )
-
-func writeSandboxDecodeError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, protocol.ErrInvalidEgressPolicy) {
-		writeLifecycleError(w, r, err)
-		return
-	}
-	writeProblem(w, r, invalidJSON, err)
-}
 
 func writeLifecycleError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, r, lifecycleErrorProblem(err), err)
@@ -104,8 +96,7 @@ func lifecycleErrorProblem(err error) lifecycleProblem {
 
 func writeProblem(w http.ResponseWriter, r *http.Request, problem lifecycleProblem, err error) {
 	if err != nil {
-		log.Printf("lifecycle request failed method=%q path=%q trace_id=%q status=%d code=%s detail=%q",
-			r.Method, r.URL.Path, telemetry.TraceIDFromContext(r.Context()), problem.status, problem.body.Code, err)
+		slog.Warn("lifecycle request failed", "method", r.Method, "path", r.URL.Path, "trace_id", telemetry.TraceIDFromContext(r.Context()), "status", problem.status, "code", problem.body.Code, "error", err)
 	}
 	writeJSON(w, problem.status, problem.body)
 }

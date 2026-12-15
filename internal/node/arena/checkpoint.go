@@ -141,7 +141,12 @@ func forEachCheckpointBlob(ctx context.Context, mf *protocol.SnapshotManifest, v
 	blobs := checkpointArtifacts(mf)
 	for _, chunk := range mf.Chunks {
 		if !chunk.ZeroChunk {
-			blobs = append(blobs, checkpointBlob{key: storage.ChunkKey(chunk.Blake3Hash), hash: chunk.Blake3Hash, size: int64(chunk.Length), reused: chunk.ReusedFromParent})
+			blobs = append(blobs, checkpointBlob{
+				key:    storage.ChunkKey(chunk.Blake3Hash),
+				hash:   chunk.Blake3Hash,
+				size:   int64(chunk.Length),
+				reused: chunk.ReusedFromParent,
+			})
 		}
 	}
 	checks, ctx := errgroup.WithContext(ctx)

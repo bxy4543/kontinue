@@ -51,7 +51,7 @@ spec:
                 type: object
               targetIdlePerNode:
                 description: TargetIdlePerNode includes burst capacity. Zero disables
-                  periodic refill.
+                  background refill.
                 format: int32
                 maximum: 1000
                 minimum: 0

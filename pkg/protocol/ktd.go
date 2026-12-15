@@ -18,16 +18,16 @@ import (
 var DefaultHTTPTransportWrapper func(component string, base http.RoundTripper) http.RoundTripper
 
 type InitPayload struct {
-	SandboxID      string            `json:"sandboxId"`
-	ExecutionID    int64             `json:"executionId"`
-	LifecycleID    string            `json:"lifecycleId"`
-	Hostname       string            `json:"hostname"`
-	MachineID      string            `json:"machineId,omitempty"`
-	AccessToken    string            `json:"accessToken"`
-	EnvVars        map[string]string `json:"envVars,omitempty"`
-	EntropySeed    []byte            `json:"entropySeed,omitempty"`
-	WallClockUnixN int64             `json:"wallClockUnixNano"`
-	SkipThaw       bool              `json:"skipThaw,omitempty"`
+	SandboxID         string            `json:"sandboxId"`
+	ExecutionID       int64             `json:"executionId"`
+	LifecycleID       string            `json:"lifecycleId"`
+	Hostname          string            `json:"hostname"`
+	MachineID         string            `json:"machineId,omitempty"`
+	AccessToken       string            `json:"accessToken"`
+	EnvVars           map[string]string `json:"envVars,omitempty"`
+	EntropySeed       []byte            `json:"entropySeed,omitempty"`
+	WallClockUnixNano int64             `json:"wallClockUnixNano"`
+	SkipThaw          bool              `json:"skipThaw,omitempty"`
 }
 
 type InitResponse struct {
@@ -90,6 +90,7 @@ type ProcessInfo struct {
 	StartedAt int64    `json:"startedAtUnixMs"`
 	Running   bool     `json:"running"`
 	ExitCode  int      `json:"exitCode,omitempty"`
+	TimedOut  bool     `json:"timedOut,omitempty"`
 }
 
 type ProcessLogsResponse struct {
@@ -99,6 +100,7 @@ type ProcessLogsResponse struct {
 	OutputTruncated bool   `json:"outputTruncated"`
 	Running         bool   `json:"running"`
 	ExitCode        int    `json:"exitCode"`
+	TimedOut        bool   `json:"timedOut,omitempty"`
 }
 
 type FileWriteRequest struct {
@@ -224,8 +226,8 @@ func (c *KtdClient) Thaw(ctx context.Context, addr, bootstrapToken string) error
 }
 
 func (c *KtdClient) HeldInit(ctx context.Context, addr, bootstrapToken string, payload InitPayload) (*InitResponse, error) {
-	if payload.WallClockUnixN == 0 {
-		payload.WallClockUnixN = time.Now().UnixNano()
+	if payload.WallClockUnixNano == 0 {
+		payload.WallClockUnixNano = time.Now().UnixNano()
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -251,7 +253,11 @@ func (c *KtdClient) HeldInit(ctx context.Context, addr, bootstrapToken string, p
 		return nil, fmt.Errorf("ktd init failed (%d): %s", resp.StatusCode, string(msg))
 	}
 	if resp.StatusCode == http.StatusNoContent {
-		return &InitResponse{SandboxID: payload.SandboxID, ExecutionID: payload.ExecutionID, Thawed: !payload.SkipThaw}, nil
+		return &InitResponse{
+			SandboxID:   payload.SandboxID,
+			ExecutionID: payload.ExecutionID,
+			Thawed:      !payload.SkipThaw,
+		}, nil
 	}
 	var out InitResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -271,7 +277,13 @@ func (c *KtdClient) Exec(ctx context.Context, addr, accessToken string, execReq 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(HeaderKontinueToken, accessToken)
-	resp, err := c.httpClient.Do(req)
+	// Leave time to return the command's final status after its guest
+	// timeout. Other RPCs keep their normal budget and ctx can cancel earlier.
+	client := *c.httpClient
+	if execReq.TimeoutMs > 0 && client.Timeout > 0 {
+		client.Timeout = max(client.Timeout, time.Duration(execReq.TimeoutMs)*time.Millisecond+10*time.Second)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +342,9 @@ func (c *KtdClient) ProcessLogs(ctx context.Context, addr, accessToken string, p
 }
 
 func (c *KtdClient) WriteFile(ctx context.Context, addr, accessToken string, wReq FileWriteRequest) error {
+	if wReq.Content == nil {
+		wReq.Content = []byte{}
+	}
 	raw, err := json.Marshal(wReq)
 	if err != nil {
 		return err

@@ -3,11 +3,14 @@ package sdk
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +62,15 @@ type SandboxPage struct {
 	NextCursor string    `json:"nextCursor"`
 }
 
+type TemplateCreateOptions struct {
+	TemplateID   string `json:"templateId,omitempty"`
+	Name         string `json:"name"`
+	BaseImage    string `json:"baseImage"`
+	WarmupScript string `json:"warmupScript,omitempty"`
+	Tier         string `json:"tier,omitempty"`
+	PinInL1Tmpfs bool   `json:"pinInL1Tmpfs"`
+}
+
 type Template struct {
 	TemplateID       string            `json:"templateId"`
 	Name             string            `json:"name"`
@@ -76,6 +88,12 @@ type TemplateBuild struct {
 	Phase         string   `json:"phase"`
 	StatusMessage string   `json:"statusMessage,omitempty"`
 	Logs          []string `json:"logs,omitempty"`
+}
+
+type VolumeCreateOptions struct {
+	VolumeID string            `json:"volumeId,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 type Volume struct {
@@ -124,7 +142,7 @@ type ForkChildOptions struct {
 	IdleTimeoutSeconds *int64                 `json:"idleTimeoutSeconds,omitempty"`
 	CPUMillis          *int64                 `json:"cpuMillis,omitempty"`
 	MemoryBytes        *int64                 `json:"memoryBytes,omitempty"`
-	Volumes            []protocol.VolumeMount `json:"volumes,omitempty"`
+	Volumes            []protocol.VolumeMount `json:"volumes,omitzero"`
 }
 
 type ForkRequest struct {
@@ -139,11 +157,6 @@ type ForkChildResult struct {
 	Error   string   `json:"error,omitempty"`
 }
 
-func NewClient(baseURL, tenantToken string) *Client {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &Client{BaseURL: baseURL, GatewayURL: baseURL, TenantToken: tenantToken, HTTPClient: &http.Client{Timeout: 30 * time.Second}, MaxRetries: 3}
-}
-
 type ClientOptions struct {
 	BaseURL     string
 	GatewayURL  string
@@ -152,12 +165,9 @@ type ClientOptions struct {
 	MaxRetries  int
 }
 
-func NewClientWithOptions(options ClientOptions) *Client {
-	baseURL := strings.TrimRight(options.BaseURL, "/")
-	gatewayURL := strings.TrimRight(options.GatewayURL, "/")
-	if gatewayURL == "" {
-		gatewayURL = baseURL
-	}
+func NewClient(options ClientOptions) *Client {
+	baseURL := strings.TrimRight(cmp.Or(options.BaseURL, os.Getenv("KONTINUE_API_URL"), "http://127.0.0.1:8081"), "/")
+	gatewayURL := strings.TrimRight(cmp.Or(options.GatewayURL, os.Getenv("KONTINUE_GATEWAY_URL"), "http://127.0.0.1:8080"), "/")
 	httpClient := options.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
@@ -166,7 +176,13 @@ func NewClientWithOptions(options ClientOptions) *Client {
 	if maxRetries == 0 {
 		maxRetries = 3
 	}
-	return &Client{BaseURL: baseURL, GatewayURL: gatewayURL, TenantToken: options.TenantToken, HTTPClient: httpClient, MaxRetries: maxRetries}
+	return &Client{
+		BaseURL:     baseURL,
+		GatewayURL:  gatewayURL,
+		TenantToken: cmp.Or(options.TenantToken, os.Getenv("KONTINUE_TENANT_TOKEN")),
+		HTTPClient:  httpClient,
+		MaxRetries:  maxRetries,
+	}
 }
 
 func (c *Client) attachSandbox(sandbox *Sandbox) *Sandbox {
@@ -181,6 +197,10 @@ func (c *Client) attachSandbox(sandbox *Sandbox) *Sandbox {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
+	return c.doJSONWithKey(ctx, method, path, "", in, out)
+}
+
+func (c *Client) doJSONWithKey(ctx context.Context, method, path, key string, in, out any) error {
 	var body []byte
 	var err error
 	if in != nil {
@@ -190,7 +210,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		}
 	}
 	maxRetries := c.MaxRetries
-	if maxRetries < 0 {
+	if maxRetries < 0 || (method != http.MethodGet && key == "") {
 		maxRetries = 0
 	}
 	for attempt := 0; ; attempt++ {
@@ -199,6 +219,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set(protocol.HeaderIdempotencyKey, key)
+		}
 		if c.TenantToken != "" {
 			req.Header.Set("Authorization", "Bearer "+c.TenantToken)
 		}
@@ -250,9 +273,14 @@ func waitRetry(ctx context.Context, attempt int) error {
 	}
 }
 
-func (c *Client) CreateSandbox(ctx context.Context, request any) (*Sandbox, error) {
+func (c *Client) CreateSandbox(ctx context.Context, request SandboxCreateOptions) (*Sandbox, error) {
+	return c.CreateSandboxWithKey(ctx, request, rand.Text())
+}
+
+// CreateSandboxWithKey lets callers resume the same creation across SDK calls.
+func (c *Client) CreateSandboxWithKey(ctx context.Context, request SandboxCreateOptions, key string) (*Sandbox, error) {
 	var out Sandbox
-	err := c.doJSON(ctx, http.MethodPost, "/v1/sandboxes", request, &out)
+	err := c.doJSONWithKey(ctx, http.MethodPost, "/v1/sandboxes", key, request, &out)
 	return c.attachSandbox(&out), err
 }
 func (c *Client) ListSandboxes(ctx context.Context, state, templateID, cursor string, limit int) (*SandboxPage, error) {
@@ -288,9 +316,14 @@ func (c *Client) CreateSnapshot(ctx context.Context, sandboxID string) (*Snapsho
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/sandboxes/"+urlQueryEscape(sandboxID)+"/snapshots", nil, &out)
 }
 func (c *Client) Fork(ctx context.Context, sandboxID string, request ForkRequest) ([]ForkChildResult, error) {
+	return c.ForkWithKey(ctx, sandboxID, request, rand.Text())
+}
+
+// ForkWithKey reuses the same branch identities when the key is replayed.
+func (c *Client) ForkWithKey(ctx context.Context, sandboxID string, request ForkRequest, key string) ([]ForkChildResult, error) {
 	var raw json.RawMessage
 	path := "/v1/sandboxes/" + urlQueryEscape(sandboxID) + "/fork"
-	if err := c.doJSON(ctx, http.MethodPost, path, request, &raw); err != nil {
+	if err := c.doJSONWithKey(ctx, http.MethodPost, path, key, request, &raw); err != nil {
 		return nil, err
 	}
 	var results []ForkChildResult
@@ -317,10 +350,14 @@ func (c *Client) CreateSignedFileURL(ctx context.Context, sandboxID, path, opera
 		Path             string `json:"path"`
 		Operation        string `json:"operation"`
 		ExpiresInSeconds int64  `json:"expiresInSeconds,omitempty"`
-	}{Path: path, Operation: operation, ExpiresInSeconds: expiresInSeconds}
+	}{
+		Path:             path,
+		Operation:        operation,
+		ExpiresInSeconds: expiresInSeconds,
+	}
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/sandboxes/"+urlQueryEscape(sandboxID)+"/files/urls", request, &out)
 }
-func (c *Client) CreateVolume(ctx context.Context, request any) (*Volume, error) {
+func (c *Client) CreateVolume(ctx context.Context, request VolumeCreateOptions) (*Volume, error) {
 	var out Volume
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/volumes", request, &out)
 }
@@ -334,7 +371,7 @@ func (c *Client) ListTemplates(ctx context.Context) ([]Template, error) {
 	err := c.doJSON(ctx, http.MethodGet, "/v1/templates", nil, &out)
 	return out, err
 }
-func (c *Client) CreateTemplate(ctx context.Context, request any) (*Template, error) {
+func (c *Client) CreateTemplate(ctx context.Context, request TemplateCreateOptions) (*Template, error) {
 	var out Template
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/templates", request, &out)
 }
@@ -342,7 +379,7 @@ func (c *Client) GetTemplate(ctx context.Context, templateID string) (*Template,
 	var out Template
 	return &out, c.doJSON(ctx, http.MethodGet, "/v1/templates/"+urlQueryEscape(templateID), nil, &out)
 }
-func (c *Client) RebuildTemplate(ctx context.Context, templateID string, request any) (*Template, error) {
+func (c *Client) RebuildTemplate(ctx context.Context, templateID string, request TemplateCreateOptions) (*Template, error) {
 	var out Template
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/templates/"+urlQueryEscape(templateID)+"/builds", request, &out)
 }
@@ -361,7 +398,10 @@ func (c *Client) TagTemplate(ctx context.Context, templateID, tag, snapshotID st
 	request := struct {
 		Tag        string `json:"tag"`
 		SnapshotID string `json:"snapshotId,omitempty"`
-	}{Tag: tag, SnapshotID: snapshotID}
+	}{
+		Tag:        tag,
+		SnapshotID: snapshotID,
+	}
 	return &out, c.doJSON(ctx, http.MethodPost, "/v1/templates/"+urlQueryEscape(templateID)+"/tags", request, &out)
 }
 func (c *Client) DeleteTemplate(ctx context.Context, templateID string) error {

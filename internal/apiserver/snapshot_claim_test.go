@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
@@ -17,12 +19,27 @@ func TestSnapshotCaptureOwnershipAndReplay(t *testing.T) {
 		name := "claim-" + randHex(8)
 		var captures []store.SnapshotCapture
 		for _, owner := range []string{"first", "second"} {
-			sb := &store.SandboxRecord{TenantID: owner, SandboxID: owner + name, ExecutionID: 1, LifecycleID: owner + "-life", CurrentSlotID: owner + "-slot", State: store.SandboxStateRunning}
+			sb := &store.SandboxRecord{
+				TenantID:      owner,
+				SandboxID:     owner + name,
+				ExecutionID:   1,
+				LifecycleID:   owner + "-life",
+				CurrentSlotID: owner + "-slot",
+				State:         store.SandboxStateRunning,
+			}
 			if err := meta.CreateSandbox(ctx, sb); err != nil {
 				t.Fatal(err)
 			}
 			defer meta.DeleteSandbox(ctx, sb.SandboxID)
-			captures = append(captures, store.SnapshotCapture{TenantID: owner, SourceID: sb.SandboxID, SnapshotID: name, LifecycleID: sb.LifecycleID, ExecutionID: 1, SlotID: sb.CurrentSlotID, Kind: protocol.SnapshotKindPersistent})
+			captures = append(captures, store.SnapshotCapture{
+				TenantID:    owner,
+				SourceID:    sb.SandboxID,
+				SnapshotID:  name,
+				LifecycleID: sb.LifecycleID,
+				ExecutionID: 1,
+				SlotID:      sb.CurrentSlotID,
+				Kind:        protocol.SnapshotKindPersistent,
+			})
 		}
 		pending, err := meta.GetSandbox(ctx, captures[0].SourceID)
 		if err != nil {
@@ -72,7 +89,15 @@ func TestSnapshotCaptureOwnershipAndReplay(t *testing.T) {
 		if _, err := meta.ClaimSnapshot(ctx, second); !errors.Is(err, store.ErrTransitionLocked) {
 			t.Fatal("started another capture before the first one finished")
 		}
-		snap := &store.SnapshotRecord{SnapshotID: name, TenantID: winner.TenantID, SourceSandboxID: winner.SourceID, Kind: winner.Kind}
+		snap := &store.SnapshotRecord{
+			SourceExecutionID: winner.ExecutionID,
+			CarrierTier:       "default",
+			ManifestDigest:    storetest.ManifestDigest,
+			SnapshotID:        name,
+			TenantID:          winner.TenantID,
+			SourceSandboxID:   winner.SourceID,
+			Kind:              winner.Kind,
+		}
 		if err := meta.PublishSnapshot(ctx, loser, snap, nil); !errors.Is(err, store.ErrStaleExecutionFence) {
 			t.Fatal("wrong owner published capture")
 		}
@@ -105,35 +130,59 @@ func TestSnapshotCaptureOwnershipAndReplay(t *testing.T) {
 		if _, err := meta.ClaimSnapshot(ctx, loser); !errors.Is(err, store.ErrSnapshotExists) {
 			t.Fatal("reused a collected storage name")
 		}
-		// Snapshots written by the previous schema have no execution proof.
-		old := &store.SnapshotRecord{SnapshotID: name + "-legacy", TenantID: winner.TenantID}
-		if err := meta.CreateSnapshot(ctx, old); err != nil {
-			t.Fatal(err)
-		}
-		winner.SnapshotID = old.SnapshotID
-		if _, err := meta.ClaimSnapshot(ctx, winner); !errors.Is(err, store.ErrSnapshotExists) {
-			t.Fatal("reused a legacy capture")
-		}
-		if err := meta.DeleteSnapshot(ctx, old.SnapshotID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := meta.ClaimSnapshot(ctx, winner); !errors.Is(err, store.ErrSnapshotExists) {
-			t.Fatal("reused a collected legacy name")
-		}
 	})
 }
 
-func TestInitialExecutionIDForOlderSnapshots(t *testing.T) {
-	if initialExecutionID(nil) != 1 || initialExecutionID(&store.SnapshotRecord{Kind: protocol.SnapshotKindGoldenTemplate}) != 1 {
-		t.Fatal("cold and template creates should start at generation one")
-	}
-	legacy := &store.SnapshotRecord{Kind: protocol.SnapshotKindPersistent}
-	generation := initialExecutionID(legacy)
-	if generation <= 1 || generation >= 1<<53 || generation != initialExecutionID(legacy) {
-		t.Fatalf("invalid legacy restore generation %d", generation)
-	}
-	legacy.SourceExecutionID = generation + 1
-	if initialExecutionID(legacy) != generation+1 {
-		t.Fatal("a new snapshot of a legacy clone must preserve its actual fence")
-	}
+func TestRejectIncompleteSnapshotPublication(t *testing.T) {
+	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
+		ctx := t.Context()
+		c := store.SnapshotCapture{
+			SnapshotID:  randHex(8),
+			TenantID:    "tenant",
+			SourceID:    randHex(8),
+			LifecycleID: "life",
+			SlotID:      "slot",
+			ExecutionID: 4,
+			Kind:        protocol.SnapshotKindSessionSuspend,
+		}
+		source := &store.SandboxRecord{
+			SandboxID: c.SourceID, TenantID: c.TenantID, LifecycleID: c.LifecycleID,
+			CurrentSlotID: c.SlotID, ExecutionID: c.ExecutionID,
+			State: store.SandboxStateSuspending, PendingSnapshotID: c.SnapshotID,
+		}
+		if err := meta.CreateSandbox(ctx, source); err != nil {
+			t.Fatal(err)
+		}
+		defer meta.DeleteSandbox(ctx, c.SourceID)
+		if _, err := meta.ClaimSnapshot(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		current := store.SnapshotRecord{
+			SnapshotID:        c.SnapshotID,
+			TenantID:          c.TenantID,
+			SourceSandboxID:   c.SourceID,
+			SourceExecutionID: c.ExecutionID,
+			Kind:              c.Kind,
+			CarrierTier:       protocol.DefaultCarrierTier,
+			ManifestDigest:    storetest.ManifestDigest,
+		}
+		for name, omit := range map[string]func(*store.SnapshotRecord){
+			"tenant":    func(s *store.SnapshotRecord) { s.TenantID = "" },
+			"execution": func(s *store.SnapshotRecord) { s.SourceExecutionID = 0 },
+			"tier":      func(s *store.SnapshotRecord) { s.CarrierTier = "" },
+			"digest":    func(s *store.SnapshotRecord) { s.ManifestDigest = "" },
+		} {
+			incomplete := current
+			omit(&incomplete)
+			if err := meta.PublishSnapshot(ctx, c, &incomplete, nil); err == nil {
+				t.Fatalf("published without %s", name)
+			}
+		}
+		if err := meta.PublishSnapshot(ctx, c, &current, nil); err != nil {
+			t.Fatalf("valid retry after rejected publication: %v", err)
+		}
+		if err := meta.DeleteSnapshot(ctx, c.SnapshotID); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

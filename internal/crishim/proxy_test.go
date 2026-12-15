@@ -60,17 +60,23 @@ func (f *fakeNodeCtrl) PrewarmTemplate(_ context.Context, _ *protocol.PrewarmTem
 func (f *fakeNodeCtrl) GetLatestSnapshotResult(_ context.Context, _ *protocol.GetLatestSnapshotResultRequest) (*protocol.GetLatestSnapshotResultResponse, error) {
 	return &protocol.GetLatestSnapshotResultResponse{}, nil
 }
-func (f *fakeNodeCtrl) ResyncIdleCarriers(_ context.Context, _ *protocol.ResyncIdleCarriersRequest) (*protocol.ResyncIdleCarriersResponse, error) {
-	return &protocol.ResyncIdleCarriersResponse{Synced: true}, nil
-}
 
 func TestCRIShimPLEGHashAlignmentAndCheckpointInterception(t *testing.T) {
 	upLis, _ := net.Listen("tcp", "127.0.0.1:0")
 	upSrv := grpc.NewServer()
 	runtimeapi.RegisterRuntimeServiceServer(upSrv, &fakeUpstreamRuntime{
 		containers: []*runtimeapi.Container{
-			{Id: "placeholder-ctr-1", PodSandboxId: "pod-sbx-1", State: runtimeapi.ContainerState_CONTAINER_EXITED},
-			{Id: "restored-gvisor-ctr-1", PodSandboxId: "pod-sbx-1", State: runtimeapi.ContainerState_CONTAINER_RUNNING, Labels: map[string]string{}},
+			{
+				Id:           "placeholder-ctr-1",
+				PodSandboxId: "pod-sbx-1",
+				State:        runtimeapi.ContainerState_CONTAINER_EXITED,
+			},
+			{
+				Id:           "restored-gvisor-ctr-1",
+				PodSandboxId: "pod-sbx-1",
+				State:        runtimeapi.ContainerState_CONTAINER_RUNNING,
+				Labels:       map[string]string{},
+			},
 		},
 	})
 	go func() { _ = upSrv.Serve(upLis) }()
@@ -101,7 +107,7 @@ func TestCRIShimPLEGHashAlignmentAndCheckpointInterception(t *testing.T) {
 	proxy := crishim.NewProxy(upCC, protocol.NewNodeControlClient(nodeCC), mapper)
 	ctx := context.Background()
 
-	// 1. ListContainers hides exited placeholder and stamps kubelet-hash-98765 on restored container!
+	// 1. ListContainers hides exited placeholder and stamps kubelet-hash-98765 on restored container.
 	listResp, err := proxy.ListContainers(ctx, &runtimeapi.ListContainersRequest{})
 	if err != nil {
 		t.Fatalf("ListContainers: %v", err)
@@ -113,7 +119,7 @@ func TestCRIShimPLEGHashAlignmentAndCheckpointInterception(t *testing.T) {
 		t.Fatalf("expected PLEG container hash kubelet-hash-98765, got %q", gotHash)
 	}
 
-	// 2. CheckpointContainer intercepts Kubelet /checkpoint call and forwards resolved active container ID!
+	// 2. CheckpointContainer intercepts Kubelet /checkpoint call and forwards resolved active container ID.
 	_, err = proxy.CheckpointContainer(ctx, &runtimeapi.CheckpointContainerRequest{
 		ContainerId: "placeholder-ctr-1",
 		Location:    "/var/lib/kubelet/checkpoints/ckpt.tar",

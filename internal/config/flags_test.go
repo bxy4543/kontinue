@@ -8,10 +8,9 @@ import (
 )
 
 func TestEnvFlagPrecedenceAndHelpRedaction(t *testing.T) {
-	t.Setenv("TEST_CATALOG_URL", "fixture-secret")
-	t.Setenv("TEST_CATALOG_ADDR", "legacy-fixture")
+	t.Setenv("REDIS_URL", "fixture-secret")
 	f := flag.NewFlagSet("fixture", flag.ContinueOnError)
-	v := EnvString(f, "redis-addr", "endpoint", "TEST_CATALOG_URL", "TEST_CATALOG_ADDR")
+	v := RedisURL(f)
 	if *v != "fixture-secret" {
 		t.Fatal("URL did not take precedence")
 	}
@@ -21,7 +20,7 @@ func TestEnvFlagPrecedenceAndHelpRedaction(t *testing.T) {
 	if strings.Contains(help.String(), *v) {
 		t.Fatal("help disclosed the environment default")
 	}
-	if err := f.Parse([]string{"-redis-addr="}); err != nil || *v != "" {
+	if err := f.Parse([]string{"-redis-url="}); err != nil || *v != "" {
 		t.Fatal("explicit flag did not override environment")
 	}
 }

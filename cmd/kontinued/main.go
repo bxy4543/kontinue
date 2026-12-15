@@ -5,7 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -38,6 +38,7 @@ import (
 const defaultContainerdSocket = "/run/containerd/containerd.sock"
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "kontinued"))
 	preparedGuests := flag.Int("prepared-guests-per-node", 0, "Number of idle Carriers to prepare from the configured golden snapshot")
 	preparedSnapshot := flag.String("prepared-snapshot", "", "Published golden memory snapshot for prepared Carriers")
 	preparedDigest := flag.String("prepared-manifest-digest", "", "Publication digest of the prepared golden snapshot")
@@ -65,19 +66,22 @@ func main() {
 		arenaHelper   = flag.String("arena-helper", "/usr/local/bin/kontinue-arena-helper", "Path to Rust kontinue-arena-helper binary")
 		runscWrapper  = flag.String("runsc-bin", "/usr/local/bin/kontinue-runsc", "Path to Rust kontinue-runsc wrapper")
 		allowMemory   = flag.Bool("allow-in-memory-stores", false, "Allow process-local stores when endpoints are absent for local development")
-		redisAddr     = config.EnvString(flag.CommandLine, "redis-addr", "Redis host:port or connection URL (REDIS_URL, REDIS_ADDR)", "REDIS_URL", "REDIS_ADDR")
+		redisURL      = config.RedisURL(flag.CommandLine)
 		casURL        = config.EnvString(flag.CommandLine, "cas-url", "S3/MinIO HTTP base URL (empty uses local FS CAS)", "CAS_HTTP_URL")
 		localCASRoot  = flag.String("local-cas-fallback", "/var/lib/kontinue-arena/remote-cas", "Fallback shared CAS directory")
 	)
 	flag.Parse()
 	if *preparedGuests < 0 || (*preparedGuests > 0 && (!protocol.ValidSnapshotID(*preparedSnapshot) || !protocol.ValidChunkHash(*preparedDigest) || *egressFile == "")) {
-		log.Fatal("prepared guests require a published snapshot ID, its digest and an egress policy file")
+		slog.Error("prepared guests require a published snapshot ID, its digest and an egress policy file")
+		os.Exit(1)
 	}
 	if *activationConcurrency < 1 {
-		log.Fatal("activation-concurrency must be positive")
+		slog.Error("activation-concurrency must be positive")
+		os.Exit(1)
 	}
 	if *nativeRestoreConcurrency < 1 {
-		log.Fatal("native-restore-concurrency must be positive")
+		slog.Error("native-restore-concurrency must be positive")
+		os.Exit(1)
 	}
 	if *nodeID == "" {
 		h, _ := os.Hostname()
@@ -92,7 +96,8 @@ func main() {
 
 	nodeRPC, err := noderpc.Load(noderpc.Worker, *nodeID, *rpcInsecure)
 	if err != nil {
-		log.Fatalf("configure node RPC: %v", err)
+		slog.Error("configure node RPC", "error", err)
+		os.Exit(1)
 	}
 	serviceName := "kontinued"
 	if *pageServer {
@@ -103,40 +108,54 @@ func main() {
 		NodeID:      *nodeID,
 	})
 	if err != nil {
-		log.Fatalf("telemetry setup: %v", err)
+		slog.Error("telemetry setup", "error", err)
+		os.Exit(1)
 	}
 	defer func() { _ = prov.Shutdown(context.Background()) }()
 
 	casBackend, err := storage.OpenBackend(ctx, *casURL, *localCASRoot)
 	if err != nil {
-		log.Fatalf("configure snapshot storage: %v", err)
+		slog.Error("configure snapshot storage", "error", err)
+		os.Exit(1)
 	}
 
 	if *pageServer {
-		if err := serveArenaFS(ctx, *pageSocket, arena.ManagerConfig{NodeID: *nodeID, NodeRPC: nodeRPC, RemoteStore: casBackend, L2CASDir: *l2Dir, ViewsDir: *viewsDir, Recorder: prov.Recorder()}); err != nil {
-			log.Fatal(err)
+		if err := serveArenaFS(ctx, *pageSocket, arena.ManagerConfig{
+			NodeID:      *nodeID,
+			NodeRPC:     nodeRPC,
+			RemoteStore: casBackend,
+			L2CASDir:    *l2Dir,
+			ViewsDir:    *viewsDir,
+			Recorder:    prov.Recorder(),
+		}); err != nil {
+			slog.Error("startup failed", "error", err)
+			os.Exit(1)
 		}
 		return
 	}
 	serverTLS, err := config.HTTPServerTLS(*httpCert, *httpKey)
 	if err != nil {
-		log.Fatalf("configure HTTPS listener: %v", err)
+		slog.Error("configure HTTPS listener", "error", err)
+		os.Exit(1)
 	}
-	catalog, err := store.OpenRuntimeCatalog(*redisAddr, *allowMemory)
+	catalog, err := store.OpenRuntimeCatalog(*redisURL, *allowMemory)
 	if err != nil {
-		log.Fatalf("configure runtime catalog: %v", err)
+		slog.Error("configure runtime catalog", "error", err)
+		os.Exit(1)
 	}
 	defer catalog.Close()
 
 	// Bind both endpoints before reconciling guests or advertising capacity.
 	grpcLis, err := net.Listen("tcp", *grpcListen)
 	if err != nil {
-		log.Fatalf("listen gRPC %s: %v", *grpcListen, err)
+		slog.Error("listen gRPC", "address", *grpcListen, "error", err)
+		os.Exit(1)
 	}
 	defer grpcLis.Close()
 	httpLis, err := net.Listen("tcp", *httpListen)
 	if err != nil {
-		log.Fatalf("listen HTTP %s: %v", *httpListen, err)
+		slog.Error("listen HTTP", "address", *httpListen, "error", err)
+		os.Exit(1)
 	}
 	defer httpLis.Close()
 	if serverTLS != nil {
@@ -146,7 +165,8 @@ func main() {
 	scratch := filepath.Join(*l2Dir, "scratch")
 	lock, err := hydrator.LockNodeState(scratch)
 	if err != nil {
-		log.Fatalf("lock node ownership: %v", err)
+		slog.Error("lock node ownership", "error", err)
+		os.Exit(1)
 	}
 	defer lock.Close()
 	pageHints, _ := catalog.(arena.PageHintStore)
@@ -166,30 +186,34 @@ func main() {
 		Recorder:         prov.Recorder(),
 	})
 	if err != nil {
-		log.Fatalf("arena manager: %v", err)
+		slog.Error("arena manager", "error", err)
+		os.Exit(1)
 	}
 	defer arenaMgr.Shutdown()
 	go func() {
 		if err := arenaMgr.RestorePinnedIndex(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("recover L1 template index: %v", err)
+			slog.Warn("recover L1 template index", "error", err)
 		}
 	}()
 	go maintainCheckpointStorage(ctx, arenaMgr, scratch)
 
 	criConn, err := grpc.NewClient("unix://"+*criSock, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		log.Fatalf("dial containerd: %v", err)
+		slog.Error("dial containerd", "error", err)
+		os.Exit(1)
 	}
 	defer criConn.Close()
 
 	var policy *config.ProjectedFile[egress.Profiles]
 	if *egressFile != "" {
 		if mode := os.Getenv("KONTINUE_GVISOR_NETWORK"); mode != "" && mode != "host" {
-			log.Fatal("Carrier egress policy requires gVisor host networking inside the Pod namespace")
+			slog.Error("Carrier egress policy requires gVisor host networking inside the Pod namespace")
+			os.Exit(1)
 		}
 		policy, err = config.OpenProjectedFile(*egressFile, egress.Parse)
 		if err != nil {
-			log.Fatalf("load Carrier egress policy: %v", err)
+			slog.Error("load Carrier egress policy", "error", err)
+			os.Exit(1)
 		}
 	}
 	var volumeStore *hydrator.VolumeStore
@@ -197,7 +221,8 @@ func main() {
 	if *volumeStoreID != "" {
 		volumeStore, err = hydrator.NewVolumeStore(*volumeRoot, *volumeStoreID, os.Getenv("KONTINUE_HOST_NSENTER") == "true")
 		if err != nil {
-			log.Fatal(err)
+			slog.Error("startup failed", "error", err)
+			os.Exit(1)
 		}
 		go storageProbe.run(ctx, volumeStore.Check)
 	}
@@ -225,26 +250,30 @@ func main() {
 	})
 	runscVersion, err := driver.RunscVersion(ctx)
 	if err != nil {
-		log.Fatalf("probe worker runtime: %v", err)
+		slog.Error("probe worker runtime", "error", err)
+		os.Exit(1)
 	}
 	fp, err := probe.DetectNodeFingerprint(runscVersion)
 	if err != nil {
-		log.Fatalf("probe worker hardware: %v", err)
+		slog.Error("probe worker hardware", "error", err)
+		os.Exit(1)
 	}
 	svc := hydrator.NewService(hydrator.ServiceConfig{
-		ActivationConcurrency: *activationConcurrency,
-		PreparedGuests:        *preparedGuests, PreparedSnapshotID: *preparedSnapshot, PreparedManifestDigest: *preparedDigest,
-		Carriers:      criRT,
-		NodeID:        *nodeID,
-		NodeIP:        *nodeIP,
-		NodeGRPCAddr:  advertiseGRPC,
-		ScratchDir:    scratch,
-		VolumeRootDir: *volumeRoot,
-		ShimAdminURL:  *shimAdminSock,
-		Fingerprint:   fp,
-		Arena:         arenaMgr,
-		Driver:        driver,
-		Routes:        catalog,
+		ActivationConcurrency:  *activationConcurrency,
+		PreparedGuests:         *preparedGuests,
+		PreparedSnapshotID:     *preparedSnapshot,
+		PreparedManifestDigest: *preparedDigest,
+		Carriers:               criRT,
+		NodeID:                 *nodeID,
+		NodeIP:                 *nodeIP,
+		NodeGRPCAddr:           advertiseGRPC,
+		ScratchDir:             scratch,
+		VolumeRootDir:          *volumeRoot,
+		ShimAdminURL:           *shimAdminSock,
+		Fingerprint:            fp,
+		Arena:                  arenaMgr,
+		Driver:                 driver,
+		Routes:                 catalog,
 	})
 
 	watcher := hydrator.NewCarrierPodWatcher(criRT, catalog, hydrator.WatcherConfig{
@@ -255,7 +284,8 @@ func main() {
 	svc.SetCarrierWatcher(watcher)
 	recovered, err := svc.Recover(ctx)
 	if err != nil {
-		log.Fatalf("recover sandbox ownership: %v", err)
+		slog.Error("recover sandbox ownership", "error", err)
+		os.Exit(1)
 	}
 	defer func() { <-recovered }()
 	watcher.Start(ctx)
@@ -283,7 +313,7 @@ func main() {
 	if policy != nil {
 		checks = append(checks, func(context.Context) error {
 			if !runtimeProbe.ready.Load() {
-				return errors.New("Carrier egress runtime unavailable")
+				return errors.New("carrier egress runtime unavailable")
 			}
 			_, err := policy.Get()
 			return err
@@ -294,7 +324,9 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc(protocol.PathDebugTraces, telemetry.OperatorCredentialsFromEnv().Handler(prov.Recorder(), arenaMgr.PageServerTraces))
+	operator := telemetry.OperatorCredentialsFromEnv()
+	mux.HandleFunc(protocol.PathCarrierMetrics, operator.Protect(watcher.CarrierMetrics))
+	mux.HandleFunc(protocol.PathDebugTraces, operator.Handler(prov.Recorder(), arenaMgr.PageServerTraces))
 	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
 	// Periodic node heartbeat reporting L1 pins and CPU compatibility fingerprint.
@@ -307,7 +339,7 @@ func main() {
 			svc.RefreshOwnership(ctx, pager)
 			memory, err := probe.ReadMemoryStats("/proc/meminfo")
 			if err != nil && !memoryProbeFailed {
-				log.Printf("node memory sample unavailable: %v", err)
+				slog.Warn("node memory sample unavailable", "error", err)
 			}
 			memoryProbeFailed = err != nil
 			carrierEgress := false
@@ -319,7 +351,7 @@ func main() {
 			if storageProbe.ready() {
 				availableVolumeStore = *volumeStoreID
 			}
-			_ = catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
+			if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
 				ActivationConcurrency: *activationConcurrency,
 
 				RemoteMemoryRestore: pagerErr == nil,
@@ -336,7 +368,9 @@ func main() {
 				ActiveSandboxes:     svc.ActiveCount(),
 				L1Snapshots:         arenaMgr.PinnedSnapshotIDs(),
 				Fingerprint:         fp,
-			}, 20*time.Second)
+			}, 20*time.Second); err != nil && ctx.Err() == nil {
+				slog.Warn("publish heartbeat", "node_id", *nodeID, "error", err)
+			}
 		}
 		publish()
 		for {
@@ -351,13 +385,15 @@ func main() {
 
 	go func() {
 		if err := httpSrv.Serve(httpLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("HTTP serve: %v", err)
+			slog.Error("HTTP serve", "error", err)
+			os.Exit(1)
 		}
 	}()
 	go func() {
-		log.Printf("kontinued started on gRPC %s, HTTP %s (arch=%s cpuProfile=%s)", grpcLis.Addr(), httpLis.Addr(), fp.Architecture, fp.CPUProfileHash)
+		slog.Info("worker started", "grpc_address", grpcLis.Addr(), "http_address", httpLis.Addr(), "architecture", fp.Architecture, "cpu_profile", fp.CPUProfileHash)
 		if err := grpcSrv.Serve(grpcLis); err != nil {
-			log.Fatalf("grpc serve: %v", err)
+			slog.Error("grpc serve", "error", err)
+			os.Exit(1)
 		}
 	}()
 
@@ -382,13 +418,13 @@ func (p *carrierEgressProbe) available(ctx context.Context) bool {
 	previous := p.ready.Swap(err == nil)
 	if err != nil {
 		if previous || p.next.IsZero() {
-			log.Printf("Carrier egress runtime unavailable: %v", err)
+			slog.Warn("carrier egress runtime unavailable", "error", err)
 		}
 		p.next = time.Now().Add(5 * time.Second)
 		return false
 	}
 	if !previous && !p.next.IsZero() {
-		log.Print("Carrier egress runtime recovered")
+		slog.Info("Carrier egress runtime recovered")
 	}
 	p.next = time.Now().Add(time.Minute)
 	return true
@@ -399,10 +435,10 @@ func maintainCheckpointStorage(ctx context.Context, m *arena.Manager, scratch st
 	defer ticker.Stop()
 	for {
 		if err := capturework.Reap(ctx, scratch); err != nil && ctx.Err() == nil {
-			log.Printf("reclaim raw checkpoint directories: %v", err)
+			slog.Warn("reclaim raw checkpoint directories", "error", err)
 		}
 		if err := m.ReclaimPageCache(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("reclaim downloaded pages: %v", err)
+			slog.Warn("reclaim downloaded pages", "error", err)
 		}
 		select {
 		case <-ctx.Done():

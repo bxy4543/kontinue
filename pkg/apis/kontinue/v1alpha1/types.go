@@ -30,7 +30,7 @@ type SandboxPool struct {
 type SandboxPoolSpec struct {
 	// NodeSelector matches all specified node labels. Empty matches all workers.
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
-	// TargetIdlePerNode includes burst capacity. Zero disables periodic refill.
+	// TargetIdlePerNode includes burst capacity. Zero disables background refill.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=1000
 	TargetIdlePerNode int32 `json:"targetIdlePerNode"`

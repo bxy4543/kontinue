@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	api "github.com/kontinue-sh/kontinue/pkg/apis/kontinue/v1alpha1"
@@ -13,8 +14,30 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// Read one policy snapshot per leader sweep. Older installations without
-// the CRD keep the flag-based target. Other errors defer the sweep.
+// The refill leader refreshes policies on every full sweep. Slot events can
+// arrive every 50 ms and reuse that result for at most one poll interval.
+// Cache failures too: an unreadable policy must never become a CLI fallback.
+// All accesses are serialized by refillMu. Workers only read the snapshot.
+type poolPolicyCache struct {
+	expires time.Time
+	specs   []api.SandboxPoolSpec
+	failed  bool
+}
+
+func (r *CarrierPoolReplenisher) refreshPoolPolicies(ctx context.Context, fullSweep bool) bool {
+	if !fullSweep && time.Now().Before(r.policies.expires) {
+		return !r.policies.failed
+	}
+	specs, err := r.poolPolicies(ctx)
+	r.policies = poolPolicyCache{
+		expires: time.Now().Add(r.cfg.PollInterval), specs: specs, failed: err != nil,
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("skip Carrier refill", "operation", "list SandboxPools", "error", err)
+	}
+	return err == nil
+}
+
 func (r *CarrierPoolReplenisher) poolPolicies(ctx context.Context) ([]api.SandboxPoolSpec, error) {
 	if r.cfg.Pools == nil {
 		return nil, nil
@@ -51,31 +74,34 @@ func (r *CarrierPoolReplenisher) poolPolicies(ctx context.Context) ([]api.Sandbo
 	return policies, nil
 }
 
-// Reconcile only workers with live heartbeats. NodeAvailable is checked
-// again for every direct binding, including when no policy is installed.
-func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, policies []api.SandboxPoolSpec) {
+// Both the full sweep and slot events use the same per-node target. Only
+// unmatched workers inherit the CLI buffer. A matching zero is intentional.
+func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string) {
 	target := r.TargetIdlePerNode()
-	if len(policies) > 0 {
+	if len(r.policies.specs) > 0 {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		node, err := r.kube.CoreV1().Nodes().Get(readCtx, id, metav1.GetOptions{})
 		cancel()
 		if err != nil || !carrierNodeEligible(node) {
 			return
 		}
-		// Overlapping policies share the same inventory, so satisfy the largest.
 		matched := false
-		for _, p := range policies {
+		for _, p := range r.policies.specs {
 			if labels.SelectorFromSet(p.NodeSelector).Matches(labels.Set(node.Labels)) && (!matched || int(p.TargetIdlePerNode) > target) {
 				target = int(p.TargetIdlePerNode)
 				matched = true
 			}
 		}
 	}
-	if target == 0 {
+	idle, err := r.catalog.CountIdleSlots(ctx, id, protocol.DefaultCarrierTier)
+	if err != nil {
 		return
 	}
-	idle, err := r.catalog.CountIdleSlots(ctx, id, protocol.DefaultCarrierTier)
-	if err == nil && idle < target {
-		r.createSpares(ctx, id, protocol.DefaultCarrierTier, target-idle, true)
+	below := idle < target
+	if d, err := r.catalog.ObserveDeficit(ctx, id, below); err == nil && d >= 0 {
+		r.refillTime.Observe(d)
+	}
+	if below {
+		r.createSpares(ctx, id, protocol.DefaultCarrierTier, target, true)
 	}
 }

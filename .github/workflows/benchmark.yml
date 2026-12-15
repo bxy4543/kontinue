@@ -70,7 +70,7 @@ jobs:
       - name: Run against the local Kind API and Gateway
         run: |
           tenant_token=$(kubectl -n kontinue-system get secret kontinue-api-credentials -o json |
-            python3 -c 'import base64,json,sys; v=json.loads(base64.b64decode(json.load(sys.stdin)["data"]["tenants.json"]))["local"]; print(v[0] if isinstance(v,list) else v)')
+            python3 -c 'import base64,json,sys; v=json.loads(base64.b64decode(json.load(sys.stdin)["data"]["tenants.json"]))["local"]; print(v[0])')
           echo "::add-mask::$tenant_token"
           export KONTINUE_TENANT_TOKEN="$tenant_token"
           python3 benchmark/bench.py run --profile "$PROFILE" --context kind-kontinue-dev --output tmp/ci-benchmark

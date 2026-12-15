@@ -126,12 +126,32 @@ func TestKindSnapshotGC(t *testing.T) {
 	length := int32(len(id) + 2)
 	manifest := func(snap string, hashes ...string) protocol.SnapshotManifest {
 		size := int64(len(hashes)) * int64(length)
-		m := protocol.SnapshotManifest{SchemaVersion: 1, SnapshotID: snap, Kind: protocol.SnapshotKindSessionSuspend, BaseImage: "fixture",
-			IncludeMemory: true, ChunkSize: length, PagesImgTotalSize: size, DirtyMemoryBytes: size, DirtyChunkCount: int32(len(hashes)),
-			CheckpointImgSize: 1, CheckpointImgHash: fmt.Sprintf("%x", blake3.Sum256([]byte("c"))), PagesMetaImgHash: fmt.Sprintf("%x", blake3.Sum256(nil)),
-			Fingerprint: protocol.CompatibilityFingerprint{Architecture: "amd64", CPUProfileHash: "cpu", RunscVersion: "fixture"}}
+		m := protocol.SnapshotManifest{
+			SchemaVersion:     1,
+			SnapshotID:        snap,
+			Kind:              protocol.SnapshotKindSessionSuspend,
+			BaseImage:         "fixture",
+			IncludeMemory:     true,
+			ChunkSize:         length,
+			PagesImgTotalSize: size,
+			DirtyMemoryBytes:  size,
+			DirtyChunkCount:   int32(len(hashes)),
+			CheckpointImgSize: 1,
+			CheckpointImgHash: fmt.Sprintf("%x", blake3.Sum256([]byte("c"))),
+			PagesMetaImgHash:  fmt.Sprintf("%x", blake3.Sum256(nil)),
+			Fingerprint: protocol.CompatibilityFingerprint{
+				Architecture:   "amd64",
+				CPUProfileHash: "cpu",
+				RunscVersion:   "fixture",
+			},
+		}
 		for i, h := range hashes {
-			m.Chunks = append(m.Chunks, protocol.ChunkRef{Index: uint32(i), Offset: int64(i) * int64(length), Length: length, Blake3Hash: h})
+			m.Chunks = append(m.Chunks, protocol.ChunkRef{
+				Index:      uint32(i),
+				Offset:     int64(i) * int64(length),
+				Length:     length,
+				Blake3Hash: h,
+			})
 		}
 		return m
 	}

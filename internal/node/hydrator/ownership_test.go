@@ -13,7 +13,14 @@ import (
 
 func TestOwnershipClaimSurvivesServiceReplacement(t *testing.T) {
 	j := ownershipJournal(filepath.Join(t.TempDir(), "ownership"))
-	owner := ownership{Version: 1, Phase: preparing, Slot: protocol.CarrierSlot{SlotID: "pool/one"}, SandboxID: "session", ExecutionID: 2, ContainerID: "kt-first"}
+	owner := ownership{
+		Version:     1,
+		Phase:       preparing,
+		Slot:        protocol.CarrierSlot{SlotID: "pool/one"},
+		SandboxID:   "session",
+		ExecutionID: 2,
+		ContainerID: "kt-first",
+	}
 	if err := j.write(owner, true); err != nil {
 		t.Fatal(err)
 	}

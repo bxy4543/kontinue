@@ -53,7 +53,11 @@ class FrameReader {
 
 function sendFrame(socket, payload, opcode = 1) {
   const data = Buffer.from(payload)
-  const header = Buffer.from(data.length < 126 ? [0x80 | opcode, data.length] : [0x80 | opcode, 126, data.length >> 8, data.length & 255])
+  const header = Buffer.from(
+    data.length < 126
+      ? [0x80 | opcode, data.length]
+      : [0x80 | opcode, 126, data.length >> 8, data.length & 255],
+  )
   socket.write(Buffer.concat([header, data]))
 }
 
@@ -65,17 +69,26 @@ const server = net.createServer(async (socket) => {
     const target = head.split("\r\n", 1)[0].split(" ", 3)[1]
     const reconnect = new URL(target, "ws://127.0.0.1").searchParams.get("pid") === "42"
     if (reconnect) reconnects += 1
-    const headers = Object.fromEntries(head.split("\r\n").slice(1).map((line) => {
-      const [key, ...value] = line.split(/:\s*/, 2)
-      return [key.toLowerCase(), value.join(": ")]
-    }))
+    const headers = Object.fromEntries(
+      head
+        .split("\r\n")
+        .slice(1)
+        .map((line) => {
+          const [key, ...value] = line.split(/:\s*/, 2)
+          return [key.toLowerCase(), value.join(": ")]
+        }),
+    )
     assert.match(headers["sec-websocket-protocol"], /kontinue-auth\./)
     assert.equal(headers["x-kontinue-sandbox-id"], undefined)
     assert.equal(headers["x-kontinue-token"], undefined)
     const key = headers["sec-websocket-key"]
     const { createHash } = await import("node:crypto")
-    const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64")
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: kontinue\r\n\r\n`)
+    const accept = createHash("sha1")
+      .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64")
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: kontinue\r\n\r\n`,
+    )
     sendFrame(socket, JSON.stringify({ type: "ready", pid: 42 }))
     if (reconnect) sendFrame(socket, "resumed")
     for (;;) {
@@ -109,14 +122,22 @@ try {
   const address = server.address()
   const endpoint = `http://127.0.0.1:${address.port}`
   const client = new Client({ baseUrl: endpoint, gatewayUrl: endpoint })
-  const sandbox = new Sandbox(client, { sandboxId: "box", accessToken: "sandbox-token", state: "RUNNING" })
+  const sandbox = new Sandbox(client, {
+    sandboxId: "box",
+    accessToken: "sandbox-token",
+    state: "RUNNING",
+  })
   const output = []
-  const session = await sandbox.pty.create({ onData: (data) => output.push(typeof data === "string" ? data : new TextDecoder().decode(data)) })
+  const session = await sandbox.pty.create({
+    onData: (data) => output.push(typeof data === "string" ? data : new TextDecoder().decode(data)),
+  })
   assert.equal(session.pid, 42)
   session.sendInput("hello\n")
-  for (let attempt = 0; attempt < 20 && !output.includes("echo:hello\n"); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+  for (let attempt = 0; attempt < 20 && !output.includes("echo:hello\n"); attempt += 1)
+    await new Promise((resolve) => setTimeout(resolve, 10))
   session.resize(120, 40)
-  for (let attempt = 0; attempt < 20 && !output.includes("resized"); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+  for (let attempt = 0; attempt < 20 && !output.includes("resized"); attempt += 1)
+    await new Promise((resolve) => setTimeout(resolve, 10))
   session.close()
   await session.wait()
   assert.ok(output.includes("echo:hello\n"), output)

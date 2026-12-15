@@ -30,7 +30,10 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 			return
 		}
 		id := path.Base(r.URL.Path)
-		node := corev1.Node{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Node"}, ObjectMeta: metav1.ObjectMeta{Name: id}}
+		node := corev1.Node{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Node"},
+			ObjectMeta: metav1.ObjectMeta{Name: id},
+		}
 		node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 		switch id {
 		case "origin":
@@ -49,10 +52,10 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 		case "evict":
 			node.Spec.Taints = []corev1.Taint{{Key: "dedicated", Value: "kontinue-sandbox", Effect: corev1.TaintEffectNoExecute}}
 		case "missing":
-			http.Error(w, "missing", 404)
+			http.Error(w, "missing", http.StatusNotFound)
 			return
 		case "offline":
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(node)
@@ -102,10 +105,10 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 	if got, err := cat.ExpectedColdCarrier(ctx, "cold-new"); err != nil || got != "" {
 		t.Fatalf("uncreated Pod has reservation %q, %v", got, err)
 	}
-	if _, err := pool.reserveReadyCarrier(ctx, "origin", protocol.DefaultCarrierTier, "unassigned"); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := pool.reservedCarrier(ctx, "unassigned"); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("used a shared warm slot on a cordoned node: %v", err)
 	}
-	if err := cat.ExpectColdCarrier(ctx, "pending", "slot-p", time.Minute); err != nil {
+	if err := cat.ExpectColdCarrier(ctx, "pending", "origin", protocol.DefaultCarrierTier, "slot-p", time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	writer, err := cat.WriterID(ctx)
@@ -115,7 +118,7 @@ func TestKubernetesEligibilityAndAssignmentReplay(t *testing.T) {
 	if published, err := cat.RegisterColdCarrier(ctx, protocol.CarrierSlot{NodeID: "origin", SlotID: "slot-p", NetworkReadyOnly: true}, "pending", writer); !published || err != nil {
 		t.Fatalf("cold discovery: %v, %v", published, err)
 	}
-	if pending, err := pool.reserveReadyCarrier(ctx, "origin", protocol.DefaultCarrierTier, "pending"); err != nil || pending.Slot.SlotID != "slot-p" {
+	if pending, err := pool.reservedCarrier(ctx, "pending"); err != nil || pending.Slot.SlotID != "slot-p" {
 		t.Fatalf("cold replay: %v, %v", pending, err)
 	}
 	fenced.Store(false)

@@ -1,0 +1,16 @@
+{
+  "name": "@kontinue/sdk",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "fmt": "prettier --write '*.ts' '*.mjs' package.json tsconfig.json",
+    "lint": "prettier --check '*.ts' '*.mjs' package.json tsconfig.json && tsc"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "prettier": "3.10.2",
+    "typescript": "7.0.2"
+  }
+}

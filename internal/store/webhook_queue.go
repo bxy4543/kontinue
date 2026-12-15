@@ -37,7 +37,7 @@ func enqueueBuiltWebhook(ctx context.Context, db sqlExecutor, tenant string, bui
 	if err != nil {
 		return err
 	}
-	_, err = enqueueWebhook(ctx, db, ownerID(tenant), event)
+	_, err = enqueueWebhook(ctx, db, tenant, event)
 	return err
 }
 
@@ -51,7 +51,7 @@ func (m *MemoryMetadataStore) buildWebhookLocked(tenant string, build WebhookBui
 	if err != nil {
 		return err
 	}
-	m.enqueueWebhookLocked(ownerID(tenant), event)
+	m.enqueueWebhookLocked(tenant, event)
 	return nil
 }
 
@@ -153,9 +153,16 @@ func (m *MemoryMetadataStore) enqueueWebhookLocked(tenant string, event WebhookE
 		}
 		key := [2]string{hook.WebhookID, event.ID}
 		if m.deliveries[key] == nil {
-			m.deliveries[key] = &queuedWebhook{availableAt: now, delivery: WebhookDelivery{
-				WebhookID: hook.WebhookID, EventID: event.ID, URL: hook.URL, Secret: hook.Secret, Payload: bytes.Clone(event.Payload),
-			}}
+			m.deliveries[key] = &queuedWebhook{
+				availableAt: now,
+				delivery: WebhookDelivery{
+					WebhookID: hook.WebhookID,
+					EventID:   event.ID,
+					URL:       hook.URL,
+					Secret:    hook.Secret,
+					Payload:   bytes.Clone(event.Payload),
+				},
+			}
 			added = true
 		}
 	}

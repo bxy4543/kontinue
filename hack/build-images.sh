@@ -4,11 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scope="${1:-all}"
-case "$scope" in all|runtime) ;; *) echo "usage: $0 [all|runtime]" >&2; exit 2;; esac
+case "$scope" in all | runtime) ;; *)
+  echo "usage: $0 [all|runtime]" >&2; exit 2
+  ;;
+esac
 case "$(docker version --format '{{.Server.Arch}}')" in
-  amd64|x86_64) arch=amd64 ;;
-  arm64|aarch64) arch=arm64 ;;
-  *) echo "Kontinue images require a Linux amd64 or arm64 engine" >&2; exit 1 ;;
+  amd64 | x86_64) arch=amd64 ;;
+  arm64 | aarch64) arch=arm64 ;;
+  *)
+    echo "Kontinue images require a Linux amd64 or arm64 engine" >&2; exit 1
+    ;;
 esac
 prefix=ghcr.io/lingdie/kontinue
 tag="${IMAGE_TAG:-dev}"
@@ -41,7 +46,7 @@ done
 cp "$bin/ktd" "$stage/ktd"
 cp examples/python-agent-template/Dockerfile "$stage/Dockerfile"
 docker build "${options[@]}" -t "$prefix/python-agent:$tag" "$stage"
-docker build "${options[@]}" -f build/Dockerfile.carrier -t "$prefix/carrier:$tag" .
+docker build "${options[@]}" -f build/Dockerfile.rust-linux --target carrier -t "$prefix/carrier:$tag" .
 
 if [[ "$scope" == all ]]; then
   for service in kontinue-apiserver kontinue-gateway kontinued; do

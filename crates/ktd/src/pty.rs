@@ -15,7 +15,10 @@ use std::os::unix::process::CommandExt;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "linux")]
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Condvar, Mutex, Weak};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Condvar, Mutex, Weak,
+};
 #[cfg(target_os = "linux")]
 use std::thread;
 #[cfg(target_os = "linux")]
@@ -29,10 +32,14 @@ const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 #[cfg(any(target_os = "linux", test))]
 pub fn accept_key(client_key: &str) -> String {
-    let mut material = Vec::with_capacity(client_key.len() + WS_GUID.len());
-    material.extend_from_slice(client_key.as_bytes());
-    material.extend_from_slice(WS_GUID.as_bytes());
-    base64_encode(&sha1(&material))
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha1::{Digest, Sha1};
+
+    let digest = Sha1::new()
+        .chain_update(client_key)
+        .chain_update(WS_GUID)
+        .finalize();
+    STANDARD.encode(digest)
 }
 
 #[cfg(target_os = "linux")]
@@ -62,11 +69,18 @@ impl PtyProcess {
     fn spawn(svc: &Arc<KtdService>, params: &HashMap<String, String>) -> io::Result<Arc<Self>> {
         let env = svc.tenant_spawn_env().map_err(io::Error::other)?;
         let argv = command_argv(params);
-        let cols: u16 = params.get("cols").and_then(|v| v.parse().ok()).unwrap_or(80);
-        let rows: u16 = params.get("rows").and_then(|v| v.parse().ok()).unwrap_or(24);
+        let cols: u16 = params
+            .get("cols")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(80);
+        let rows: u16 = params
+            .get("rows")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
 
         let mut master: libc::c_int = -1;
         let mut slave: libc::c_int = -1;
+        // SAFETY: openpty writes two descriptors. All optional arguments are null.
         if unsafe {
             libc::openpty(
                 &mut master,
@@ -79,22 +93,24 @@ impl PtyProcess {
         {
             return Err(io::Error::last_os_error());
         }
-        let winsz = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
-        unsafe {
-            libc::ioctl(master, libc::TIOCSWINSZ, &winsz);
-            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
-
-        let mut guard = match super::platform::begin_spawn_guard() {
-            Ok(g) => g,
-            Err(e) => {
-                unsafe {
-                    libc::close(master);
-                    libc::close(slave);
-                }
-                return Err(io::Error::other(e));
-            }
+        let winsz = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
         };
+        // SAFETY: Successful openpty transfers two distinct open descriptors.
+        let (master_write, slave) =
+            unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+        // SAFETY: Both descriptors are live and the kernel copies winsz synchronously.
+        if unsafe {
+            libc::ioctl(master, libc::TIOCSWINSZ, &winsz) < 0
+                || libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) < 0
+                || libc::fcntl(slave.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0
+        } {
+            return Err(io::Error::last_os_error());
+        }
+        let mut guard = super::platform::begin_spawn_guard().map_err(io::Error::other)?;
         let child_fd = guard.child_fd();
         let mut cmd = Command::new(&argv[0]);
         if argv.len() > 1 {
@@ -113,27 +129,23 @@ impl PtyProcess {
         }
         cmd.env_remove("KTD_BOOTSTRAP_TOKEN");
         cmd.env_remove("KTD_INITIAL_ACCESS_TOKEN");
-        let tty_fd = unsafe {
-            let s_in = libc::dup(slave);
-            let s_out = libc::dup(slave);
-            let s_err = libc::dup(slave);
-            libc::close(slave);
-            cmd.stdin(Stdio::from_raw_fd(s_in));
-            cmd.stdout(Stdio::from_raw_fd(s_out));
-            cmd.stderr(Stdio::from_raw_fd(s_err));
-            s_in
-        };
+        cmd.stdin(Stdio::from(slave.try_clone()?));
+        cmd.stdout(Stdio::from(slave.try_clone()?));
+        cmd.stderr(Stdio::from(slave));
+        // SAFETY: Command installs the slave on stdin before the hook runs.
+        // The spawn guard keeps the child socket open across fork.
         unsafe {
             cmd.pre_exec(move || {
                 if libc::setsid() < 0 {
                     return Err(io::Error::last_os_error());
                 }
-                let _ = libc::ioctl(tty_fd, libc::TIOCSCTTY, 1);
+                if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 1) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 super::platform::finish_spawn_in_child(child_fd).map_err(io::Error::other)
             });
         }
 
-        let master_write = unsafe { File::from_raw_fd(master) };
         let master_read = master_write.try_clone()?;
         svc.enter_foreground_wait();
         let mut child = match cmd.spawn() {
@@ -153,7 +165,10 @@ impl PtyProcess {
             pid: child.id(),
             master_write: Mutex::new(master_write),
             client: Mutex::new(None),
-            backlog: Mutex::new(OutputBacklog { frames: VecDeque::new(), bytes: 0 }),
+            backlog: Mutex::new(OutputBacklog {
+                frames: VecDeque::new(),
+                bytes: 0,
+            }),
             stop: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             exit_code: Mutex::new(None),
@@ -166,7 +181,11 @@ impl PtyProcess {
         thread::spawn(move || output_session.output_loop(master_read));
         let wait_session = Arc::clone(&session);
         thread::spawn(move || {
-            let exit_code = child.wait().ok().and_then(|status| status.code()).unwrap_or(-1);
+            let exit_code = child
+                .wait()
+                .ok()
+                .and_then(|status| status.code())
+                .unwrap_or(-1);
             wait_session.wait_for_output();
             wait_session.finish(exit_code);
         });
@@ -178,12 +197,17 @@ impl PtyProcess {
     }
 
     fn output_loop(self: Arc<Self>, mut master_read: File) {
-        let mut fds = [libc::pollfd { fd: master_read.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+        let mut fds = [libc::pollfd {
+            fd: master_read.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }];
         let mut buf = [0u8; 4096];
         loop {
             if self.stop.load(Ordering::Acquire) {
                 break;
             }
+            // SAFETY: fds holds one writable entry and master_read keeps its descriptor open.
             let rc = unsafe { libc::poll(fds.as_mut_ptr(), 1, 100) };
             if rc < 0 {
                 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
@@ -199,14 +223,21 @@ impl PtyProcess {
                 Ok(n) => self.broadcast_output(&buf[..n]),
             }
         }
-        if let Ok((mut done, cv)) = self.output_done.0.lock().map(|done| (done, &self.output_done.1)) {
+        if let Ok((mut done, cv)) = self
+            .output_done
+            .0
+            .lock()
+            .map(|done| (done, &self.output_done.1))
+        {
             *done = true;
             cv.notify_all();
         }
     }
 
     fn wait_for_output(&self) {
-        let Ok(mut done) = self.output_done.0.lock() else { return };
+        let Ok(mut done) = self.output_done.0.lock() else {
+            return;
+        };
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while !*done {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -214,7 +245,9 @@ impl PtyProcess {
                 self.stop.store(true, Ordering::Release);
                 break;
             }
-            let Ok((next, _)) = self.output_done.1.wait_timeout(done, remaining) else { return };
+            let Ok((next, _)) = self.output_done.1.wait_timeout(done, remaining) else {
+                return;
+            };
             done = next;
         }
     }
@@ -242,13 +275,18 @@ impl PtyProcess {
 
     fn attach(&self, stream: TcpStream) -> io::Result<Arc<Mutex<TcpStream>>> {
         let writer = Arc::new(Mutex::new(stream));
-        let mut client = self.client.lock().map_err(|_| io::Error::other("PTY client lock poisoned"))?;
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| io::Error::other("PTY client lock poisoned"))?;
         if let Some(previous) = client.replace(Arc::clone(&writer)) {
             if let Ok(previous) = previous.lock() {
                 let _ = previous.shutdown(Shutdown::Both);
             }
         }
-        let mut stream = writer.lock().map_err(|_| io::Error::other("PTY writer lock poisoned"))?;
+        let mut stream = writer
+            .lock()
+            .map_err(|_| io::Error::other("PTY writer lock poisoned"))?;
         let ready = serde_json::json!({"type": "ready", "pid": self.pid}).to_string();
         write_frame(&mut *stream, 0x1, ready.as_bytes())?;
         if let Ok(backlog) = self.backlog.lock() {
@@ -257,7 +295,12 @@ impl PtyProcess {
             }
         }
         if self.finished.load(Ordering::Acquire) {
-            let exit_code = self.exit_code.lock().ok().and_then(|code| *code).unwrap_or(-1);
+            let exit_code = self
+                .exit_code
+                .lock()
+                .ok()
+                .and_then(|code| *code)
+                .unwrap_or(-1);
             let exit = serde_json::json!({"type": "exit", "exitCode": exit_code}).to_string();
             write_frame(&mut *stream, 0x1, exit.as_bytes())?;
             let _ = write_frame(&mut *stream, 0x8, &[]);
@@ -268,7 +311,10 @@ impl PtyProcess {
 
     fn detach(&self, writer: &Arc<Mutex<TcpStream>>) {
         if let Ok(mut client) = self.client.lock() {
-            if client.as_ref().is_some_and(|current| Arc::ptr_eq(current, writer)) {
+            if client
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, writer))
+            {
                 if let Some(current) = client.take() {
                     if let Ok(current) = current.lock() {
                         let _ = current.shutdown(Shutdown::Both);
@@ -284,19 +330,32 @@ impl PtyProcess {
             return Ok(());
         }
         if let Some((cols, rows)) = resize_message(payload) {
-            let master = self.master_write.lock().map_err(|_| io::Error::other("PTY master lock poisoned"))?;
-            let winsz = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
-            unsafe {
-                libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &winsz);
+            let master = self
+                .master_write
+                .lock()
+                .map_err(|_| io::Error::other("PTY master lock poisoned"))?;
+            let winsz = libc::winsize {
+                ws_row: rows,
+                ws_col: cols,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: The locked master and winsz both live through the ioctl.
+            if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &winsz) } < 0 {
+                return Err(io::Error::last_os_error());
             }
             return Ok(());
         }
-        let mut master = self.master_write.lock().map_err(|_| io::Error::other("PTY master lock poisoned"))?;
+        let mut master = self
+            .master_write
+            .lock()
+            .map_err(|_| io::Error::other("PTY master lock poisoned"))?;
         master.write_all(payload)
     }
 
     fn kill(&self) {
         self.stop.store(true, Ordering::Release);
+        // SAFETY: The session PID comes from a spawned child. Negative PID targets its process group.
         unsafe {
             let _ = libc::kill(-(self.pid as libc::pid_t), libc::SIGKILL);
             let _ = libc::kill(self.pid as libc::pid_t, libc::SIGKILL);
@@ -313,7 +372,8 @@ impl PtyProcess {
         if let Ok(client) = self.client.lock() {
             if let Some(writer) = client.as_ref() {
                 if let Ok(mut stream) = writer.lock() {
-                    let exit = serde_json::json!({"type": "exit", "exitCode": exit_code}).to_string();
+                    let exit =
+                        serde_json::json!({"type": "exit", "exitCode": exit_code}).to_string();
                     let _ = write_frame(&mut *stream, 0x1, exit.as_bytes());
                     let _ = write_frame(&mut *stream, 0x8, &[]);
                     let _ = stream.shutdown(Shutdown::Write);
@@ -337,11 +397,18 @@ pub fn serve(
 ) -> io::Result<()> {
     use std::io::{BufReader, Cursor};
 
-    let key = headers.get("sec-websocket-key").map(String::as_str).unwrap_or("");
+    let key = headers
+        .get("sec-websocket-key")
+        .map(String::as_str)
+        .unwrap_or("");
     if key.is_empty() {
-        return write_http(&mut stream, 400, br#"{"error":"missing Sec-WebSocket-Key"}"#);
+        return write_http(
+            &mut stream,
+            400,
+            br#"{"error":"missing Sec-WebSocket-Key"}"#,
+        );
     }
-    let params = parse_query(query);
+    let params = crate::http::parse_query(query);
     let session = if let Some(raw_pid) = params.get("pid") {
         let pid = match raw_pid.parse::<u32>() {
             Ok(pid) => pid,
@@ -417,7 +484,12 @@ fn command_argv(params: &HashMap<String, String>) -> Vec<String> {
         }
         return argv;
     }
-    shell_argv(params.get("command").map(String::as_str).unwrap_or("/bin/sh"))
+    shell_argv(
+        params
+            .get("command")
+            .map(String::as_str)
+            .unwrap_or("/bin/sh"),
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -435,46 +507,23 @@ fn resize_message(payload: &[u8]) -> Option<(u16, u16)> {
 fn kill_message(payload: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(payload)
         .ok()
-        .and_then(|value| value.get("type").and_then(serde_json::Value::as_str).map(|kind| kind == "kill"))
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .map(|kind| kind == "kill")
+        })
         .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
 fn select_protocol(headers: &HashMap<String, String>) -> Option<String> {
     let offered = headers.get("sec-websocket-protocol")?;
-    offered.split(',').map(str::trim).find(|value| *value == "kontinue").map(str::to_string)
-}
-
-#[cfg(target_os = "linux")]
-fn parse_query(query: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        out.insert(percent_decode(k), percent_decode(v));
-    }
-    out
-}
-
-#[cfg(target_os = "linux")]
-fn percent_decode(raw: &str) -> String {
-    let bytes = raw.replace('+', " ").into_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    offered
+        .split(',')
+        .map(str::trim)
+        .find(|value| *value == "kontinue")
+        .map(str::to_string)
 }
 
 #[cfg(target_os = "linux")]
@@ -496,7 +545,10 @@ fn read_frame(reader: &mut impl std::io::BufRead) -> io::Result<Option<(u8, Vec<
         len = u64::from_be_bytes(ext);
     }
     if len > 1_048_576 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "websocket frame too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "websocket frame too large",
+        ));
     }
     let mut mask = [0u8; 4];
     if masked {
@@ -550,90 +602,6 @@ fn write_http(stream: &mut TcpStream, code: u16, body: &[u8]) -> io::Result<()> 
     stream.flush()
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h = [
-        0x6745_2301u32,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let bit_len = (data.len() as u64).saturating_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.chunks(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
-        for i in 0..80 {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn base64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    let mut i = 0;
-    while i + 3 <= data.len() {
-        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | data[i + 2] as u32;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        out.push(TABLE[(n & 63) as usize] as char);
-        i += 3;
-    }
-    if i < data.len() {
-        let remain = data.len() - i;
-        let mut n = (data[i] as u32) << 16;
-        if remain == 2 {
-            n |= (data[i + 1] as u32) << 8;
-        }
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        if remain == 2 {
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
-            out.push('=');
-        } else {
-            out.push('=');
-            out.push('=');
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,13 +618,18 @@ mod tests {
 
     #[test]
     fn rfc6455_accept_key() {
-        assert_eq!(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        assert_eq!(
+            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
     }
 
     #[cfg(target_os = "linux")]
     fn connect_pty(port: u16, target: &str) -> TcpStream {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let request = format!(
             "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: kontinue\r\nX-Kontinue-Token: token\r\n\r\n"
         );

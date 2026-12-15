@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify sandbox egress inheritance against an echo service in a test-owned guest."""
+
 import argparse
 import contextlib
 import ipaddress
@@ -63,7 +64,11 @@ def main():
     parser.add_argument("--api", required=True)
     parser.add_argument("--gateway", required=True)
     parser.add_argument("--base-image", default=IMAGE, help="image with Python 3 and ktd")
-    parser.add_argument("--move-on-resume", action="store_true", help="temporarily cordon the guest's worker in a dedicated test cluster")
+    parser.add_argument(
+        "--move-on-resume",
+        action="store_true",
+        help="temporarily cordon the guest's worker in a dedicated test cluster",
+    )
     parser.add_argument("--kubeconfig")
     parser.add_argument("--context")
     args = parser.parse_args()
@@ -79,16 +84,22 @@ def main():
         return run_guest(args.gateway, box["sandboxId"], box["accessToken"], command, background)
 
     def kube(*command):
-        return subprocess.check_output(["kubectl", "--kubeconfig", args.kubeconfig, "--context", args.context, *command], text=True).strip()
+        return subprocess.check_output(
+            ["kubectl", "--kubeconfig", args.kubeconfig, "--context", args.context, *command],
+            text=True,
+        ).strip()
 
     def remove(path):
         request(args.api, "DELETE", path, headers, missing_ok=True)
 
     with contextlib.ExitStack() as cleanup:
+
         def create(name, **fields):
             box_id = prefix + "-" + name
             cleanup.callback(remove, "/v1/sandboxes/" + box_id)
-            return api("POST", "/v1/sandboxes", {"sandboxId": box_id, "idleTimeoutSeconds": 3600, **fields})
+            return api(
+                "POST", "/v1/sandboxes", {"sandboxId": box_id, "idleTimeoutSeconds": 3600, **fields}
+            )
 
         fixture = create("fixture", baseImage=args.base_image, egressPolicy={"allow": []})
         endpoint = fixture["podIp"]
@@ -98,34 +109,63 @@ def main():
             address = str(ipaddress.ip_address(urlsplit("//" + endpoint).hostname))
         cidr = str(ipaddress.ip_network(address))
         marker = secrets.token_hex(24)
-        guest(fixture, ["python3", "-c", SERVER, address, marker, *map(str, PORTS)], background=True)
-        guest(fixture, ["sh", "-ec", "for i in $(seq 1 30); do [ ! -f /tmp/egress-fixture-ready ] || exit 0; sleep 1; done; exit 1"])
+        guest(
+            fixture, ["python3", "-c", SERVER, address, marker, *map(str, PORTS)], background=True
+        )
+        guest(
+            fixture,
+            [
+                "sh",
+                "-ec",
+                "for i in $(seq 1 30); do [ ! -f /tmp/egress-fixture-ready ] || exit 0; sleep 1; done; exit 1",
+            ],
+        )
         all_pairs = [(proto, port) for proto in ["tcp", "udp"] for port in PORTS]
         first_port = [(proto, PORTS[0]) for proto in ["tcp", "udp"]]
         tcp_only = [("tcp", PORTS[0])]
 
         def check(box, allowed):
             matrix = [(proto, port, (proto, port) in allowed) for proto, port in all_pairs]
-            assert guest(box, ["python3", "-c", CLIENT, address, marker, json.dumps(matrix)]) == "checked"
+            assert (
+                guest(box, ["python3", "-c", CLIENT, address, marker, json.dumps(matrix)])
+                == "checked"
+            )
 
         def policy(protocols, ports):
-            return {"allow": [{"cidr": cidr, "protocol": proto, "ports": ports} for proto in protocols]}
+            return {
+                "allow": [{"cidr": cidr, "protocol": proto, "ports": ports} for proto in protocols]
+            }
 
         control = create("control", baseImage=args.base_image)
         check(control, all_pairs)
         template = prefix + "-template"
         cleanup.callback(remove, "/v1/templates/" + template)
-        built = api("POST", "/v1/templates", {"templateId": template, "name": template, "baseImage": args.base_image,
-                                             "warmupScript": "touch /tmp/egress-template-warmed"})
+        built = api(
+            "POST",
+            "/v1/templates",
+            {
+                "templateId": template,
+                "name": template,
+                "baseImage": args.base_image,
+                "warmupScript": "touch /tmp/egress-template-warmed",
+            },
+        )
         golden = built["goldenSnapshotId"]
         cleanup.callback(remove, "/v1/snapshots/" + golden)
-        source = create("source", templateId=template, egressPolicy=policy(["tcp", "udp"], PORTS[:1]))
+        source = create(
+            "source", templateId=template, egressPolicy=policy(["tcp", "udp"], PORTS[:1])
+        )
         guest(source, ["test", "-f", "/tmp/egress-template-warmed"])
         check(source, first_port)
-        children = [{"sandboxId": prefix + "-inherited"}, {"sandboxId": prefix + "-narrow", "egressPolicy": policy(["tcp"], PORTS)}]
+        children = [
+            {"sandboxId": prefix + "-inherited"},
+            {"sandboxId": prefix + "-narrow", "egressPolicy": policy(["tcp"], PORTS)},
+        ]
         for child in children:
             cleanup.callback(remove, "/v1/sandboxes/" + child["sandboxId"])
-        inherited, narrow = api("POST", "/v1/sandboxes/" + source["sandboxId"] + "/fork", {"children": children})
+        inherited, narrow = api(
+            "POST", "/v1/sandboxes/" + source["sandboxId"] + "/fork", {"children": children}
+        )
         check(inherited, first_port)
         check(narrow, tcp_only)
         print("Template clone and both fork policies verified.", flush=True)
@@ -158,10 +198,16 @@ def main():
             ("offline", {"egressPolicy": {"allow": []}}, []),
         ]:
             restored = create(name, snapshotId=snapshot, **fields)
-            assert restored["tier"] == narrow["tier"] and restored["executionId"] == narrow["executionId"]
+            assert (
+                restored["tier"] == narrow["tier"]
+                and restored["executionId"] == narrow["executionId"]
+            )
             check(restored, allowed)
         check(control, all_pairs)
-        print("Gateway wake, golden clone and three persistent restores after source and template deletion verified.", flush=True)
+        print(
+            "Gateway wake, golden clone and three persistent restores after source and template deletion verified.",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/storetest"
+
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/redis/go-redis/v9"
@@ -37,7 +39,7 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 		t.Fatalf("expected ErrNoIdleCarrierSlot on empty pool, got %v", err)
 	}
 
-	// 2. ExecutionID Fencing: execution=2 publishes route; stale execution=1 cannot overwrite or delete it!
+	// 2. ExecutionID Fencing: execution=2 publishes route; stale execution=1 cannot overwrite or delete it.
 	current := protocol.RouteRecord{SandboxID: "sbx-1", ExecutionID: 2, PodIP: "10.244.1.11"}
 	if err := cat.ReportExecution(ctx, current, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
@@ -59,26 +61,83 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 	if err != nil || r.PodIP != "10.244.1.11" {
 		t.Fatalf("expected v2 route intact, got (%+v, %v)", r, err)
 	}
-	lifecycle := protocol.RouteRecord{SandboxID: "sbx-lifecycle", ExecutionID: 2, LifecycleID: "current", SlotID: "slot", PodIP: "10.244.1.12"}
+	lifecycle := protocol.RouteRecord{
+		SandboxID:   "sbx-lifecycle",
+		ExecutionID: 2,
+		LifecycleID: "current",
+		SlotID:      "slot",
+		PodIP:       "10.244.1.12",
+	}
 	if err := cat.ReportExecution(ctx, lifecycle, store.ExecutionReport{State: store.OwnerReady}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cat.PublishRoute(ctx, lifecycle); err != nil {
 		t.Fatalf("PublishRoute current lifecycle: %v", err)
 	}
-	if err := cat.DrainRoute(ctx, protocol.RouteRecord{SandboxID: "sbx-lifecycle", ExecutionID: 2, LifecycleID: "old", SlotID: "slot"}, ""); !errors.Is(err, store.ErrStaleExecutionFence) {
+	if err := cat.DrainRoute(ctx, protocol.RouteRecord{
+		SandboxID:   "sbx-lifecycle",
+		ExecutionID: 2,
+		LifecycleID: "old",
+		SlotID:      "slot",
+	}, ""); !errors.Is(err, store.ErrStaleExecutionFence) {
 		t.Fatalf("expected stale lifecycle drain to fail, got %v", err)
 	}
 	if _, err := cat.GetRoute(ctx, "sbx-lifecycle"); err != nil {
 		t.Fatalf("stale lifecycle drain removed current route: %v", err)
 	}
 
-	// 3. Reference-Counted Snapshot GC: superseded snapshot referenced by child diff is kept; unreferenced is collected!
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-v1", Superseded: true, CreatedAt: time.Now()})
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-v2", ParentSnapshotID: "snap-v1", Superseded: false, CreatedAt: time.Now()})
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-orphan", Superseded: true, CreatedAt: time.Now()})
-	_ = meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: "snap-template", Superseded: true, CreatedAt: time.Now()})
-	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: "tpl-live", Phase: "Ready", GoldenSnapshotID: "snap-template"}); err != nil {
+	// 3. Reference-Counted Snapshot GC: superseded snapshot referenced by child diff is kept; unreferenced is collected.
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-v1",
+		Superseded:        true,
+		CreatedAt:         time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-v2",
+		ParentSnapshotID:  "snap-v1",
+		Superseded:        false,
+		CreatedAt:         time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-orphan",
+		Superseded:        true,
+		CreatedAt:         time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "snap-template",
+		Superseded:        true,
+		CreatedAt:         time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.CreateTemplate(ctx, &store.TemplateRecord{
+		TenantID:         "local",
+		TemplateID:       "tpl-live",
+		Phase:            "Ready",
+		GoldenSnapshotID: "snap-template",
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,11 +150,27 @@ func TestExecutionIDFencingAndSnapshotGC(t *testing.T) {
 func TestSnapshotIDsAreImmutableInMemory(t *testing.T) {
 	ctx := context.Background()
 	meta := store.NewMemoryMetadataStore()
-	first := &store.SnapshotRecord{SnapshotID: "immutable", Kind: protocol.SnapshotKindSessionSuspend, ManifestURI: "local://first"}
-	if err := meta.CreateSnapshot(ctx, first); err != nil {
+	first := &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        "immutable",
+		Kind:              protocol.SnapshotKindSessionSuspend,
+		ManifestURI:       "local://first",
+	}
+	if err := storetest.PublishSnapshot(ctx, meta, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := meta.CreateSnapshot(ctx, &store.SnapshotRecord{SnapshotID: first.SnapshotID, Kind: protocol.SnapshotKindLiveFork, ManifestURI: "local://replacement"}); !errors.Is(err, store.ErrSnapshotExists) {
+	if err := storetest.PublishSnapshot(ctx, meta, &store.SnapshotRecord{
+		TenantID:          "local",
+		CarrierTier:       "default",
+		SourceExecutionID: 1,
+		ManifestDigest:    storetest.ManifestDigest,
+		SnapshotID:        first.SnapshotID,
+		Kind:              protocol.SnapshotKindLiveFork,
+		ManifestURI:       "local://replacement",
+	}); !errors.Is(err, store.ErrSnapshotExists) {
 		t.Fatalf("duplicate snapshot ID error=%v, want ErrSnapshotExists", err)
 	}
 	got, err := meta.GetSnapshot(ctx, first.SnapshotID)
@@ -109,7 +184,7 @@ func TestSnapshotIDsAreImmutableInMemory(t *testing.T) {
 
 func TestMemorySaveSandboxRequiresExistingRecord(t *testing.T) {
 	meta := store.NewMemoryMetadataStore()
-	sbx := &store.SandboxRecord{SandboxID: "missing"}
+	sbx := &store.SandboxRecord{TenantID: "local", SandboxID: "missing"}
 	if err := meta.SaveSandbox(context.Background(), sbx); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("save of missing sandbox error=%v, want ErrNotFound", err)
 	}
@@ -185,7 +260,10 @@ func TestFailedOwnershipCannotForwardOrResurrect(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		checkFailedOwnership(t, cat)
 	})
@@ -197,11 +275,20 @@ func TestRedisOwnershipFromPreviousWriter(t *testing.T) {
 		t.Skip("KONTINUE_TEST_REDIS is unset")
 	}
 	ctx := t.Context()
-	catalog := store.NewRedisRuntimeCatalog(addr, "", 0)
+	catalog, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer catalog.Close()
-	raw := redis.NewClient(&redis.Options{Addr: addr})
+	raw := rawRedis(t, addr)
 	defer raw.Close()
-	route := protocol.RouteRecord{SandboxID: "writer-" + rand.Text(), ExecutionID: 1, LifecycleID: "life", SlotID: "slot", NodeID: "worker"}
+	route := protocol.RouteRecord{
+		SandboxID:   "writer-" + rand.Text(),
+		ExecutionID: 1,
+		LifecycleID: "life",
+		SlotID:      "slot",
+		NodeID:      "worker",
+	}
 	key := store.OwnerKey(route)
 	defer raw.Del(context.Background(), key, protocol.RouteKey(route.SandboxID), "kt:admissions:"+route.SandboxID)
 	ready := store.ExecutionReport{State: store.OwnerReady}
@@ -243,11 +330,18 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 		t.Skip("KONTINUE_TEST_REDIS is unset")
 	}
 	ctx := t.Context()
-	catalog := store.NewRedisRuntimeCatalog(addr, "", 0)
+	catalog, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer catalog.Close()
-	client := redis.NewClient(&redis.Options{Addr: addr})
+	client := rawRedis(t, addr)
 	defer client.Close()
-	slot := protocol.CarrierSlot{NodeID: "worker-" + rand.Text(), SlotID: "slot-" + rand.Text(), Tier: "default"}
+	slot := protocol.CarrierSlot{
+		NodeID: "worker-" + rand.Text(),
+		SlotID: "slot-" + rand.Text(),
+		Tier:   "default",
+	}
 	pool := protocol.IdlePoolKey(slot.NodeID, slot.Tier)
 	life := "life-" + rand.Text()
 	key := "kt:placement:" + life
@@ -261,7 +355,7 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 	if n, err := catalog.CountIdleSlots(ctx, slot.NodeID, slot.Tier); err != nil || n != 0 {
 		t.Fatalf("counted capacity from old writer: %d %v", n, err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life, false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("claimed from old pool: %v", err)
 	}
 	if ok, err := catalog.RegisterColdCarrier(ctx, slot, life, "former"); err != nil || ok {
@@ -270,7 +364,7 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 	if err := catalog.RegisterIdleSlot(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life, false); err != nil {
+	if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life); err != nil {
 		t.Fatal(err)
 	}
 	stale, err := json.Marshal(map[string]any{"slot": slot, "writer": "former", "cold": false})
@@ -287,7 +381,7 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 				t.Fatalf("replayed old reservation: %v %v", r, err)
 			}
 		case "claim":
-			if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life, false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+			if _, err := catalog.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, life); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 				t.Fatalf("claimed old reservation: %v", err)
 			}
 		case "return unused":
@@ -304,7 +398,13 @@ func TestRedisCapacityFromPreviousWriter(t *testing.T) {
 func checkFailedOwnership(t *testing.T, cat store.RuntimeCatalog) {
 	ctx := context.Background()
 	id := "recovery-" + rand.Text()
-	old := protocol.RouteRecord{SandboxID: id, ExecutionID: 1, LifecycleID: "old", SlotID: "a", NodeID: "worker"}
+	old := protocol.RouteRecord{
+		SandboxID:   id,
+		ExecutionID: 1,
+		LifecycleID: "old",
+		SlotID:      "a",
+		NodeID:      "worker",
+	}
 	old.OwnerKey = store.OwnerKey(old)
 	if err := cat.PublishRoute(ctx, old); !errors.Is(err, store.ErrStaleExecutionFence) {
 		t.Fatal(err)
@@ -363,12 +463,17 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		ctx := context.Background()
 		node := "worker-" + rand.Text()
 		life := "life-" + rand.Text()
-		slot := protocol.CarrierSlot{SlotID: "slot-" + rand.Text(), NodeID: node, Tier: "default", PodUID: "original"}
+		slot := protocol.CarrierSlot{
+			SlotID: "slot-" + rand.Text(),
+			NodeID: node,
+			Tier:   "default",
+			PodUID: "original",
+		}
 		if err := cat.RegisterIdleSlot(ctx, slot); err != nil {
 			t.Fatal(err)
 		}
-		first, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, life, true)
-		if err != nil || !first.Cold {
+		first, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, life)
+		if err != nil || first.Allocation != store.AllocationWarm {
 			t.Fatal(first, err)
 		}
 		if err := cat.RegisterIdleSlot(ctx, slot); err != nil {
@@ -377,14 +482,14 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		if count, err := cat.CountIdleSlots(ctx, node, slot.Tier); err != nil || count != 0 {
 			t.Fatal(count, err)
 		}
-		second, err := cat.ReserveIdleSlot(ctx, "other-"+node, slot.Tier, life, false)
+		second, err := cat.ReserveIdleSlot(ctx, "other-"+node, slot.Tier, life)
 		if err != nil || *second != *first {
 			t.Fatal(second, err)
 		}
 		if err := cat.FinishReservation(ctx, life, true); err != nil {
 			t.Fatal(err)
 		}
-		next, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, "next-"+life, false)
+		next, err := cat.ReserveIdleSlot(ctx, node, slot.Tier, "next-"+life)
 		if err != nil || next.Slot != slot {
 			t.Fatal(next, err)
 		}
@@ -398,7 +503,10 @@ func TestPlacementClaimReplaysAcrossSchedulingDecisions(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		check(t, cat)
 	})
@@ -413,22 +521,43 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		}
 		life := fmt.Sprintf("cold-%d", time.Now().UnixNano())
 		slot := protocol.CarrierSlot{SlotID: "slot-" + life, NodeID: "node-a", Tier: life}
-		if err := cat.ExpectColdCarrier(ctx, life, slot.SlotID, time.Minute); err != nil {
+		checkDemand := func(node string, want int) {
+			t.Helper()
+			n, err := cat.ColdRequests(ctx, node)
+			if err != nil || n != want {
+				t.Fatalf("cold requests on %s = %d, %v, want %d", node, n, err, want)
+			}
+		}
+		slot.NodeID = rand.Text()
+		if err := cat.ExpectColdCarrier(ctx, life, "old-"+slot.NodeID, slot.Tier, "old", time.Minute); err != nil {
 			t.Fatal(err)
 		}
+		checkDemand("old-"+slot.NodeID, 1)
+		if err := cat.ExpectColdCarrier(ctx, life, slot.NodeID, slot.Tier, slot.SlotID, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		checkDemand("old-"+slot.NodeID, 0)
+		checkDemand(slot.NodeID, 1)
 		if _, err := cat.RegisterColdCarrier(ctx, slot, life, writer); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cat.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "other-"+life, false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+		if _, err := cat.ReserveIdleSlot(ctx, slot.NodeID, slot.Tier, "other-"+life); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 			t.Fatalf("competing lifecycle claimed a dedicated Carrier: %v", err)
 		}
-		r, err := cat.ReserveIdleSlot(ctx, "node-b", slot.Tier, life, false)
-		if err != nil || r.Slot != slot || !r.Cold {
+		r, err := cat.ReserveIdleSlot(ctx, "node-b", slot.Tier, life)
+		if err != nil || r.Slot != slot || r.Allocation != store.AllocationDedicated {
 			t.Fatalf("could not replay the dedicated reservation: %+v %v", r, err)
 		}
+		checkDemand(slot.NodeID, 1)
 		if err := cat.FinishReservation(ctx, life, false); err != nil {
 			t.Fatal(err)
 		}
+		checkDemand(slot.NodeID, 0)
+		if err := cat.ExpectColdCarrier(ctx, "expire-"+life, slot.NodeID, slot.Tier, "abandoned", 5*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+		checkDemand(slot.NodeID, 0)
 		if _, err := cat.RegisterColdCarrier(ctx, slot, life, writer); err != nil {
 			t.Fatal(err)
 		}
@@ -438,7 +567,7 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 
 		cancelled := "cancelled-" + life
 		slot.SlotID = "slot-" + cancelled
-		if err := cat.ExpectColdCarrier(ctx, cancelled, slot.SlotID, time.Minute); err != nil {
+		if err := cat.ExpectColdCarrier(ctx, cancelled, slot.NodeID, slot.Tier, slot.SlotID, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if err := cat.FinishReservation(ctx, cancelled, true); err != nil {
@@ -458,7 +587,7 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		if published, err := cat.RegisterColdCarrier(ctx, slot, early, writer); err != nil || published {
 			t.Fatalf("published a network-only Carrier without a matching expectation: %t %v", published, err)
 		}
-		if err := cat.ExpectColdCarrier(ctx, early, slot.SlotID, time.Minute); err != nil {
+		if err := cat.ExpectColdCarrier(ctx, early, slot.NodeID, slot.Tier, slot.SlotID, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if published, err := cat.RegisterColdCarrier(ctx, slot, early, writer); err != nil || !published {
@@ -481,7 +610,10 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		check(t, cat)
 	})
@@ -490,7 +622,13 @@ func TestColdCarrierGoesToWaitingLifecycle(t *testing.T) {
 func TestIdleCarrierRemovalIsFencedByPodIdentity(t *testing.T) {
 	check := func(t *testing.T, cat store.RuntimeCatalog) {
 		ctx := context.Background()
-		old := protocol.CarrierSlot{SlotID: "slot-" + rand.Text(), NodeID: "node", Tier: rand.Text(), PodUID: "uid-1", PodSandboxID: "cri-1"}
+		old := protocol.CarrierSlot{
+			SlotID:       "slot-" + rand.Text(),
+			NodeID:       "node",
+			Tier:         rand.Text(),
+			PodUID:       "uid-1",
+			PodSandboxID: "cri-1",
+		}
 		replacement := old
 		replacement.PodUID, replacement.PodSandboxID = "uid-2", "cri-2"
 		for _, slot := range []protocol.CarrierSlot{old, replacement} {
@@ -523,7 +661,10 @@ func TestIdleCarrierRemovalIsFencedByPodIdentity(t *testing.T) {
 		if addr == "" {
 			t.Skip("KONTINUE_TEST_REDIS is unset")
 		}
-		cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+		cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
 		defer cat.Close()
 		check(t, cat)
 	})
@@ -542,10 +683,13 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	poolKey := protocol.IdlePoolKey(nodeID, tier)
 	metaKey := protocol.CarrierMetaKey(valid.SlotID)
 	usedKey := "kt:carrier:used:" + valid.SlotID
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	rdb := rawRedis(t, addr)
 	defer rdb.Close()
 	defer rdb.Del(ctx, poolKey, "kt:pool-writer:"+poolKey, metaKey, usedKey)
-	cat := store.NewRedisRuntimeCatalog(addr, "", 0)
+	cat, openErr := store.OpenRedisRuntimeCatalog(addr)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	defer cat.Close()
 	if err := cat.RegisterIdleSlot(ctx, valid); err != nil {
 		t.Fatal(err)
@@ -561,7 +705,7 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	if err := rdb.SAdd(ctx, poolKey, stale...).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cat.ReserveIdleSlot(ctx, nodeID, tier, "", false); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
+	if _, err := cat.ReserveIdleSlot(ctx, nodeID, tier, ""); !errors.Is(err, store.ErrNoIdleCarrierSlot) {
 		t.Fatalf("stale pool members produced reservation: %v", err)
 	}
 	if count, err := cat.CountIdleSlots(ctx, nodeID, tier); err != nil || count != 0 {
@@ -570,11 +714,58 @@ func TestRedisReserveSkipsIdleMembersWithoutMetadata(t *testing.T) {
 	if err := cat.RegisterIdleSlot(ctx, valid); err != nil {
 		t.Fatal(err)
 	}
-	reservation, err := cat.ReserveIdleSlot(ctx, nodeID, tier, "", false)
+	reservation, err := cat.ReserveIdleSlot(ctx, nodeID, tier, "")
 	if err != nil {
 		t.Fatalf("reserve with stale pool members: %v", err)
 	}
 	if reservation.Slot.SlotID != valid.SlotID {
 		t.Fatalf("reserved slot %q, want %q", reservation.Slot.SlotID, valid.SlotID)
+	}
+}
+
+func rawRedis(t *testing.T, endpoint string) *redis.Client {
+	t.Helper()
+	opts, err := redis.ParseURL(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return redis.NewClient(opts)
+}
+
+func withMetadataStores(t *testing.T, check func(*testing.T, store.MetadataStore)) {
+	t.Helper()
+	t.Run("memory", func(t *testing.T) { check(t, store.NewMemoryMetadataStore()) })
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("KONTINUE_TEST_POSTGRES")
+		if dsn == "" {
+			t.Skip("set KONTINUE_TEST_POSTGRES to a disposable PostgreSQL database")
+		}
+		db, err := store.NewPostgresMetadataStore(t.Context(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+		if err := db.Initialize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check(t, db)
+	})
+}
+
+func TestRejectMissingTenant(t *testing.T) {
+	withMetadataStores(t, checkMissingTenant)
+}
+
+func checkMissingTenant(t *testing.T, m store.MetadataStore) {
+	ctx := t.Context()
+	for _, err := range []error{
+		m.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: "box"}),
+		m.CreateTemplate(ctx, &store.TemplateRecord{TemplateID: "template"}),
+		m.CreateVolume(ctx, &store.VolumeRecord{VolumeID: "volume"}),
+		m.CreateWebhook(ctx, &store.WebhookRecord{}),
+	} {
+		if !errors.Is(err, store.ErrMissingTenant) {
+			t.Errorf("missing tenant returned %v", err)
+		}
 	}
 }

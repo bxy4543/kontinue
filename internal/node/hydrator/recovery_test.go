@@ -72,11 +72,24 @@ func TestRecoveryReservesAllClaimsBeforeIndependentProbes(t *testing.T) {
 	defer cancel()
 	d := &blockedRecoveryDriver{entered: make(chan string, 8), unblock: make(chan struct{})}
 	catalog := store.NewMemoryRuntimeCatalog()
-	s := NewService(ServiceConfig{NodeID: "worker", ScratchDir: t.TempDir(), Driver: d, Routes: catalog})
+	s := NewService(ServiceConfig{
+		NodeID:     "worker",
+		ScratchDir: t.TempDir(),
+		Driver:     d,
+		Routes:     catalog,
+	})
 	var routes []protocol.RouteRecord
 	for i := range 8 {
 		id := fmt.Sprintf("box-%d", i)
-		o := ownership{Version: 1, Phase: activeExecution, SandboxID: id, ExecutionID: 1, LifecycleID: id, ContainerID: "kt-" + id, Slot: protocol.CarrierSlot{NodeID: "worker", SlotID: id}}
+		o := ownership{
+			Version:     1,
+			Phase:       activeExecution,
+			SandboxID:   id,
+			ExecutionID: 1,
+			LifecycleID: id,
+			ContainerID: "kt-" + id,
+			Slot:        protocol.CarrierSlot{NodeID: "worker", SlotID: id},
+		}
 		if err := s.journal.write(o, true); err != nil {
 			t.Fatal(err)
 		}
@@ -136,16 +149,38 @@ func TestRecoverArenaFSRequiresCompletedRestoreAndMatchingGuest(t *testing.T) {
 	}
 	defer m.Close()
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(protocol.HealthResponse{Healthy: true, Initialized: true, SandboxID: "box", ExecutionID: 3, LifecycleID: "life"})
+		_ = json.NewEncoder(w).Encode(protocol.HealthResponse{
+			Healthy:     true,
+			Initialized: true,
+			SandboxID:   "box",
+			ExecutionID: 3,
+			LifecycleID: "life",
+		})
 	}))
 	defer guest.Close()
 	d := &inspectingDriver{restoreErr: context.DeadlineExceeded}
-	s := NewService(ServiceConfig{ScratchDir: t.TempDir(), Driver: d, NodeID: "worker", Arena: m})
-	st := &activeSlotState{restored: true, ownership: ownership{
-		Version: 1, Phase: activeExecution, SandboxID: "box", ExecutionID: 3, LifecycleID: "life",
-		ContainerID: "kt-original", KtdEndpoint: strings.TrimPrefix(guest.URL, "http://"),
-		Slot: protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"}, ViewID: "v", ViewPath: filepath.Join(root, "v"), View: &arena.ViewIdentity{ArenaFS: true},
-	}}
+	s := NewService(ServiceConfig{
+		ScratchDir: t.TempDir(),
+		Driver:     d,
+		NodeID:     "worker",
+		Arena:      m,
+	})
+	st := &activeSlotState{
+		restored: true,
+		ownership: ownership{
+			Version:     1,
+			Phase:       activeExecution,
+			SandboxID:   "box",
+			ExecutionID: 3,
+			LifecycleID: "life",
+			ContainerID: "kt-original",
+			KtdEndpoint: strings.TrimPrefix(guest.URL, "http://"),
+			Slot:        protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"},
+			ViewID:      "v",
+			ViewPath:    filepath.Join(root, "v"),
+			View:        &arena.ViewIdentity{ArenaFS: true},
+		},
+	}
 	s.activeSlots["slot"] = st
 	check := func(wantErr error, wantReady bool) {
 		t.Helper()
@@ -182,20 +217,39 @@ func TestRecoverChecksRuntimeAndGuestBeforeCheckpointAndRelease(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(protocol.HealthResponse{Healthy: true, Initialized: true, SandboxID: "box", ExecutionID: tc.guestGeneration})
+				_ = json.NewEncoder(w).Encode(protocol.HealthResponse{
+					Healthy:     true,
+					Initialized: true,
+					SandboxID:   "box",
+					ExecutionID: tc.guestGeneration,
+				})
 			}))
 			defer guest.Close()
 			ctx := context.Background()
 			d := &inspectingDriver{inspectErr: tc.runtimeErr}
 			s := NewService(ServiceConfig{ScratchDir: t.TempDir(), Driver: d, NodeID: "worker"})
-			o := ownership{Version: 1, Phase: activeExecution, Slot: protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"}, SandboxID: "box", ExecutionID: 3, LifecycleID: "life", ContainerID: "kt-test", KtdEndpoint: strings.TrimPrefix(guest.URL, "http://")}
+			o := ownership{
+				Version:     1,
+				Phase:       activeExecution,
+				Slot:        protocol.CarrierSlot{NodeID: "worker", SlotID: "slot"},
+				SandboxID:   "box",
+				ExecutionID: 3,
+				LifecycleID: "life",
+				ContainerID: "kt-test",
+				KtdEndpoint: strings.TrimPrefix(guest.URL, "http://"),
+			}
 			if err := s.journal.write(o, true); err != nil {
 				t.Fatal(err)
 			}
 			if err := recoverAndWait(ctx, s); err != nil {
 				t.Fatal(err)
 			}
-			_, err := s.PrepareCheckpoint(ctx, &protocol.PrepareCheckpointRequest{SlotID: "slot", SandboxID: "box", ExecutionID: 3, LifecycleID: "life"})
+			_, err := s.PrepareCheckpoint(ctx, &protocol.PrepareCheckpointRequest{
+				SlotID:      "slot",
+				SandboxID:   "box",
+				ExecutionID: 3,
+				LifecycleID: "life",
+			})
 			if (err == nil) != tc.adopt {
 				t.Fatalf("checkpoint admission %v", err)
 			}
@@ -229,7 +283,15 @@ func TestRecoverAbortedVolumeActivation(t *testing.T) {
 			d.inspectErr = errWrongOwner
 		}
 		s := NewService(ServiceConfig{ScratchDir: t.TempDir(), Driver: d, NodeID: "worker"})
-		o := ownership{Version: 1, Phase: retryingVolumeMount, Slot: protocol.CarrierSlot{NodeID: "worker", SlotID: "slot", PodUID: "pod"}, SandboxID: "box", ExecutionID: 3, LifecycleID: "life", ContainerID: "kt-attempt"}
+		o := ownership{
+			Version:     1,
+			Phase:       retryingVolumeMount,
+			Slot:        protocol.CarrierSlot{NodeID: "worker", SlotID: "slot", PodUID: "pod"},
+			SandboxID:   "box",
+			ExecutionID: 3,
+			LifecycleID: "life",
+			ContainerID: "kt-attempt",
+		}
 		if err := s.journal.write(o, true); err != nil {
 			t.Fatal(err)
 		}
@@ -256,7 +318,12 @@ func TestRecoverAbortedVolumeActivation(t *testing.T) {
 		} else if len(claims) != 0 || len(d.stopped) != 1 || d.stopped[0] != o.ContainerID {
 			t.Fatalf("failed to clear unstarted attempt: claims=%d stops=%v", len(claims), d.stopped)
 		}
-		receipt, err := s.journal.previousRelease(&protocol.ReleaseSlotRequest{SlotID: "slot", SandboxID: "box", ExecutionID: 3, LifecycleID: "life"})
+		receipt, err := s.journal.previousRelease(&protocol.ReleaseSlotRequest{
+			SlotID:      "slot",
+			SandboxID:   "box",
+			ExecutionID: 3,
+			LifecycleID: "life",
+		})
 		if err != nil || receipt.Released {
 			t.Fatalf("aborting attempt retired original activation: released=%t err=%v", receipt.Released, err)
 		}

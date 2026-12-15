@@ -17,9 +17,12 @@ import (
 )
 
 func TestRequiredPinSpaceCountsSparseBlocks(t *testing.T) {
-	mf := &protocol.SnapshotManifest{CheckpointImgSize: 4097, PagesMetaImgSize: 1,
+	mf := &protocol.SnapshotManifest{
+		CheckpointImgSize: 4097,
+		PagesMetaImgSize:  1,
 		Chunks: []protocol.ChunkRef{{Length: 3000}, {Offset: 3000, Length: 3000, ZeroChunk: true},
-			{Offset: 6000, Length: 3000}, {Offset: 9000, Length: 300, ReusedFromParent: true}}}
+			{Offset: 6000, Length: 3000}, {Offset: 9000, Length: 300, ReusedFromParent: true}},
+	}
 	got, err := requiredPinSpace(mf, 4096)
 	if err != nil || got != (pinSpace{blocks: 6, inodes: 4}) {
 		t.Fatalf("required space = %+v, %v", got, err)
@@ -193,7 +196,11 @@ func TestPinRestoreOnInodeExhaustion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{SnapshotID: "inode-limit", Kind: protocol.SnapshotKindSessionSuspend, RawCheckpointDir: raw})
+	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{
+		SnapshotID:       "inode-limit",
+		Kind:             protocol.SnapshotKindSessionSuspend,
+		RawCheckpointDir: raw,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +244,11 @@ func TestPinRejectsSameLengthPageDamage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{SnapshotID: "test-pages", Kind: protocol.SnapshotKindSessionSuspend, RawCheckpointDir: raw})
+	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{
+		SnapshotID:       "test-pages",
+		Kind:             protocol.SnapshotKindSessionSuspend,
+		RawCheckpointDir: raw,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +357,11 @@ func TestRecoverPinnedActivationsAcrossClaimPublication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{SnapshotID: "claim-crash", Kind: protocol.SnapshotKindSessionSuspend, RawCheckpointDir: raw})
+	mf, _, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{
+		SnapshotID:       "claim-crash",
+		Kind:             protocol.SnapshotKindSessionSuspend,
+		RawCheckpointDir: raw,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

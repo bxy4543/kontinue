@@ -4,7 +4,7 @@
 >
 > 组件职责请参阅 [ARCHITECTURE.zh.md](./ARCHITECTURE.zh.md)，进度账本请参阅 [PLAN.zh.md](./PLAN.zh.md)，语言规范请参阅 [DEVELOPMENT_STANDARDS.zh.md](./DEVELOPMENT_STANDARDS.zh.md)。
 > 接口：`POST /v1/templates` 用于烘焙模板；`POST /v1/sandboxes` 用于克隆沙箱。
-> 代码位置：模板构建器位于 `internal/apiserver/template.go`，`CreateSandbox` 位于 `internal/apiserver/server.go`，`HydrateSlot` 位于 `internal/node/hydrator/service.go`，`PrepareRestoreView` 位于 `internal/node/arena/manager.go`，另包含 `crates/kontinue-runsc` 与 `crates/ktd`。
+> 代码位置：模板构建器位于 `internal/apiserver/template.go`，`CreateSandbox` 位于 `internal/apiserver/create.go`，`ActivateSlot` 位于 `internal/node/hydrator/activation.go`，`PrepareRestoreView` 位于 `internal/node/arena/restore_view.go`，另包含 `crates/kontinue-runsc` 与 `crates/ktd`。
 
 ---
 
@@ -33,7 +33,7 @@ sequenceDiagram
     API->>DB: 持久化 CREATING 状态与执行代数
     API->>Redis: 为当前生命周期预留 Carrier 槽位
     API->>DB: 提交精确的槽位分配记录
-    API->>Node: HydrateSlot
+    API->>Node: ActivateSlot
     Node->>Node: PrepareRestoreView（L1、L2 或 L3）
     Node->>Runsc: OCI create 与 start
     Runsc->>Runsc: 将 start 重写为 runsc restore --background
@@ -76,7 +76,11 @@ sequenceDiagram
 
 `CarrierPoolReplenisher` 在沙箱节点上维护轻量级的 Carrier Pod。每个 Pod 均已提前分配 Kubelet `podUID`、CNI `eth0`、Pod IP 以及 `NetNSPath`。`CarrierPodWatcher` 会将就绪的 Pod 写入 `kt:pool:idle:{node}:{tier}`。
 
-节点有前台激活时，补池器通过 `--active-refill-limit`（默认 2）限制该节点正在启动的备用 Carrier 总数，各 tier 共用额度。Pod 进入 Ready 后释放额度；激活结束后，后续巡检可补齐剩余缺口。冷请求仍可立即创建自己专用的 Carrier。
+空闲目标决定池容量。每个节点默认最多同时启动 2 个备用 Carrier（`--idle-refill-limit`），前台激活期间降为 1 个（`--active-refill-limit`），各 tier 共用额度。上限降低时暂停新增，已启动的 Pod 继续执行。Kubernetes 接受创建请求后仍占用额度。槽位发布或被领取后释放额度，巡检也会排除已稳定 Ready、正在删除和已终止的 Pod。Redis 在发布、领取槽位时通知控制面合并检查。每 5 秒巡检一次，处理通知丢失和主副本切换。前台专属 Pod 可直接创建。Helm 对应参数为 `apiserver.idleRefillLimit` 和 `apiserver.activeRefillLimit`。每次冷启动额外创建的备用 Pod 默认为 0。
+
+冷启动在提交 Pod 前登记节点、tier 和预期槽位。各 API 副本共享该记录，直到分配持久化或取消。索引使用 Redis 时间清理过期意图。仍在启动的专属 Pod、已持久化的沙箱分配和正在激活的模板也会触发较低的补池上限。
+
+创建响应的 `poolAllocation` 区分三条路径。`WARM_POOL` 表示直接领取空闲槽位，`COLD_FALLBACK` 表示使用专属 Pod，`COLD_REASSIGNED` 表示已进入冷启动，随后领取同节点、同 tier 的空闲槽位。改用共享槽位之前，API 重新获取生命周期锁，检查执行代次和节点可调度性。Redis 原子校验本次预期槽位并记录唯一分配结果。晚到的专属 Pod 必须等占位容器就绪后才能加入共享池。仅网络就绪的槽位不能共享。
 
 `CreateSandbox` 加载黄金快照、分配沙箱 ID、将 `ExecutionID` 设为 1 并签发访问令牌。随后 `SelectAndClaimSlot` 执行以下逻辑：
 
@@ -87,7 +91,7 @@ sequenceDiagram
 | 认领 | 通过 Redis Lua `SPOP` 原子认领 |
 | 预热池为空 | 通过指定 `pod.Spec.NodeName` 直接绑定新的 Carrier Pod，绕过调度器 |
 
-API 随后携带槽位、快照、令牌与环境变量调用 `HydrateSlot`。
+API 随后携带槽位、快照、令牌与环境变量调用 `ActivateSlot`。
 
 ### 4.2 构建恢复视图
 
@@ -138,7 +142,7 @@ runsc restore --image-path=<viewDir> --background=true --direct-io=off --detach 
 
 ## 5. 分叉（Fork）与恢复（Resume）
 
-分叉与恢复共用同一条 `HydrateSlot` 激活路径，仅快照 ID 与执行代数（`ExecutionID`）不同。
+分叉与恢复共用同一条 `ActivateSlot` 激活路径，仅快照 ID 与执行代数（`ExecutionID`）不同。
 
 | 调用 | 快照来源 | ExecutionID |
 | :--- | :--- | :--- |
@@ -153,18 +157,18 @@ runsc restore --image-path=<viewDir> --background=true --direct-io=off --detach 
 | 步骤 | 代码路径 |
 | :--- | :--- |
 | 模板烘焙 | `internal/apiserver/template.go` |
-| 创建沙箱 | `internal/apiserver/server.go` `CreateSandbox` |
+| 创建沙箱 | `internal/apiserver/create.go` `CreateSandbox` |
 | 调度放置 | `internal/apiserver/placement.go` `SelectAndClaimSlot` |
 | 池补齐 | `internal/apiserver/replenisher.go` |
-| 槽位激活 | `internal/node/hydrator/service.go` `HydrateSlot` |
+| 槽位激活 | `internal/node/hydrator/activation.go` `ActivateSlot` |
 | gVisor 驱动 | `internal/node/hydrator/driver_gvisor.go` |
 | Carrier 监听 | `internal/node/hydrator/watcher.go` |
-| Arena 分级管理 | `internal/node/arena/manager.go` `PrepareRestoreView` |
+| Arena 分级管理 | `internal/node/arena/restore_view.go` `PrepareRestoreView` |
 | 缺页读取 | `internal/node/arena/lazy_reader.go` |
 | FUSE 文件系统 | `internal/node/arena/arenafs_linux.go` |
 | Redis 存储 | `internal/store/redis.go` |
 | OCI 参数重写 | `crates/kontinue-runsc/src/main.rs` |
-| 初始化与冻结 | `crates/ktd/src/lib.rs` |
+| 初始化与冻结 | `crates/ktd/src/lifecycle.rs` |
 | 生命周期示例 | `examples/demo_lifecycle.py` |
 
 ---

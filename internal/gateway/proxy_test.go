@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -81,7 +83,10 @@ func TestGatewayDependencyFailuresHideInternalDiagnostics(t *testing.T) {
 				routes = failedAdmissionCatalog{RuntimeCatalog: catalog, err: internalErr}
 			} else {
 				publishTestRoute(t, catalog, protocol.RouteRecord{
-					SandboxID: "box", ExecutionID: 1, PodIP: "127.0.0.1", AccessDigest: protocol.AccessDigest(token),
+					SandboxID:    "box",
+					ExecutionID:  1,
+					PodIP:        "127.0.0.1",
+					AccessDigest: protocol.AccessDigest(token),
 				})
 			}
 			gateway := NewGateway(Config{Catalog: routes})
@@ -154,7 +159,12 @@ func TestGatewayWebSocketSubprotocolEndToEnd(t *testing.T) {
 	defer backend.Close()
 
 	catalog := store.NewMemoryRuntimeCatalog()
-	publishTestRoute(t, catalog, protocol.RouteRecord{SandboxID: sandboxID, ExecutionID: 1, PodIP: strings.TrimPrefix(backend.URL, "http://"), AccessDigest: protocol.AccessDigest(token)})
+	publishTestRoute(t, catalog, protocol.RouteRecord{
+		SandboxID:    sandboxID,
+		ExecutionID:  1,
+		PodIP:        strings.TrimPrefix(backend.URL, "http://"),
+		AccessDigest: protocol.AccessDigest(token),
+	})
 	gateway := httptest.NewServer(NewGateway(Config{Catalog: catalog}).Handler())
 	defer gateway.Close()
 
@@ -197,5 +207,73 @@ func publishTestRoute(t *testing.T, catalog store.RuntimeCatalog, route protocol
 	}
 	if err := catalog.PublishRoute(t.Context(), route); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPreviewForwarding(t *testing.T) {
+	const token = "sandbox-token"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/a%2Fb?tag=a&tag=b" {
+			t.Errorf("unexpected request URI %q", r.URL.RequestURI())
+		}
+		if r.Header.Get(protocol.HeaderKontinueToken) != "" {
+			t.Error("preview received sandbox credential")
+		}
+		if r.Header.Get("X-Forwarded-For") != "192.0.2.1" || r.Header.Get("X-Forwarded-Host") != r.Header.Get("X-Test-Host") || r.Header.Get("Forwarded") != "" {
+			t.Error("forwarding headers do not describe the incoming connection")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	catalog := store.NewMemoryRuntimeCatalog()
+	publishTestRoute(t, catalog, protocol.RouteRecord{
+		SandboxID:    "box",
+		ExecutionID:  1,
+		PodIP:        "127.0.0.1",
+		AccessDigest: protocol.AccessDigest(token),
+	})
+	gateway := NewGateway(Config{Catalog: catalog, BaseDomain: "preview.example"})
+	req := httptest.NewRequest(http.MethodGet, "/a%2Fb?tag=a&tag=b", nil)
+	req.Host = strings.TrimPrefix(upstream.URL, "http://127.0.0.1:") + "-box.preview.example"
+	req.RemoteAddr = "192.0.2.1:443"
+	req.Header.Set(protocol.HeaderKontinueToken, token)
+	req.Header.Set("X-Test-Host", req.Host)
+	req.Header.Set("Forwarded", "for=spoofed")
+	req.Header.Set("X-Forwarded-For", "spoofed")
+	req.Header.Set("X-Forwarded-Host", "spoofed")
+	w := httptest.NewRecorder()
+	gateway.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("preview returned %d", w.Code)
+	}
+}
+
+func TestLocalSDKApplicationURL(t *testing.T) {
+	const token = "access"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/files/a%2Fb?q=1" || r.Header.Get(protocol.HeaderKontinueToken) != "" {
+			t.Error("unexpected upstream path or leaked sandbox credential")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	addr := backend.Listener.Addr().(*net.TCPAddr)
+	catalog := store.NewMemoryRuntimeCatalog()
+	publishTestRoute(t, catalog, protocol.RouteRecord{SandboxID: "box-1", ExecutionID: 1, PodIP: addr.IP.String(), AccessDigest: protocol.AccessDigest(token)})
+	g := NewGateway(Config{Catalog: catalog, BaseDomain: "preview.example"})
+	for _, host := range []string{"localhost:18080", "127.0.0.1:18080"} {
+		url := "http://" + host + "/" + strconv.Itoa(addr.Port) + "-box-1"
+		for _, tc := range []struct {
+			suffix string
+			want   int
+		}{{"/files/a%2Fb?q=1", 204}, {"/internal/health", 404}, {"/a/%2e%2e/internal/health", 404}, {"/%69nternal/health", 404}} {
+			r := httptest.NewRequest("GET", url+tc.suffix, nil)
+			r.Header.Set(protocol.HeaderKontinueToken, token)
+			w := httptest.NewRecorder()
+			g.Handler().ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("%s: %d %s", r.URL, w.Code, w.Body.String())
+			}
+		}
 	}
 }

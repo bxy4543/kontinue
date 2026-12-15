@@ -2,7 +2,7 @@
 
 > See [ARCHITECTURE.md](./ARCHITECTURE.md) for components, [PLAN.md](./PLAN.md) for progress, and [DEVELOPMENT_STANDARDS.md](./DEVELOPMENT_STANDARDS.md) for language rules.
 > APIs: `POST /v1/templates` bakes a template. `POST /v1/sandboxes` clones it.
-> Code: the template builder in `internal/apiserver/template.go`, `CreateSandbox` in `internal/apiserver/server.go`, `ActivateSlot` in `internal/node/hydrator/service.go`, `PrepareRestoreView` in `internal/node/arena/manager.go`, plus `crates/kontinue-runsc` and `crates/ktd`.
+> Code: the template builder in `internal/apiserver/template.go`, `CreateSandbox` in `internal/apiserver/create.go`, `ActivateSlot` in `internal/node/hydrator/activation.go`, `PrepareRestoreView` in `internal/node/arena/restore_view.go`, plus `crates/kontinue-runsc` and `crates/ktd`.
 
 ---
 
@@ -74,7 +74,11 @@ Tenant secrets such as `OPENAI_API_KEY` are not in `pages.img`. `POST /internal/
 
 `CarrierPoolReplenisher` keeps light Carrier Pods on sandbox nodes. Each pod already has a Kubelet `podUID`, a CNI `eth0`, a Pod IP, and a `NetNSPath`. `CarrierPodWatcher` inserts ready pods into `kt:pool:idle:{node}:{tier}`.
 
-During a foreground activation, `--active-refill-limit` (default 2) caps how many spare Carriers the replenisher admits per node across tiers. Each spare occupies a slot until its Pod is Ready. The next pool sweep can fill the remaining deficit once activations finish. A cold request can still create its own dedicated Carrier.
+The idle target controls capacity. Each node admits at most two starting spares across tiers (`--idle-refill-limit`), reduced to one during foreground activation (`--active-refill-limit`). Lowering the limit pauses new admissions while existing starts finish. A successful Pod create still occupies a permit. Publication or claim in the catalog releases it, with settled Ready Pods, deletion and terminal states handled during reconciliation. Redis notifications on publication and claim trigger a batched check. A five-second sweep repairs missed events and reconstructs the count after a leader change. Dedicated cold requests bypass the spare budget. The Helm settings are `apiserver.idleRefillLimit` and `apiserver.activeRefillLimit`. Optional extra spares per cold request default to zero.
+
+A cold intent records the node, tier and expected Pod before submission. All API replicas count it until the assignment is persisted or cancelled. The index expires abandoned intents using Redis time. Starting dedicated Pods and persisted sandbox or template activations also select the lower limit.
+
+The create response reports `poolAllocation`. `WARM_POOL` claims an idle slot directly. `COLD_FALLBACK` uses the dedicated Pod. `COLD_REASSIGNED` means the request entered cold provisioning and claimed a newly available shared slot on the same node and tier. Before switching, the API reacquires the lifecycle lock, checks the execution and checks node eligibility again. Redis verifies the exact pending intent and records one winner atomically. A late dedicated Pod may enter the pool only after its placeholder is ready. A network-only slot is never shared.
 
 `CreateSandbox` loads the golden snapshot, allocates a sandbox id, sets `ExecutionID` to 1, and mints an access token. `SelectAndClaimSlot` then:
 
@@ -151,18 +155,18 @@ Fork and resume use the same `ActivateSlot` path. Only the snapshot id and execu
 | Step | Path |
 | :--- | :--- |
 | Bake | `internal/apiserver/template.go` |
-| Create | `internal/apiserver/server.go` `CreateSandbox` |
+| Create | `internal/apiserver/create.go` `CreateSandbox` |
 | Placement | `internal/apiserver/placement.go` `SelectAndClaimSlot` |
 | Replenish | `internal/apiserver/replenisher.go` |
-| Hydrate | `internal/node/hydrator/service.go` `ActivateSlot` |
+| Hydrate | `internal/node/hydrator/activation.go` `ActivateSlot` |
 | gVisor driver | `internal/node/hydrator/driver_gvisor.go` |
 | Carrier watch | `internal/node/hydrator/watcher.go` |
-| Arena tiers | `internal/node/arena/manager.go` `PrepareRestoreView` |
+| Arena tiers | `internal/node/arena/restore_view.go` `PrepareRestoreView` |
 | Page faults | `internal/node/arena/lazy_reader.go` |
 | FUSE | `internal/node/arena/arenafs_linux.go` |
 | Redis | `internal/store/redis.go` |
 | OCI rewrite | `crates/kontinue-runsc/src/main.rs` |
-| Init and freeze | `crates/ktd/src/lib.rs` |
+| Init and freeze | `crates/ktd/src/lifecycle.rs` |
 | Demo | `examples/demo_lifecycle.py` |
 
 ---

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -12,22 +11,7 @@ import (
 )
 
 func TestVolumeAttachmentLifecycle(t *testing.T) {
-	t.Run("memory", func(t *testing.T) { checkVolumeAttachments(t, store.NewMemoryMetadataStore()) })
-	t.Run("postgres", func(t *testing.T) {
-		dsn := os.Getenv("KONTINUE_TEST_POSTGRES")
-		if dsn == "" {
-			t.Skip("set KONTINUE_TEST_POSTGRES to a disposable PostgreSQL database")
-		}
-		db, err := store.NewPostgresMetadataStore(context.Background(), dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(db.Close)
-		if err := db.Migrate(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		checkVolumeAttachments(t, db)
-	})
+	withMetadataStores(t, checkVolumeAttachments)
 }
 
 func checkVolumeAttachments(t *testing.T, db store.MetadataStore) {
@@ -47,7 +31,12 @@ func checkVolumeAttachments(t *testing.T, db store.MetadataStore) {
 	}
 	v := newVolume("vol-fixture", "alice")
 	mounts := []protocol.VolumeMount{{VolumeID: v.VolumeID, MountPath: "/data"}}
-	src := &store.SandboxRecord{SandboxID: "volume-source", State: store.SandboxStateSuspended, TenantID: "bob", Volumes: mounts}
+	src := &store.SandboxRecord{
+		SandboxID: "volume-source",
+		State:     store.SandboxStateSuspended,
+		TenantID:  "bob",
+		Volumes:   mounts,
+	}
 	if err := db.CreateSandbox(ctx, src); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign mount on create: %v", err)
 	}
@@ -77,7 +66,12 @@ func checkVolumeAttachments(t *testing.T, db store.MetadataStore) {
 	if err := db.DeleteVolume(ctx, replacement); !errors.Is(err, store.ErrTransitionLocked) {
 		t.Fatalf("delete during fork: %v", err)
 	}
-	child := &store.SandboxRecord{SandboxID: "volume-child", TenantID: "bob", State: store.SandboxStateCreating, Volumes: mounts}
+	child := &store.SandboxRecord{
+		SandboxID: "volume-child",
+		TenantID:  "bob",
+		State:     store.SandboxStateCreating,
+		Volumes:   mounts,
+	}
 	if err := db.CommitFork(ctx, src, []*store.SandboxRecord{child}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +89,12 @@ func checkVolumeAttachments(t *testing.T, db store.MetadataStore) {
 	for i := range 12 {
 		id := fmt.Sprintf("race-volume-%d", i)
 		v := newVolume(id, "alice")
-		sb := &store.SandboxRecord{SandboxID: "sb-" + id, TenantID: "alice", State: store.SandboxStateCreating,
-			Volumes: []protocol.VolumeMount{{VolumeID: id, MountPath: "/data"}}}
+		sb := &store.SandboxRecord{
+			SandboxID: "sb-" + id,
+			TenantID:  "alice",
+			State:     store.SandboxStateCreating,
+			Volumes:   []protocol.VolumeMount{{VolumeID: id, MountPath: "/data"}},
+		}
 		t.Cleanup(func() { _ = db.DeleteSandbox(ctx, sb.SandboxID) })
 		start := make(chan struct{})
 		created := make(chan error, 1)

@@ -110,7 +110,12 @@ func TestWebhookHTTPAPIOnlyReturnsSecretOnCreate(t *testing.T) {
 }
 
 func TestForkPayloadProjectsCredentialsOnlyForCaller(t *testing.T) {
-	child := &store.SandboxRecord{SandboxID: "child", AccessToken: "test-issued", BootstrapToken: "test-bootstrap"}
+	child := &store.SandboxRecord{
+		TenantID:       "local",
+		SandboxID:      "child",
+		AccessToken:    "test-issued",
+		BootstrapToken: "test-bootstrap",
+	}
 	for _, partial := range []bool{false, true} {
 		results := []forkChildResult{{ChildID: child.SandboxID, Sandbox: child}}
 		wantStatus := http.StatusCreated
@@ -162,8 +167,16 @@ func TestWebhookRetriesStopAfterThreeUnsuccessfulDeliveries(t *testing.T) {
 		http.Redirect(w, r, "/moved", http.StatusTemporaryRedirect)
 	}))
 	defer receiver.Close()
-	m := observedWebhookStore{MetadataStore: store.NewMemoryMetadataStore(), settled: make(chan time.Duration, 3)}
-	if err := m.CreateWebhook(ctx, &store.WebhookRecord{TenantID: localTenant, WebhookID: "redirect", URL: receiver.URL + "/events", Events: []string{"*"}}); err != nil {
+	m := observedWebhookStore{
+		MetadataStore: store.NewMemoryMetadataStore(),
+		settled:       make(chan time.Duration, 3),
+	}
+	if err := m.CreateWebhook(ctx, &store.WebhookRecord{
+		TenantID:  localTenant,
+		WebhookID: "redirect",
+		URL:       receiver.URL + "/events",
+		Events:    []string{"*"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})

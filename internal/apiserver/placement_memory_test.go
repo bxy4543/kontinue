@@ -21,7 +21,11 @@ func TestPlacementRanksMeasuredHeadroomAheadOfUnknownCapacity(t *testing.T) {
 		if err := catalog.UpsertNodeHeartbeat(ctx, hb, time.Minute); err != nil {
 			t.Fatal(err)
 		}
-		if err := catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{SlotID: "slot-" + hb.NodeID, NodeID: hb.NodeID, Tier: protocol.DefaultCarrierTier}); err != nil {
+		if err := catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{
+			SlotID: "slot-" + hb.NodeID,
+			NodeID: hb.NodeID,
+			Tier:   protocol.DefaultCarrierTier,
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

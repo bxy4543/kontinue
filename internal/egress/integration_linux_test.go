@@ -4,7 +4,6 @@ import (
 	"bufio"
 
 	"fmt"
-	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"net"
 	"os"
 	"os/exec"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
 
 // Set KONTINUE_TEST_NETNS=1 on Linux with CAP_SYS_ADMIN, CAP_NET_ADMIN and

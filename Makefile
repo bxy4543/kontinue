@@ -2,11 +2,17 @@ SHELL := /bin/bash
 BIN_DIR := $(CURDIR)/bin
 GO := go
 CARGO := $(shell if [ -x "$(CURDIR)/.toolchain/cargo/bin/cargo" ]; then echo "$(CURDIR)/.toolchain/cargo/bin/cargo"; else echo "cargo"; fi)
+ifneq ($(wildcard .gopath),)
 export GOPATH := $(CURDIR)/.gopath
 export GOCACHE := $(CURDIR)/.gocache
+endif
+ifneq ($(wildcard .toolchain/cargo/bin/cargo),)
 export RUSTUP_HOME := $(CURDIR)/.toolchain/rustup
 export CARGO_HOME := $(CURDIR)/.toolchain/cargo
 export PATH := $(CURDIR)/.toolchain/cargo/bin:$(PATH)
+endif
+CLUSTER_NAME ?= kontinue-dev
+export CLUSTER_NAME
 
 GO_BINARIES := kontinue-apiserver kontinue-gateway kontinued kontinue-cri-shim ktctl
 RUST_BINARIES := ktd kontinue-runsc kontinue-arena-helper kontinue-carrier
@@ -27,7 +33,7 @@ build-go:
 build-rust:
 	@mkdir -p $(BIN_DIR)
 	@echo "[Rust] Building workspace release binaries..."
-	@$(CARGO) build --release --workspace --target-dir $(CURDIR)/target
+	@$(CARGO) build --locked --release --workspace --target-dir $(CURDIR)/target
 	@set -e; for bin in $(RUST_BINARIES); do \
 		cp $(CURDIR)/target/release/$$bin $(BIN_DIR)/$$bin; \
 	done
@@ -40,13 +46,48 @@ build-linux-go:
 		CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -o $(BIN_DIR)/linux-arm64/$$bin ./cmd/$$bin; \
 	done
 
-test: test-go test-rust
+.PHONY: fmt lint verify test-sdk test-integration test-e2e
 
-test-go:
-	CGO_ENABLED=1 $(GO) test -race -v ./...
+fmt:
+	./hack/style.sh write
+	$(CARGO) fmt --all
+	npm --prefix sdk/typescript run fmt
+
+lint:
+	./hack/style.sh check
+	$(GO) vet ./...
+	staticcheck ./...
+	$(CARGO) fmt --all -- --check
+	$(CARGO) clippy --locked --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+	npm --prefix sdk/typescript run lint
+	python3 hack/check-manifests.py
+
+verify: lint test
+
+test: test-go test-rust test-sdk
+
+test-go: build-rust
+	env -u KONTINUE_TEST_POSTGRES -u KONTINUE_TEST_REDIS ./hack/test-go.sh
 
 test-rust:
-	$(CARGO) test --workspace
+ifeq ($(shell uname -s),Linux)
+	docker build --target tests -f build/Dockerfile.rust-linux .
+else
+	$(CARGO) test --locked --workspace
+endif
+
+test-sdk:
+	python3 -m unittest discover -s sdk/python
+	python3 -m unittest discover -s benchmark
+	python3 -m unittest discover -s benchmark/handoff
+	npm --prefix sdk/typescript test
+
+# These packages share webhook queues. Use fresh stores for each run.
+test-integration: build-rust
+	@: "$${KONTINUE_TEST_POSTGRES:?set a disposable PostgreSQL DSN}" "$${KONTINUE_TEST_REDIS:?set a disposable Redis URL}"
+	./hack/test-go.sh -count=1 -p 1
+
+test-e2e: kind-e2e
 
 clean:
 	rm -rf $(BIN_DIR) target coverage.txt
@@ -61,7 +102,7 @@ kind-e2e:
 	./hack/e2e-kind-test.sh
 
 kind-down:
-	kind delete cluster --name kontinue-dev
+	kind delete cluster --name "$(CLUSTER_NAME)"
 
 kind-cilium:
 	./hack/setup-kind-cilium.sh

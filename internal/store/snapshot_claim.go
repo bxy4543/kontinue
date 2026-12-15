@@ -36,7 +36,7 @@ func (s *PostgresMetadataStore) ClaimSnapshot(ctx context.Context, c SnapshotCap
 	var published bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO kt_snapshot_claims(snapshot_id,capture_key)
-            SELECT $1::text,$2::bytea WHERE NOT EXISTS (SELECT 1 FROM kt_snapshots WHERE snapshot_id=$1)
+            VALUES ($1,$2)
             ON CONFLICT DO NOTHING`, c.SnapshotID, key[:])
 		if err != nil {
 			return err
@@ -44,10 +44,6 @@ func (s *PostgresMetadataStore) ClaimSnapshot(ctx context.Context, c SnapshotCap
 		if tag.RowsAffected() == 0 {
 			var previous []byte
 			err := tx.QueryRow(ctx, `SELECT capture_key,published FROM kt_snapshot_claims WHERE snapshot_id=$1`, c.SnapshotID).Scan(&previous, &published)
-			// Older snapshots do not carry a per-execution claim.
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrSnapshotExists
-			}
 			if err != nil {
 				return err
 			}
@@ -75,7 +71,7 @@ func (s *PostgresMetadataStore) ClaimSnapshot(ctx context.Context, c SnapshotCap
 		}
 		tag, err = tx.Exec(ctx, `UPDATE kt_sandboxes SET payload_json=jsonb_set(payload_json,'{pendingPersistentSnapshotId}',to_jsonb($2::text))
             WHERE sandbox_id=$1 AND state=$3 AND payload_json->>'lifecycleId'=$4 AND payload_json->>'currentSlotId'=$5
-            AND (payload_json->>'executionId')::bigint=$6 AND COALESCE(NULLIF(payload_json->>'tenantId',''),'local')=$7
+            AND (payload_json->>'executionId')::bigint=$6 AND payload_json->>'tenantId'=$7
             AND COALESCE(payload_json->>'pendingPersistentSnapshotId','') IN ('',$2) AND NOT payload_json ? 'pendingFork'`,
 			c.SourceID, c.SnapshotID, string(SandboxStateRunning), c.LifecycleID, c.SlotID, c.ExecutionID, c.TenantID)
 		if err == nil && tag.RowsAffected() != 1 {
@@ -86,8 +82,24 @@ func (s *PostgresMetadataStore) ClaimSnapshot(ctx context.Context, c SnapshotCap
 	return published && err == nil, err
 }
 
+// A claim reserves the name permanently, but only the pending operation
+// may still publish its data. A released or replaced execution cannot do so.
+func (c SnapshotCapture) pendingOn(sb *SandboxRecord) bool {
+	if sb.LifecycleID != c.LifecycleID || sb.CurrentSlotID != c.SlotID || sb.ExecutionID != c.ExecutionID || sb.TenantID != c.TenantID {
+		return false
+	}
+	switch c.Kind {
+	case protocol.SnapshotKindSessionSuspend:
+		return sb.State == SandboxStateSuspending && sb.PendingSnapshotID == c.SnapshotID
+	case protocol.SnapshotKindLiveFork:
+		return sb.State == SandboxStateRunning && sb.PendingFork != nil && sb.PendingFork.SnapshotID == c.SnapshotID
+	default:
+		return false
+	}
+}
+
 func (s *PostgresMetadataStore) PublishSnapshot(ctx context.Context, c SnapshotCapture, snap *SnapshotRecord, event WebhookBuilder) error {
-	if !c.matchesSnapshot(snap) {
+	if !c.MatchesSnapshot(snap) {
 		return ErrStaleExecutionFence
 	}
 	key := c.key()
@@ -98,6 +110,16 @@ func (s *PostgresMetadataStore) PublishSnapshot(ctx context.Context, c SnapshotC
 		}
 		if tag.RowsAffected() != 1 {
 			return ErrSnapshotExists
+		}
+		if c.Kind == protocol.SnapshotKindSessionSuspend || c.Kind == protocol.SnapshotKindLiveFork {
+			var sb SandboxRecord
+			err := tx.QueryRow(ctx, "SELECT payload_json FROM kt_sandboxes WHERE sandbox_id=$1 FOR UPDATE", c.SourceID).Scan(&sb)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !c.pendingOn(&sb)) {
+				return ErrStaleExecutionFence
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if c.Kind == protocol.SnapshotKindPersistent {
 			tag, err = tx.Exec(ctx, `UPDATE kt_sandboxes SET payload_json=payload_json-'pendingPersistentSnapshotId'
@@ -117,8 +139,8 @@ func (s *PostgresMetadataStore) PublishSnapshot(ctx context.Context, c SnapshotC
 	})
 }
 
-func (c SnapshotCapture) matchesSnapshot(s *SnapshotRecord) bool {
-	return s.SnapshotID == c.SnapshotID && s.TenantID == c.TenantID && s.SourceSandboxID == c.SourceID && s.Kind == c.Kind
+func (c SnapshotCapture) MatchesSnapshot(s *SnapshotRecord) bool {
+	return s.SnapshotID == c.SnapshotID && s.TenantID == c.TenantID && s.SourceSandboxID == c.SourceID && s.SourceExecutionID == c.ExecutionID && s.Kind == c.Kind
 }
 
 func (m *MemoryMetadataStore) ClaimSnapshot(_ context.Context, c SnapshotCapture) (bool, error) {
@@ -133,8 +155,6 @@ func (m *MemoryMetadataStore) ClaimSnapshot(_ context.Context, c SnapshotCapture
 		if previous.published {
 			return true, nil
 		}
-	} else if _, ok := m.snapshots[c.SnapshotID]; ok {
-		return false, ErrSnapshotExists
 	}
 	if !claimed && c.Kind == protocol.SnapshotKindPersistent {
 		for _, sb := range m.sandboxes {
@@ -150,7 +170,7 @@ func (m *MemoryMetadataStore) ClaimSnapshot(_ context.Context, c SnapshotCapture
 	}
 	if c.Kind == protocol.SnapshotKindPersistent {
 		sb, ok := m.sandboxes[c.SourceID]
-		sameExecution := ok && sb.LifecycleID == c.LifecycleID && sb.ExecutionID == c.ExecutionID && sb.CurrentSlotID == c.SlotID && ownerID(sb.TenantID) == c.TenantID
+		sameExecution := ok && sb.LifecycleID == c.LifecycleID && sb.ExecutionID == c.ExecutionID && sb.CurrentSlotID == c.SlotID && sb.TenantID == c.TenantID
 		busy := sb.PendingFork != nil || (sb.PendingPersistentSnapshotID != "" && sb.PendingPersistentSnapshotID != c.SnapshotID)
 		if !sameExecution || sb.State != SandboxStateRunning || busy {
 			return false, ErrTransitionLocked
@@ -163,7 +183,7 @@ func (m *MemoryMetadataStore) ClaimSnapshot(_ context.Context, c SnapshotCapture
 }
 
 func (m *MemoryMetadataStore) PublishSnapshot(_ context.Context, c SnapshotCapture, snap *SnapshotRecord, event WebhookBuilder) error {
-	if !c.matchesSnapshot(snap) {
+	if !c.MatchesSnapshot(snap) {
 		return ErrStaleExecutionFence
 	}
 	m.mu.Lock()
@@ -173,6 +193,9 @@ func (m *MemoryMetadataStore) PublishSnapshot(_ context.Context, c SnapshotCaptu
 		return ErrSnapshotExists
 	}
 	sb := m.sandboxes[c.SourceID]
+	if (c.Kind == protocol.SnapshotKindSessionSuspend || c.Kind == protocol.SnapshotKindLiveFork) && !c.pendingOn(&sb) {
+		return ErrStaleExecutionFence
+	}
 	if c.Kind == protocol.SnapshotKindPersistent && (sb.State != SandboxStateRunning || sb.LifecycleID != c.LifecycleID || sb.PendingPersistentSnapshotID != c.SnapshotID) {
 		return ErrStaleExecutionFence
 	}

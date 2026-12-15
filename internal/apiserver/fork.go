@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -130,12 +130,12 @@ func (s *Server) finishForkEvent(ctx context.Context, operationID string, result
 func (s *Server) reconcileForkEvents(ctx context.Context) {
 	intents, err := s.cfg.Meta.ListForkEventIntents(ctx)
 	if err != nil {
-		log.Printf("list pending fork events: %v", err)
+		slog.Warn("list pending fork events", "error", err)
 		return
 	}
 	for _, intent := range intents {
 		if err := s.recoverForkEvent(ctx, intent); err != nil {
-			log.Printf("recover fork event %q: %v", intent.OperationID, err)
+			slog.Warn("recover fork event", "operation_id", intent.OperationID, "error", err)
 		}
 	}
 }
@@ -236,7 +236,13 @@ func (s *Server) prepareFork(ctx context.Context, sourceID string, req *ForkSand
 			default:
 				return nil, store.ErrTransitionLocked
 			}
-			fork = &store.PendingFork{ForkReceipt: store.ForkReceipt{OperationID: randHex(12), RequestHash: digest}, RequestKey: key, SnapshotID: snapshotID, EnvVars: req.EnvVars, Children: append([]store.ForkChildConfig(nil), req.Children...)}
+			fork = &store.PendingFork{
+				ForkReceipt: store.ForkReceipt{OperationID: randHex(12), RequestHash: digest},
+				RequestKey:  key,
+				SnapshotID:  snapshotID,
+				EnvVars:     req.EnvVars,
+				Children:    append([]store.ForkChildConfig(nil), req.Children...),
+			}
 			requestedNames := make([]string, 0, len(req.Children))
 			seen := make(map[string]bool, len(req.Children))
 			for i := 0; i < req.Count; i++ {
@@ -281,20 +287,11 @@ func (s *Server) prepareFork(ctx context.Context, sourceID string, req *ForkSand
 	}
 	var snapshot *store.SnapshotRecord
 	if src.State == store.SandboxStateRunning {
-		snapshot, err = s.capturedSnapshot(ctx, fork.SnapshotID, src.TenantID, src.SandboxID, src.BootstrapToken, protocol.SnapshotKindLiveFork)
+		snapshot, err = s.captureSandbox(ctx, src, nil, fork.SnapshotID, protocol.SnapshotKindLiveFork, checkpointCaptureIfMissing)
 	} else {
 		snapshot, err = s.cfg.Meta.GetSnapshot(ctx, fork.SnapshotID)
 	}
-	if errors.Is(err, store.ErrNotFound) && src.State == store.SandboxStateRunning {
-		route, err := s.routeForExecution(ctx, src)
-		if err != nil {
-			return nil, err
-		}
-		snapshot, err = s.captureSandbox(ctx, src, route, fork.SnapshotID, protocol.SnapshotKindLiveFork, checkpointCaptureIfMissing)
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	children := make([]*store.SandboxRecord, 0, len(fork.ChildIDs))
@@ -332,14 +329,28 @@ func (s *Server) prepareFork(ctx context.Context, sourceID string, req *ForkSand
 		if config.EgressPolicy != nil {
 			policy = config.EgressPolicy
 		}
-		children = append(children, &store.SandboxRecord{EgressPolicy: policy.Clone(),
-			TenantID: src.TenantID, SandboxID: id, ForkOperationID: fork.OperationID, TemplateID: src.TemplateID, BaseImage: src.BaseImage, Tier: src.Tier,
-			State: store.SandboxStateCreating, ExecutionID: src.ExecutionID + 1, LifecycleID: "life-" + randHex(6),
-			OriginNodeID: snapshot.OriginNodeID, ActiveSnapshotID: snapshot.SnapshotID, BootstrapToken: snapshot.BootstrapToken,
-			AccessToken: "kt_fork_" + randHex(16), EnvVars: env, CPUMillis: cpuMillis, MemoryBytes: memoryBytes,
-			IdleTimeoutSeconds: idleTimeout, AllowFilesystemOnlyFallback: src.AllowFilesystemOnlyFallback,
-			Metadata: metadata,
-			Volumes:  volumes,
+		children = append(children, &store.SandboxRecord{
+			EgressPolicy:                policy.Clone(),
+			TenantID:                    src.TenantID,
+			SandboxID:                   id,
+			ForkOperationID:             fork.OperationID,
+			TemplateID:                  src.TemplateID,
+			BaseImage:                   src.BaseImage,
+			Tier:                        src.Tier,
+			State:                       store.SandboxStateCreating,
+			ExecutionID:                 src.ExecutionID + 1,
+			LifecycleID:                 "life-" + randHex(6),
+			OriginNodeID:                snapshot.OriginNodeID,
+			ActiveSnapshotID:            snapshot.SnapshotID,
+			BootstrapToken:              snapshot.BootstrapToken,
+			AccessToken:                 "kt_fork_" + randHex(16),
+			EnvVars:                     env,
+			CPUMillis:                   cpuMillis,
+			MemoryBytes:                 memoryBytes,
+			IdleTimeoutSeconds:          idleTimeout,
+			AllowFilesystemOnlyFallback: src.AllowFilesystemOnlyFallback,
+			Metadata:                    metadata,
+			Volumes:                     volumes,
 		})
 	}
 	if err := s.cfg.Meta.CommitFork(ctx, src, children); err != nil {

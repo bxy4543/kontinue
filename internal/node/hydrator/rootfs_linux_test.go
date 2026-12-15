@@ -23,7 +23,13 @@ func TestApplyRootfsLayerInPrivateRoot(t *testing.T) {
 	}
 	archive := tar.NewWriter(file)
 	for _, entry := range []struct{ name, body string }{{".wh.removed", ""}, {"restored", "payload"}} {
-		if err := archive.WriteHeader(&tar.Header{Name: entry.name, Mode: 0640, Uid: 1000, Gid: 1000, Size: int64(len(entry.body))}); err != nil {
+		if err := archive.WriteHeader(&tar.Header{
+			Name: entry.name,
+			Mode: 0640,
+			Uid:  1000,
+			Gid:  1000,
+			Size: int64(len(entry.body)),
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := archive.Write([]byte(entry.body)); err != nil {

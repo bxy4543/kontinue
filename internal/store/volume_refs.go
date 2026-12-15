@@ -25,19 +25,15 @@ func (s *SandboxRecord) volumeIDs() []string {
 	return slices.Compact(ids)
 }
 
-func ownerID(tenant string) string {
-	if tenant == "" {
-		return "local"
-	}
-	return tenant
-}
-
 func (v *VolumeRecord) prepareCreation() (WebhookEvent, error) {
 	now := time.Now().UTC()
 	if v.CreatedAt.IsZero() {
 		v.CreatedAt = now
 	}
 	v.UpdatedAt = now
+	if v.TenantID == "" {
+		return WebhookEvent{}, ErrMissingTenant
+	}
 	v.StorageID = "data-" + rand.Text()
 	return NewWebhookEvent("volume.created", v)
 }
@@ -47,10 +43,13 @@ func (v *VolumeRecord) deletionEvent() (WebhookEvent, error) {
 }
 
 func (v *VolumeRecord) OwnedBy(tenant string) bool {
-	return ownerID(v.TenantID) == ownerID(tenant)
+	return tenant != "" && v.TenantID == tenant
 }
 
-func (m *MemoryMetadataStore) checkVolumeOwners(sbx *SandboxRecord) error {
+func (m *MemoryMetadataStore) validateSandboxOwner(sbx *SandboxRecord) error {
+	if sbx.TenantID == "" {
+		return ErrMissingTenant
+	}
 	for _, id := range sbx.volumeIDs() {
 		v, ok := m.volumes[id]
 		if !ok || !v.OwnedBy(sbx.TenantID) {
@@ -67,8 +66,8 @@ func lockOwnedVolumes(ctx context.Context, tx pgx.Tx, owner string, ids []string
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT volume_id FROM kt_volumes
-		WHERE volume_id = ANY($1) AND COALESCE(NULLIF(tenant_id,''),'local') = $2
-		ORDER BY volume_id FOR KEY SHARE`, ids, ownerID(owner))
+		WHERE volume_id = ANY($1) AND tenant_id = $2
+		ORDER BY volume_id FOR KEY SHARE`, ids, owner)
 	if err != nil {
 		return err
 	}

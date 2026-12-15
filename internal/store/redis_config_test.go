@@ -15,9 +15,12 @@ func TestRedisCredentialsAndTLSOptions(t *testing.T) {
 	}
 	t.Setenv("REDIS_USERNAME", "worker")
 	t.Setenv("REDIS_PASSWORD", "fixture-password")
-	o, err := redisOptions("redis.internal:6379")
+	if _, err := redisOptions("redis.internal:6379"); err == nil {
+		t.Fatal("accepted a bare address")
+	}
+	o, err := redisOptions("redis://redis.internal:6379")
 	if err != nil || o.TLSConfig != nil || o.Username != "worker" || o.Password != "fixture-password" || !o.ContextTimeoutEnabled {
-		t.Fatal("legacy endpoint settings changed")
+		t.Fatal("invalid Redis environment settings")
 	}
 	o, err = redisOptions("rediss://url-user:url-pass@redis.internal:6380/2")
 	if err != nil || o.TLSConfig == nil || o.TLSConfig.ServerName != "redis.internal" || o.TLSConfig.InsecureSkipVerify || o.Username != "url-user" || o.Password != "url-pass" || o.DB != 2 {

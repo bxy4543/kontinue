@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -30,8 +30,25 @@ func (s *Server) BuildGoldenTemplate(ctx context.Context, req CreateTemplateRequ
 	}
 	defer unlock()
 	now := time.Now().UTC()
-	t := &store.TemplateRecord{TenantID: tenantID(ctx), TemplateID: req.TemplateID, Name: req.Name, BaseImage: req.BaseImage, Tier: req.Tier, Version: 1, WarmupScript: req.WarmupScript, PinInL1Tmpfs: req.PinInL1Tmpfs, TraceHotPages: req.TraceHotPages, Phase: "Allocating", BuildLogs: []string{"build requested"},
-		Build: &store.TemplateBuild{SnapshotID: "snap-golden-" + randHex(12), LifecycleID: "life-" + randHex(12), AccessToken: "warmup-" + randHex(16), BootstrapToken: "boot-" + randHex(16), StartedAt: now}}
+	t := &store.TemplateRecord{
+		TenantID:     tenantID(ctx),
+		TemplateID:   req.TemplateID,
+		Name:         req.Name,
+		BaseImage:    req.BaseImage,
+		Tier:         req.Tier,
+		Version:      1,
+		WarmupScript: req.WarmupScript,
+		PinInL1Tmpfs: req.PinInL1Tmpfs,
+		Phase:        "Allocating",
+		BuildLogs:    []string{"build requested"},
+		Build: &store.TemplateBuild{
+			SnapshotID:     "snap-golden-" + randHex(12),
+			LifecycleID:    "life-" + randHex(12),
+			AccessToken:    "warmup-" + randHex(16),
+			BootstrapToken: "boot-" + randHex(16),
+			StartedAt:      now,
+		},
+	}
 	if err := s.cfg.Meta.CreateTemplate(ctx, t); err != nil {
 		return nil, err
 	}
@@ -66,7 +83,6 @@ func (s *Server) RebuildGoldenTemplate(ctx context.Context, templateID string, r
 		t.Tier = req.Tier
 	}
 	t.PinInL1Tmpfs = req.PinInL1Tmpfs
-	t.TraceHotPages = req.TraceHotPages
 	if t.Version == 0 {
 		t.Version = 1
 	}
@@ -74,7 +90,13 @@ func (s *Server) RebuildGoldenTemplate(ctx context.Context, templateID string, r
 	t.Phase = "Allocating"
 	t.StatusMessage = ""
 	t.BuildLogs = []string{fmt.Sprintf("build %d requested", t.Version)}
-	t.Build = &store.TemplateBuild{SnapshotID: "snap-golden-" + randHex(12), LifecycleID: "life-" + randHex(12), AccessToken: "warmup-" + randHex(16), BootstrapToken: "boot-" + randHex(16), StartedAt: time.Now().UTC()}
+	t.Build = &store.TemplateBuild{
+		SnapshotID:     "snap-golden-" + randHex(12),
+		LifecycleID:    "life-" + randHex(12),
+		AccessToken:    "warmup-" + randHex(16),
+		BootstrapToken: "boot-" + randHex(16),
+		StartedAt:      time.Now().UTC(),
+	}
 	if err := s.cfg.Meta.UpdateTemplate(ctx, t, nil); err != nil {
 		return nil, err
 	}
@@ -100,7 +122,15 @@ func recordTemplateBuild(t *store.TemplateRecord, failed bool) {
 	if failed {
 		phase = "Failed"
 	}
-	record := store.TemplateBuildRecord{Version: t.Version, SnapshotID: t.Build.SnapshotID, Phase: phase, StatusMessage: t.StatusMessage, Logs: append([]string(nil), t.BuildLogs...), CreatedAt: t.Build.StartedAt, CompletedAt: completed}
+	record := store.TemplateBuildRecord{
+		Version:       t.Version,
+		SnapshotID:    t.Build.SnapshotID,
+		Phase:         phase,
+		StatusMessage: t.StatusMessage,
+		Logs:          append([]string(nil), t.BuildLogs...),
+		CreatedAt:     t.Build.StartedAt,
+		CompletedAt:   completed,
+	}
 	t.History = append(t.History, record)
 	if len(t.History) > 50 {
 		t.History = t.History[len(t.History)-50:]
@@ -136,7 +166,7 @@ func templateBuildActive(t *store.TemplateRecord) bool {
 func (s *Server) reconcileTemplateBuilds(ctx context.Context) {
 	ids, err := s.cfg.Meta.ListPendingTemplateIDs(ctx)
 	if err != nil {
-		log.Printf("list pending template builds: %v", err)
+		slog.Warn("list pending template builds", "error", err)
 		return
 	}
 	for _, id := range ids {
@@ -150,7 +180,7 @@ func (s *Server) reconcileTemplateBuilds(ctx context.Context) {
 		}
 		unlock()
 		if err != nil {
-			log.Printf("reconcile template %s: %v", id, err)
+			slog.Warn("reconcile template", "template_id", id, "error", err)
 		}
 	}
 }
@@ -161,7 +191,11 @@ func (s *Server) advanceTemplateBuild(ctx context.Context, t *store.TemplateReco
 		switch t.Phase {
 		case "Allocating":
 			b.RequireEgressPolicy = b.RequireEgressPolicy || s.cfg.RequireEgressPolicy
-			dec, err := s.cfg.Placement.SelectAndClaimSlot(ctx, PlacementRequest{RequireEgressPolicy: b.RequireEgressPolicy, Tier: t.Tier, LifecycleID: b.LifecycleID})
+			dec, err := s.cfg.Placement.SelectAndClaimSlot(ctx, PlacementRequest{
+				RequireEgressPolicy: b.RequireEgressPolicy,
+				Tier:                t.Tier,
+				LifecycleID:         b.LifecycleID,
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -184,7 +218,18 @@ func (s *Server) advanceTemplateBuild(ctx context.Context, t *store.TemplateReco
 			if err != nil {
 				return nil, err
 			}
-			req := &protocol.ActivateSlotRequest{Slot: b.Slot, SandboxID: "builder-" + t.TemplateID, ExecutionID: 1, LifecycleID: b.LifecycleID, TemplateID: t.TemplateID, BaseImage: t.BaseImage, RestoreMode: protocol.RestoreModeCold, BootstrapToken: b.BootstrapToken, AccessToken: b.AccessToken, DeferRoutePublication: true}
+			req := &protocol.ActivateSlotRequest{
+				Slot:                  b.Slot,
+				SandboxID:             "builder-" + t.TemplateID,
+				ExecutionID:           1,
+				LifecycleID:           b.LifecycleID,
+				TemplateID:            t.TemplateID,
+				BaseImage:             t.BaseImage,
+				RestoreMode:           protocol.RestoreModeCold,
+				BootstrapToken:        b.BootstrapToken,
+				AccessToken:           b.AccessToken,
+				DeferRoutePublication: true,
+			}
 			bindActivationOwner(req, t.TenantID, b.RequireEgressPolicy)
 			res, err := nc.ActivateSlot(ctx, req)
 			if status.Code(err) == codes.FailedPrecondition {
@@ -239,7 +284,14 @@ func (s *Server) advanceTemplateBuild(ctx context.Context, t *store.TemplateReco
 			if err != nil {
 				return nil, err
 			}
-			receipt, err := nc.ReleaseSlot(ctx, &protocol.ReleaseSlotRequest{SlotID: b.Slot.SlotID, PodUID: b.Slot.PodUID, SandboxID: "builder-" + t.TemplateID, ExecutionID: 1, LifecycleID: b.LifecycleID, ReuseSlot: s.cfg.ReuseSlots})
+			receipt, err := nc.ReleaseSlot(ctx, &protocol.ReleaseSlotRequest{
+				SlotID:      b.Slot.SlotID,
+				PodUID:      b.Slot.PodUID,
+				SandboxID:   "builder-" + t.TemplateID,
+				ExecutionID: 1,
+				LifecycleID: b.LifecycleID,
+				ReuseSlot:   s.cfg.ReuseSlots,
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -289,30 +341,22 @@ func (s *Server) advanceTemplateBuild(ctx context.Context, t *store.TemplateReco
 
 func (s *Server) captureTemplate(ctx context.Context, t *store.TemplateRecord) error {
 	b := t.Build
-	if _, err := s.capturedSnapshot(ctx, b.SnapshotID, t.TenantID, "builder-"+t.TemplateID, b.BootstrapToken, protocol.SnapshotKindGoldenTemplate); err == nil {
-		return nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
+	prep := &protocol.PrepareCheckpointRequest{
+		SandboxID:        "builder-" + t.TemplateID,
+		ExecutionID:      1,
+		LifecycleID:      b.LifecycleID,
+		SlotID:           b.Slot.SlotID,
+		PodNamespace:     b.Slot.PodNamespace,
+		PodName:          b.Slot.PodName,
+		PodIP:            b.Slot.PodIP,
+		TargetSnapshotID: b.SnapshotID,
+		Kind:             protocol.SnapshotKindGoldenTemplate,
+		TemplateID:       t.TemplateID,
+		BaseImage:        t.BaseImage,
+		BootstrapToken:   b.BootstrapToken,
 	}
-	prep := &protocol.PrepareCheckpointRequest{SandboxID: "builder-" + t.TemplateID, ExecutionID: 1, LifecycleID: b.LifecycleID, SlotID: b.Slot.SlotID, PodNamespace: b.Slot.PodNamespace, PodName: b.Slot.PodName, PodIP: b.Slot.PodIP,
-		TargetSnapshotID: b.SnapshotID, Kind: protocol.SnapshotKindGoldenTemplate, TemplateID: t.TemplateID, BaseImage: t.BaseImage, BootstrapToken: b.BootstrapToken, TraceHotPages: t.TraceHotPages}
 	_, err := s.withSnapshotClaim(ctx, prep, t.TenantID, func(c store.SnapshotCapture) (*store.SnapshotRecord, error) {
 		return s.publishCheckpoint(ctx, prep, c, b.Slot.NodeID, b.Slot.NodeIP, b.Slot.NodeGRPCAddr, b.PeerAddr, checkpointCaptureIfMissing, checkpointDefaults{tier: b.Slot.Tier})
 	})
 	return err
-}
-
-func templateOwnsSnapshot(t *store.TemplateRecord, snapshotID string) bool {
-	if snapshotID == "" {
-		return false
-	}
-	if t.GoldenSnapshotID == snapshotID || (t.Build != nil && t.Build.SnapshotID == snapshotID) {
-		return true
-	}
-	for _, build := range t.History {
-		if build.SnapshotID == snapshotID {
-			return true
-		}
-	}
-	return false
 }
