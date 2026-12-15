@@ -104,7 +104,17 @@ When upgrading an installation that predates snapshot name claims, drain checkpo
 
 After restoring PostgreSQL and the bucket, run `ktctl verify-snapshots` to read and checksum the checkpoint artifacts and memory chunks referenced by the restored metadata. The cross-cluster drill also verifies live guest memory, volume data and existing credentials. [Disaster recovery procedure](./DISASTER_RECOVERY.md)
 
+## SDK retries, previews and command status
+
+The Go, Python and TypeScript SDKs generate one `Idempotency-Key` for each create or fork call and reuse it for automatic retries. For a retry across calls, pass the same key and request parameters. Unkeyed writes are sent once. See the [SDK examples](../sdk/README.md#retries-and-fork-volumes).
+
+For a Gateway on `localhost` or `127.0.0.1`, use the SDK host helper and append the application path. The Gateway strips the `/<port>-<sandbox-id>` prefix and checks the sandbox token before forwarding the request.
+
+Command timeouts return exit code 124 and `timedOut: true` (Python `timed_out`), including in process logs and streaming exit events. A program can exit with 124 on its own, so check the flag. A Unix signal produces exit code 128 plus the signal number. Allow time for provisioning and capture in addition to the 120-second template warmup budget. A shorter caller deadline still applies.
+
 ## Sandbox forks on Kubernetes
+
+Omitting a child's `volumes` inherits the parent's mounts. An empty array removes all inherited mounts. A nonempty array replaces them. After a failed suspend or live fork, the control plane retains the pending capture until the worker confirms release. Late publication from that execution is rejected.
 
 Use an `Idempotency-Key` when retrying `POST /v1/sandboxes/{id}/fork` after a disconnected request. The API returns the original branch identities. Each new fork records one `sandbox.forked` event for matching subscriptions, including after API recovery. Receivers can deduplicate delivery attempts by event ID.
 

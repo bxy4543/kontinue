@@ -58,8 +58,14 @@ export class Client {
     this.webSocket = options.webSocket ?? runtime.WebSocket
   }
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    idempotencyKey?: string,
+  ): Promise<T> {
     return this.fetchJSON<T>(this.baseUrl, method, path, body, {
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       ...(this.tenantToken ? { Authorization: `Bearer ${this.tenantToken}` } : {}),
     })
   }
@@ -155,6 +161,8 @@ export class Client {
     body: unknown,
     extraHeaders: Record<string, string>,
   ): Promise<T> {
+    const retries = method === "GET" || extraHeaders["Idempotency-Key"] ? this.retries : 0
+    const payload = body === undefined ? undefined : JSON.stringify(body)
     for (let attempt = 0; ; attempt += 1) {
       const controller = this.timeoutMs ? new AbortController() : undefined
       const timeout = controller ? setTimeout(() => controller.abort(), this.timeoutMs) : undefined
@@ -162,11 +170,11 @@ export class Client {
         const response = await this.requestFetch(origin + path, {
           method,
           headers: { "Content-Type": "application/json", ...extraHeaders },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          body: payload,
           signal: controller?.signal,
         })
         const raw = await response.text()
-        if (response.status >= 500 && attempt < this.retries) {
+        if (response.status >= 500 && attempt < retries) {
           await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** Math.min(attempt, 5)))
           continue
         }
@@ -189,8 +197,11 @@ export class Client {
     return new APIError(status, problem.code ?? "", problem.error ?? text)
   }
 
-  createSandbox(options: SandboxCreateOptions = {}) {
-    return this.request<SandboxInfo>("POST", "/v1/sandboxes", options)
+  createSandbox(
+    options: SandboxCreateOptions = {},
+    idempotencyKey: string = globalThis.crypto.randomUUID(),
+  ) {
+    return this.request<SandboxInfo>("POST", "/v1/sandboxes", options, idempotencyKey)
   }
   listSandboxes(
     options: { state?: string; templateId?: string; cursor?: string; limit?: number } = {},
@@ -241,11 +252,13 @@ export class Client {
   fork(
     sandboxId: string,
     options: { count?: number; envVars?: Record<string, string>; children?: unknown[] } = {},
+    idempotencyKey: string = globalThis.crypto.randomUUID(),
   ) {
     return this.request<unknown[]>(
       "POST",
       `/v1/sandboxes/${encodeURIComponent(sandboxId)}/fork`,
       options,
+      idempotencyKey,
     )
   }
   signedFileUrl(

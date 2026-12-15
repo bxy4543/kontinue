@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,12 +96,6 @@ func (g *Gateway) ActiveConnections(sandboxID string) int64 {
 }
 
 func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
-	// Security boundary: NEVER allow external ingress to reach ktd's /internal/* endpoints.
-	if protocol.IsInternalControlPath(r.URL.Path) {
-		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
-		return
-	}
-
 	if sandboxID, token := websocketCredentials(r); sandboxID != "" {
 		if r.Header.Get(protocol.HeaderKontinueSandboxID) == "" {
 			r.Header.Set(protocol.HeaderKontinueSandboxID, sandboxID)
@@ -110,6 +105,11 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sandboxID, targetPort := g.resolveTarget(r)
+	// Check the effective upstream path after removing the local preview prefix.
+	if protocol.IsInternalControlPath(r.URL.Path) || protocol.IsInternalControlPath(path.Clean(r.URL.Path)) {
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		return
+	}
 	if sandboxID == "" {
 		http.Error(w, `{"error":"missing sandbox identifier in Host or X-Kontinue-Sandbox-ID"}`, http.StatusBadRequest)
 		return
@@ -240,17 +240,40 @@ func (g *Gateway) resolveTarget(r *http.Request) (sandboxID string, port int) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+	// Local SDK URLs encode the target in the first path component
+	// because loopback addresses cannot use the preview subdomain.
+	if strings.EqualFold(host, "localhost") || host == "127.0.0.1" {
+		label, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+		decoded, err := url.PathUnescape(label)
+		if err != nil || strings.Contains(decoded, "/") {
+			return "", port
+		}
+		id, p := parsePreviewLabel(decoded)
+		if id != "" {
+			raw := "/" + rest
+			decodedPath, err := url.PathUnescape(raw)
+			if err != nil {
+				return "", port
+			}
+			r.URL.Path, r.URL.RawPath = decodedPath, raw
+		}
+		return id, p
+	}
 	label, domain, found := strings.Cut(strings.TrimSuffix(host, "."), ".")
 	if !found || domain == "" || !strings.EqualFold(domain, strings.TrimSuffix(g.cfg.BaseDomain, ".")) {
 		return "", port
 	}
+	return parsePreviewLabel(label)
+}
+
+func parsePreviewLabel(label string) (string, int) {
 	portLabel, id, found := strings.Cut(label, "-")
 	if found && id != "" {
 		if p, err := strconv.ParseUint(portLabel, 10, 16); err == nil && p > 0 {
 			return id, int(p)
 		}
 	}
-	return "", port
+	return "", protocol.DefaultKtdPort
 }
 
 // websocketCredentials allows browser WebSocket clients to authenticate without

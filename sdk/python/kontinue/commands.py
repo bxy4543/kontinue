@@ -92,6 +92,7 @@ class Commands:
             stdout = ""
             stderr = ""
             exit_code = command_result.exit_code
+            timed_out = command_result.timed_out
             for event in self._client._sandbox_stream(
                 self._sandbox.sandbox_id,
                 self._sandbox.access_token,
@@ -109,7 +110,10 @@ class Commands:
                         on_stderr(chunk)
                 elif event.get("type") == "exit":
                     exit_code = int(event.get("exitCode", 0))
-            command_result = CommandResult(command_result.pid, stdout, stderr, exit_code)
+                    timed_out = bool(event.get("timedOut", False))
+            command_result = CommandResult(
+                command_result.pid, stdout, stderr, exit_code, timed_out=timed_out
+            )
             if raise_on_error and command_result.exit_code != 0:
                 raise CommandExitError(command_result)
             return command_result

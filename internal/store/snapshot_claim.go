@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -81,6 +82,22 @@ func (s *PostgresMetadataStore) ClaimSnapshot(ctx context.Context, c SnapshotCap
 	return published && err == nil, err
 }
 
+// A claim reserves the name permanently, but only the pending operation
+// may still publish its data. A released or replaced execution cannot do so.
+func (c SnapshotCapture) pendingOn(sb *SandboxRecord) bool {
+	if sb.LifecycleID != c.LifecycleID || sb.CurrentSlotID != c.SlotID || sb.ExecutionID != c.ExecutionID || sb.TenantID != c.TenantID {
+		return false
+	}
+	switch c.Kind {
+	case protocol.SnapshotKindSessionSuspend:
+		return sb.State == SandboxStateSuspending && sb.PendingSnapshotID == c.SnapshotID
+	case protocol.SnapshotKindLiveFork:
+		return sb.State == SandboxStateRunning && sb.PendingFork != nil && sb.PendingFork.SnapshotID == c.SnapshotID
+	default:
+		return false
+	}
+}
+
 func (s *PostgresMetadataStore) PublishSnapshot(ctx context.Context, c SnapshotCapture, snap *SnapshotRecord, event WebhookBuilder) error {
 	if !c.MatchesSnapshot(snap) {
 		return ErrStaleExecutionFence
@@ -93,6 +110,16 @@ func (s *PostgresMetadataStore) PublishSnapshot(ctx context.Context, c SnapshotC
 		}
 		if tag.RowsAffected() != 1 {
 			return ErrSnapshotExists
+		}
+		if c.Kind == protocol.SnapshotKindSessionSuspend || c.Kind == protocol.SnapshotKindLiveFork {
+			var sb SandboxRecord
+			err := tx.QueryRow(ctx, "SELECT payload_json FROM kt_sandboxes WHERE sandbox_id=$1 FOR UPDATE", c.SourceID).Scan(&sb)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !c.pendingOn(&sb)) {
+				return ErrStaleExecutionFence
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if c.Kind == protocol.SnapshotKindPersistent {
 			tag, err = tx.Exec(ctx, `UPDATE kt_sandboxes SET payload_json=payload_json-'pendingPersistentSnapshotId'
@@ -166,6 +193,9 @@ func (m *MemoryMetadataStore) PublishSnapshot(_ context.Context, c SnapshotCaptu
 		return ErrSnapshotExists
 	}
 	sb := m.sandboxes[c.SourceID]
+	if (c.Kind == protocol.SnapshotKindSessionSuspend || c.Kind == protocol.SnapshotKindLiveFork) && !c.pendingOn(&sb) {
+		return ErrStaleExecutionFence
+	}
 	if c.Kind == protocol.SnapshotKindPersistent && (sb.State != SandboxStateRunning || sb.LifecycleID != c.LifecycleID || sb.PendingPersistentSnapshotID != c.SnapshotID) {
 		return ErrStaleExecutionFence
 	}

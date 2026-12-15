@@ -90,6 +90,7 @@ type ProcessInfo struct {
 	StartedAt int64    `json:"startedAtUnixMs"`
 	Running   bool     `json:"running"`
 	ExitCode  int      `json:"exitCode,omitempty"`
+	TimedOut  bool     `json:"timedOut,omitempty"`
 }
 
 type ProcessLogsResponse struct {
@@ -99,6 +100,7 @@ type ProcessLogsResponse struct {
 	OutputTruncated bool   `json:"outputTruncated"`
 	Running         bool   `json:"running"`
 	ExitCode        int    `json:"exitCode"`
+	TimedOut        bool   `json:"timedOut,omitempty"`
 }
 
 type FileWriteRequest struct {
@@ -275,7 +277,13 @@ func (c *KtdClient) Exec(ctx context.Context, addr, accessToken string, execReq 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(HeaderKontinueToken, accessToken)
-	resp, err := c.httpClient.Do(req)
+	// Leave time to return the command's final status after its guest
+	// timeout. Other RPCs keep their normal budget and ctx can cancel earlier.
+	client := *c.httpClient
+	if execReq.TimeoutMs > 0 && client.Timeout > 0 {
+		client.Timeout = max(client.Timeout, time.Duration(execReq.TimeoutMs)*time.Millisecond+10*time.Second)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

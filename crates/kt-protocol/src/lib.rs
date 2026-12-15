@@ -232,6 +232,8 @@ pub struct ProcessInfo {
     pub running: bool,
     #[serde(default)]
     pub exit_code: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,6 +245,8 @@ pub struct ProcessLogsResponse {
     pub output_truncated: bool,
     pub running: bool,
     pub exit_code: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -511,6 +515,10 @@ mod tests {
             let value: T = serde_json::from_str(raw).unwrap();
             assert_eq!(serde_json::to_value(value).unwrap(), expected);
         }
+        round_trip::<ProcessInfo>(include_str!("../../../pkg/protocol/testdata/process.json"));
+        round_trip::<ProcessLogsResponse>(include_str!(
+            "../../../pkg/protocol/testdata/process_logs.json"
+        ));
         round_trip::<InitPayload>(include_str!("../../../pkg/protocol/testdata/init.json"));
         round_trip::<SnapshotManifest>(include_str!(
             "../../../pkg/protocol/testdata/manifest.json"

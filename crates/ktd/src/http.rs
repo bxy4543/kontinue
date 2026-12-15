@@ -52,7 +52,7 @@ impl KtdService {
             if !info.running && stdout_offset >= stdout.len() && stderr_offset >= stderr.len() {
                 write_chunked_json(
                     stream,
-                    serde_json::json!({"type":"exit","exitCode":info.exit_code}),
+                    serde_json::json!({"type":"exit","exitCode":info.exit_code,"timedOut":info.timed_out}),
                 )?;
                 stream.write_all(b"0\r\n\r\n")?;
                 stream.flush()?;

@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -243,5 +245,35 @@ func TestPreviewForwarding(t *testing.T) {
 	gateway.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("preview returned %d", w.Code)
+	}
+}
+
+func TestLocalSDKApplicationURL(t *testing.T) {
+	const token = "access"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/files/a%2Fb?q=1" || r.Header.Get(protocol.HeaderKontinueToken) != "" {
+			t.Error("unexpected upstream path or leaked sandbox credential")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	addr := backend.Listener.Addr().(*net.TCPAddr)
+	catalog := store.NewMemoryRuntimeCatalog()
+	publishTestRoute(t, catalog, protocol.RouteRecord{SandboxID: "box-1", ExecutionID: 1, PodIP: addr.IP.String(), AccessDigest: protocol.AccessDigest(token)})
+	g := NewGateway(Config{Catalog: catalog, BaseDomain: "preview.example"})
+	for _, host := range []string{"localhost:18080", "127.0.0.1:18080"} {
+		url := "http://" + host + "/" + strconv.Itoa(addr.Port) + "-box-1"
+		for _, tc := range []struct {
+			suffix string
+			want   int
+		}{{"/files/a%2Fb?q=1", 204}, {"/internal/health", 404}, {"/a/%2e%2e/internal/health", 404}, {"/%69nternal/health", 404}} {
+			r := httptest.NewRequest("GET", url+tc.suffix, nil)
+			r.Header.Set(protocol.HeaderKontinueToken, token)
+			w := httptest.NewRecorder()
+			g.Handler().ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("%s: %d %s", r.URL, w.Code, w.Body.String())
+			}
+		}
 	}
 }

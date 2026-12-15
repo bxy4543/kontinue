@@ -103,6 +103,7 @@ export type ProcessInfo = {
   startedAtUnixMs: number
   running: boolean
   exitCode?: number
+  timedOut?: boolean
 }
 
 export type FileInfo = {

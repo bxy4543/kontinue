@@ -172,3 +172,96 @@ fn exec_timeout_does_not_wait_for_child_output() {
     assert_eq!(result.exit_code, 124);
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[cfg(unix)]
+mod supervision {
+    use super::*;
+    use kt_protocol::{ExecResponse, ProcessLogsResponse};
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+    use std::thread;
+    // Exercise the production wait and cancellation paths with local child
+    // processes, independently of the guest's privileged spawn setup.
+    fn supervise_test_command(
+        script: &str,
+        background: bool,
+        timeout_ms: i64,
+    ) -> (Arc<KtdService>, ExecResponse) {
+        use std::os::unix::process::CommandExt;
+
+        let svc = KtdService::new(KtdConfig {
+            version: String::new(),
+            sandbox_id: "test".into(),
+            bootstrap_token: String::new(),
+            initial_access_token: String::new(),
+            machine_id_path: String::new(),
+            workload_cgroup_dir: String::new(),
+            control_port: 0,
+        });
+        let req = ExecRequest {
+            command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            background,
+            timeout_ms,
+            ..Default::default()
+        };
+        let child = Command::new(&req.command[0])
+            .args(&req.command[1..])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        svc.enter_foreground_wait();
+        let result = svc.supervise_child(req, child, Instant::now(), 0).unwrap();
+        (svc, result)
+    }
+
+    fn wait_for_logs(svc: &KtdService, pid: u32) -> ProcessLogsResponse {
+        let start = Instant::now();
+        loop {
+            let logs = svc.process_logs(pid).unwrap();
+            if !logs.running {
+                return logs;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "process still running"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn supervise_cancellation_does_not_block_on_waiter() {
+        let (svc, p) = supervise_test_command("sleep 5", true, 0);
+        thread::sleep(Duration::from_millis(80));
+        let start = Instant::now();
+        svc.kill_process(p.pid).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let logs = wait_for_logs(&svc, p.pid);
+        assert_eq!(logs.exit_code, 128 + libc::SIGKILL);
+        assert!(!logs.timed_out);
+    }
+
+    #[test]
+    fn supervise_timeout_and_natural_exit_are_distinct() {
+        let (svc, p) = supervise_test_command("sleep 5", true, 50);
+        let logs = wait_for_logs(&svc, p.pid);
+        assert_eq!(logs.exit_code, 124);
+        assert!(logs.timed_out);
+        let (svc, p) = supervise_test_command("exit 124", true, 0);
+        let logs = wait_for_logs(&svc, p.pid);
+        assert_eq!(logs.exit_code, 124);
+        assert!(!logs.timed_out);
+        let (_, p) = supervise_test_command("sleep 5", false, 50);
+        assert_eq!(p.exit_code, 124);
+        assert!(p.timed_out);
+    }
+
+    #[test]
+    fn supervise_reports_signal_exit() {
+        let (_, p) = supervise_test_command("kill -TERM $$", false, 0);
+        assert_eq!(p.exit_code, 128 + libc::SIGTERM);
+        assert!(!p.timed_out);
+    }
+}

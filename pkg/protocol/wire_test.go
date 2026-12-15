@@ -9,7 +9,10 @@ import (
 )
 
 func TestSharedWireFixtures(t *testing.T) {
-	for name, value := range map[string]any{"init": &InitPayload{}, "manifest": &SnapshotManifest{}} {
+	for name, value := range map[string]any{
+		"init": &InitPayload{}, "manifest": &SnapshotManifest{},
+		"process": &ProcessInfo{}, "process_logs": &ProcessLogsResponse{},
+	} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile("testdata/" + name + ".json")
 			if err != nil {

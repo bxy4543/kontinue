@@ -22,6 +22,7 @@ class ForkChildOptions(TypedDict, total=False):
 
 
 class SandboxOptions(ForkChildOptions, total=False):
+    idempotency_key: str | None
     snapshot_id: str | None
     base_image: str | None
     tier: str | None
@@ -92,6 +93,7 @@ class ProcessInfo:
     started_at_unix_ms: int
     running: bool
     exit_code: int = 0
+    timed_out: bool = False
 
 
 def _command_result(value: dict[str, Any]) -> CommandResult:
@@ -114,6 +116,7 @@ def _process_info(value: dict[str, Any]) -> ProcessInfo:
         started_at_unix_ms=int(value.get("startedAtUnixMs", 0)),
         running=bool(value.get("running", False)),
         exit_code=int(value.get("exitCode", 0)),
+        timed_out=bool(value.get("timedOut", False)),
     )
 
 

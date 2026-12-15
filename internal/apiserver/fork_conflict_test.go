@@ -57,14 +57,28 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 					LifecycleID: owner.LifecycleID,
 					SlotID:      owner.CurrentSlotID,
 				}
-				if _, err := meta.ClaimSnapshot(ctx, capture); err != nil {
-					t.Fatal(err)
-				}
-				if err := meta.PublishSnapshot(ctx, capture, snap, nil); err != nil {
-					t.Fatal(err)
+				publish := func() {
+					t.Helper()
+					if _, err := meta.ClaimSnapshot(ctx, capture); err != nil {
+						t.Fatal(err)
+					}
+					if err := meta.PublishSnapshot(ctx, capture, snap, nil); err != nil {
+						t.Fatal(err)
+					}
 				}
 				defer meta.DeleteSnapshot(ctx, snap.SnapshotID)
 				if state == store.SandboxStateSuspended {
+					// A suspended fork reuses the parent's completed suspend capture.
+					snap.Kind = protocol.SnapshotKindSessionSuspend
+					capture.Kind = snap.Kind
+					owner.State = store.SandboxStateSuspending
+					owner.PendingSnapshotID = snap.SnapshotID
+					if err := meta.SaveSandbox(ctx, owner); err != nil {
+						t.Fatal(err)
+					}
+					publish()
+					owner.PendingSnapshotID = ""
+					owner.State = state
 					owner.ActiveSnapshotID = snap.SnapshotID
 					if err := meta.SaveSandbox(ctx, owner); err != nil {
 						t.Fatal(err)
@@ -89,6 +103,9 @@ func TestForkNameConflictReleasesOnlyItsOwnCapture(t *testing.T) {
 				}
 				if err := meta.SaveSandbox(ctx, owner); err != nil {
 					t.Fatal(err)
+				}
+				if state == store.SandboxStateRunning {
+					publish()
 				}
 				if err := meta.CancelConflictingFork(ctx, id, "stale"); !errors.Is(err, store.ErrStaleExecutionFence) {
 					t.Fatal("stale cancellation accepted")

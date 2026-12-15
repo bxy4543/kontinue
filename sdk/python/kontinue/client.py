@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import secrets
 import time
 import urllib.error
 import urllib.parse
@@ -66,9 +67,18 @@ class Client:
         self.timeout = timeout
         self.retries = retries
 
-    def _request(self, method: str, path: str, payload: Any | None = None) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: Any | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
         body = None if payload is None else json.dumps(payload).encode()
         headers = {"Content-Type": "application/json"}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         if self.tenant_token:
             headers["Authorization"] = f"Bearer {self.tenant_token}"
         return self._request_raw(self.base_url + path, method, body, headers)
@@ -124,7 +134,8 @@ class Client:
     def _request_raw(
         self, url: str, method: str, body: bytes | None, headers: dict[str, str], raw: bool = False
     ) -> Any:
-        for attempt in range(self.retries + 1):
+        retries = max(0, self.retries) if method == "GET" or "Idempotency-Key" in headers else 0
+        for attempt in range(retries + 1):
             request = urllib.request.Request(url, body, headers, method=method)
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
@@ -132,7 +143,7 @@ class Client:
                     return data if raw else json.loads(data) if data else None
             except urllib.error.HTTPError as error:
                 data = error.read()
-                if error.code >= 500 and attempt < self.retries:
+                if error.code >= 500 and attempt < retries:
                     time.sleep(0.1 * 2**attempt)
                     continue
                 try:
@@ -146,6 +157,7 @@ class Client:
         self,
         template_id: str | None = None,
         *,
+        idempotency_key: str | None = None,
         snapshot_id: str | None = None,
         base_image: str | None = None,
         tier: str | None = None,
@@ -161,7 +173,10 @@ class Client:
             **_guest_fields(**options),
         }
         return self._request(
-            "POST", "/v1/sandboxes", {k: v for k, v in fields.items() if v is not None}
+            "POST",
+            "/v1/sandboxes",
+            {k: v for k, v in fields.items() if v is not None},
+            idempotency_key=idempotency_key or secrets.token_hex(16),
         )
 
     def list_sandboxes(
@@ -211,6 +226,7 @@ class Client:
         count: int = 0,
         env_vars: dict[str, str] | None = None,
         children: list[ForkChildOptions] | None = None,
+        idempotency_key: str | None = None,
     ) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {}
         if count > 0:
@@ -220,7 +236,10 @@ class Client:
         if children:
             payload["children"] = [_guest_fields(**child) for child in children]
         return self._request(
-            "POST", f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork", payload
+            "POST",
+            f"/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/fork",
+            payload,
+            idempotency_key=idempotency_key or secrets.token_hex(16),
         )
 
     def signed_file_url(

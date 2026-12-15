@@ -67,6 +67,7 @@ export class Commands {
       let stdout = ""
       let stderr = ""
       let exitCode = result.exitCode
+      let timedOut = result.timedOut
       for await (const event of this.client.sandboxStream(
         this.sandbox.sandboxId,
         this.sandbox.accessToken,
@@ -82,9 +83,10 @@ export class Commands {
           options.onStderr?.(chunk)
         } else if (event.type === "exit") {
           exitCode = Number(event.exitCode ?? 0)
+          timedOut = event.timedOut === true
         }
       }
-      const streamedResult = { ...result, stdout, stderr, exitCode }
+      const streamedResult = { ...result, stdout, stderr, exitCode, timedOut }
       if ((options.raiseOnError ?? true) && streamedResult.exitCode !== 0)
         throw new CommandExitError(streamedResult)
       return streamedResult

@@ -134,6 +134,14 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 			return
 		}
 	}
+	// The worker serializes release with capture. Keep the collection barrier
+	// until release is confirmed and any published capture has been retired.
+	if err := s.retireFailedCaptures(ctx, current); err != nil {
+		slog.Warn("retire failed captures", "sandbox_id", current.SandboxID, "error", err)
+		return
+	}
+	current.PendingSnapshotID = ""
+	current.PendingFork = nil
 	current.PendingPlacement = nil
 	current.CurrentNodeID = ""
 	current.CurrentSlotID = ""
@@ -144,6 +152,34 @@ func (s *Server) reconcileFailed(ctx context.Context, observed *store.SandboxRec
 	if err := s.cfg.Meta.SaveSandbox(ctx, current); err != nil {
 		slog.Warn("persist released failed sandbox", "sandbox_id", current.SandboxID, "error", err)
 	}
+}
+
+func (s *Server) retireFailedCaptures(ctx context.Context, sb *store.SandboxRecord) error {
+	retire := func(id string, kind protocol.SnapshotKind) error {
+		if id == "" || id == sb.ActiveSnapshotID {
+			return nil
+		}
+		snap, err := s.cfg.Meta.GetSnapshot(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// A conflicting name must never retire another tenant's or execution's data.
+		capture := store.SnapshotCapture{SnapshotID: id, TenantID: sb.TenantID, SourceID: sb.SandboxID, ExecutionID: sb.ExecutionID, Kind: kind}
+		if !capture.MatchesSnapshot(snap) || snap.BootstrapToken != sb.BootstrapToken {
+			return nil
+		}
+		return s.cfg.Meta.MarkSnapshotSuperseded(ctx, id)
+	}
+	if err := retire(sb.PendingSnapshotID, protocol.SnapshotKindSessionSuspend); err != nil {
+		return err
+	}
+	if sb.PendingFork != nil {
+		return retire(sb.PendingFork.SnapshotID, protocol.SnapshotKindLiveFork)
+	}
+	return nil
 }
 
 func (s *Server) reconcileSandbox(ctx context.Context, observed *store.SandboxRecord) bool {

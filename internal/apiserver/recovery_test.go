@@ -382,6 +382,7 @@ func TestLostOwnerRecoversPublishedCheckpointBeforeFailing(t *testing.T) {
 		{"missing persistent", "missing", protocol.SnapshotKindPersistent},
 		{"persistent journal unavailable", "unavailable", protocol.SnapshotKindPersistent},
 		{"no capture", "missing", protocol.SnapshotKindSessionSuspend},
+		{"missing fork", "missing", protocol.SnapshotKindLiveFork},
 		{"worker temporarily unavailable", "unavailable", protocol.SnapshotKindSessionSuspend},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -464,6 +465,13 @@ func TestLostOwnerRecoversPublishedCheckpointBeforeFailing(t *testing.T) {
 			}
 			if got, err := meta.UnpublishedSnapshot(ctx); err != nil || got != pending {
 				t.Fatalf("unexpected collection barrier: pending=%q err=%v", got, err)
+			}
+			if tc.result == "missing" {
+				server.reconcileFailed(ctx, got)
+				released, err := meta.GetSandbox(ctx, "box")
+				if err != nil || released.CurrentSlotID != "" || released.PendingFork != nil || released.PendingSnapshotID != "" {
+					t.Fatalf("failed capture remained after confirmed release: %+v, %v", released, err)
+				}
 			}
 		})
 	}

@@ -324,3 +324,93 @@ func TestRestorePinsSnapshotBeforeGCRechecksReachability(t *testing.T) {
 		}
 	})
 }
+
+func TestFailedCaptureBlocksGCUntilRelease(t *testing.T) {
+	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
+		ctx := t.Context()
+		s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog()})
+		defer s.Close()
+		for _, kind := range []protocol.SnapshotKind{protocol.SnapshotKindSessionSuspend, protocol.SnapshotKindLiveFork} {
+			id := "failed-" + randHex(6)
+			box := &store.SandboxRecord{SandboxID: id, TenantID: "one", ExecutionID: 1, LifecycleID: "life", State: store.SandboxStateFailed, CurrentSlotID: "unreleased"}
+			capture := store.SnapshotCapture{SourceID: id, SnapshotID: id + "-pending", SlotID: box.CurrentSlotID, ExecutionID: 1, LifecycleID: "life", TenantID: "one", Kind: kind}
+			if kind == protocol.SnapshotKindLiveFork {
+				box.PendingFork = &store.PendingFork{SnapshotID: capture.SnapshotID}
+			} else {
+				box.PendingSnapshotID = capture.SnapshotID
+			}
+			if err := meta.CreateSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			defer meta.DeleteSandbox(ctx, id)
+			if _, err := meta.ClaimSnapshot(ctx, capture); err != nil {
+				t.Fatal(err)
+			}
+			s.reconcileFailed(ctx, box)
+			if pending, err := meta.UnpublishedSnapshot(ctx); err != nil || pending != capture.SnapshotID {
+				t.Fatalf("lost barrier before release: %q %v", pending, err)
+			}
+
+			// A previous controller already released the slot, but left the intent behind.
+			box.CurrentSlotID = ""
+			if err := meta.SaveSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			s.RunEvictionAndGCSweep(ctx)
+			if pending, err := meta.UnpublishedSnapshot(ctx); err != nil || pending != "" {
+				t.Fatalf("stale barrier after release: %q %v", pending, err)
+			}
+			snap := &store.SnapshotRecord{TenantID: "one", SourceSandboxID: id, SourceExecutionID: capture.ExecutionID, SnapshotID: capture.SnapshotID, ManifestDigest: storetest.ManifestDigest, CarrierTier: "default", Kind: kind}
+			if err := meta.PublishSnapshot(ctx, capture, snap, nil); !errors.Is(err, store.ErrStaleExecutionFence) {
+				t.Fatalf("late publication: %v", err)
+			}
+		}
+	})
+}
+
+func TestRetireFailedCaptureChecksPublicationIdentity(t *testing.T) {
+	withMetadataStores(t, func(t *testing.T, meta store.MetadataStore) {
+		ctx := t.Context()
+		s := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog()})
+		defer s.Close()
+		snap := &store.SnapshotRecord{
+			TenantID: "owner", SourceSandboxID: randHex(8), SourceExecutionID: 1,
+			SnapshotID: randHex(8), Kind: protocol.SnapshotKindLiveFork,
+			ManifestDigest: storetest.ManifestDigest, CarrierTier: protocol.DefaultCarrierTier,
+			BootstrapToken: randHex(8),
+		}
+		if err := storetest.PublishSnapshot(ctx, meta, snap); err != nil {
+			t.Fatal(err)
+		}
+		defer meta.DeleteSnapshot(ctx, snap.SnapshotID)
+		failed := store.SandboxRecord{
+			State: store.SandboxStateFailed, SandboxID: snap.SourceSandboxID, TenantID: snap.TenantID,
+			ExecutionID: snap.SourceExecutionID, BootstrapToken: snap.BootstrapToken,
+			PendingFork: &store.PendingFork{SnapshotID: snap.SnapshotID},
+		}
+		for name, change := range map[string]func(*store.SandboxRecord){
+			"foreign tenant":      func(sb *store.SandboxRecord) { sb.TenantID = "another" },
+			"replaced execution":  func(sb *store.SandboxRecord) { sb.ExecutionID++ },
+			"different bootstrap": func(sb *store.SandboxRecord) { sb.BootstrapToken = randHex(8) },
+			"active snapshot":     func(sb *store.SandboxRecord) { sb.ActiveSnapshotID = snap.SnapshotID },
+		} {
+			other := failed
+			change(&other)
+			if err := s.retireFailedCaptures(ctx, &other); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := meta.GetSnapshot(ctx, snap.SnapshotID); err != nil || got.Superseded {
+				t.Fatalf("%s: incorrectly retired capture or lookup failed: %v", name, err)
+			}
+		}
+		// Retrying after an interruption between retirement and SaveSandbox is safe.
+		for range 2 {
+			if err := s.retireFailedCaptures(ctx, &failed); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := meta.GetSnapshot(ctx, snap.SnapshotID); err != nil || !got.Superseded {
+				t.Fatalf("published failed capture was not retired: %v", err)
+			}
+		}
+	})
+}

@@ -722,20 +722,33 @@ pub fn finish_spawn_in_child(_notify_fd: i32) -> Result<(), String> {
 #[cfg(not(target_os = "linux"))]
 pub fn supervise_spawn_guard(_parent_fd: i32) {}
 
+// Inspect the next exited child without consuming the completion that a
+// background command's waiter needs. The caller holds the process table lock.
 #[cfg(target_os = "linux")]
-pub fn reap_orphans_once() {
+pub(crate) fn reap_unmanaged(managed: impl Fn(u32) -> bool) {
     loop {
-        let mut status: libc::c_int = 0;
-        // SAFETY: Passing a valid stack pointer `&mut status` with `WNOHANG` reaps exited children without blocking.
-        let pid = unsafe { libc::waitpid(-1, &mut status as *mut libc::c_int, libc::WNOHANG) };
-        if pid <= 0 {
+        // SAFETY: waitid writes siginfo_t. Zero initialization also handles
+        // kernels that leave the result untouched when no child is ready.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        // SAFETY: info is a writable siginfo_t. WNOWAIT leaves ownership with the waiter.
+        if unsafe { libc::waitid(libc::P_ALL, 0, &mut info, flags) } != 0 {
+            break;
+        }
+        // SAFETY: waitid succeeded for a child event or left the zeroed PID intact.
+        let pid = unsafe { info.si_pid() };
+        if pid <= 0 || managed(pid as u32) {
+            break;
+        }
+        // SAFETY: This positive PID has no registered waiter. No status buffer is needed.
+        if unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } <= 0 {
             break;
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn reap_orphans_once() {}
+pub(crate) fn reap_unmanaged(_managed: impl Fn(u32) -> bool) {}
 
 #[cfg(test)]
 mod tests {

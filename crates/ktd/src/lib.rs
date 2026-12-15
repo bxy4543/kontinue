@@ -100,10 +100,10 @@ impl KtdService {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(500));
             if let Ok(g) = svc.state.lock() {
-                // Only reap reparented orphan grandchildren when no foreground `exec` is waiting on its child PID,
-                // preventing `waitpid(-1)` from stealing exit status (`ECHILD`) from `wait_with_output()`!
+                // Foreground waiters and in-flight spawns need an exclusive window.
+                // Registered background children own their exit status until reaped.
                 if g.active_fg_waits == 0 && g.in_flight_spawns == 0 {
-                    platform::reap_orphans_once();
+                    platform::reap_unmanaged(|pid| g.process_children.contains_key(&pid));
                 }
             }
         });

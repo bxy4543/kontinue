@@ -132,3 +132,47 @@ func TestClientConfiguration(t *testing.T) {
 		t.Fatal("resource has a different client")
 	}
 }
+
+func TestForkRetriesWithStableKeyAndExplicitEmptyVolumes(t *testing.T) {
+	var keys []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get(protocol.HeaderIdempotencyKey))
+		var body ForkRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Children) != 2 || body.Children[0].Volumes != nil || body.Children[1].Volumes == nil {
+			t.Errorf("fork payload: %+v, %v", body, err)
+		}
+		if len(keys) == 1 {
+			w.WriteHeader(503)
+			return
+		}
+		_, _ = io.WriteString(w, "[]")
+	}))
+	defer server.Close()
+	c := NewClient(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL})
+	if _, err := c.Fork(t.Context(), "parent", ForkRequest{Children: []ForkChildOptions{{}, {Volumes: []protocol.VolumeMount{}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatal("expected the same non-empty key for both attempts")
+	}
+}
+
+func TestCommandTimeoutInStreamAndLogs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == protocol.PathProcessExec {
+			_, _ = io.WriteString(w, `{"pid":1,"exitCode":0}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"type":"exit","pid":1,"exitCode":124,"timedOut":true}`)
+	}))
+	defer server.Close()
+	commands := NewClient(ClientOptions{BaseURL: server.URL, GatewayURL: server.URL}).attachSandbox(&Sandbox{SandboxID: "box"}).Commands
+	streamed, err := commands.Run(t.Context(), "sleep 1", CommandRunOptions{OnStdout: func(string) {}})
+	if err == nil || streamed == nil || !streamed.TimedOut || streamed.ExitCode != 124 {
+		t.Fatalf("stream: %+v %v", streamed, err)
+	}
+	logs, err := commands.Wait(t.Context(), 1)
+	if err != nil || !logs.TimedOut || logs.ExitCode != 124 {
+		t.Fatalf("logs: %+v %v", logs, err)
+	}
+}

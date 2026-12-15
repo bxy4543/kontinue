@@ -139,12 +139,21 @@ func TestRejectIncompleteSnapshotPublication(t *testing.T) {
 		c := store.SnapshotCapture{
 			SnapshotID:  randHex(8),
 			TenantID:    "tenant",
-			SourceID:    "source",
+			SourceID:    randHex(8),
 			LifecycleID: "life",
 			SlotID:      "slot",
 			ExecutionID: 4,
 			Kind:        protocol.SnapshotKindSessionSuspend,
 		}
+		source := &store.SandboxRecord{
+			SandboxID: c.SourceID, TenantID: c.TenantID, LifecycleID: c.LifecycleID,
+			CurrentSlotID: c.SlotID, ExecutionID: c.ExecutionID,
+			State: store.SandboxStateSuspending, PendingSnapshotID: c.SnapshotID,
+		}
+		if err := meta.CreateSandbox(ctx, source); err != nil {
+			t.Fatal(err)
+		}
+		defer meta.DeleteSandbox(ctx, c.SourceID)
 		if _, err := meta.ClaimSnapshot(ctx, c); err != nil {
 			t.Fatal(err)
 		}

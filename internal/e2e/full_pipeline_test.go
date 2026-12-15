@@ -79,7 +79,16 @@ func (d *realRustKtdDriver) SwapAndStartSandboxContainer(ctx context.Context, op
 	cid := fmt.Sprintf("kt-gvisor-ctr-%d", idNum)
 	workDir := filepath.Join(d.root, cid, "rootfs")
 	cgroupDir := filepath.Join(d.root, cid, "cgroup")
-	_ = os.MkdirAll(workDir, 0o755)
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return "", "", err
+	}
+	// In the Linux guest ktd runs commands as UID/GID 1000. The simulated
+	// workspace must also be writable by that user when the driver runs as root.
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		if err := os.Chown(workDir, 1000, 1000); err != nil {
+			return "", "", err
+		}
+	}
 	_ = os.MkdirAll(cgroupDir, 0o755)
 	_ = os.WriteFile(filepath.Join(cgroupDir, "cgroup.freeze"), []byte("0\n"), 0o644)
 
