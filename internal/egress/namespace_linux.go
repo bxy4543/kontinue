@@ -103,7 +103,9 @@ func installPinned(ctx context.Context, ns *os.File, ip netip.Addr, rules string
 			return errors.New("worker namespace descriptor is not visible to the host runtime")
 		}
 	}
-	for _, path := range []string{"/proc/1/ns/net", "/proc/self/ns/net"} {
+	// Reject our own namespace even when procfs restricts access to PID 1.
+	// Every other target still requires a successful check against PID 1.
+	for _, path := range []string{"/proc/self/ns/net", "/proc/1/ns/net"} {
 		host, err := os.Stat(path)
 		if err != nil {
 			return err
