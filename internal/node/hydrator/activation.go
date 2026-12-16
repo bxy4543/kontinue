@@ -283,6 +283,15 @@ func (s *Service) hydrateSlot(ctx context.Context, req *protocol.ActivateSlotReq
 		attribute.Int64("hydrator.claim_file_sync_ns", syncTimes.file.Nanoseconds()),
 		attribute.Int64("hydrator.claim_directory_sync_ns", syncTimes.directory.Nanoseconds()),
 	)
+	if req.DeferRoutePublication {
+		// The API has persisted this assignment and the worker now owns a
+		// durable claim. Losing the caller must not kill the restore wrapper
+		// while runsc is still creating the guest. Release and replay wait on
+		// releaseMu, and only the API can publish the route after its commit.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+	}
 	var pinned *os.File
 	if protected {
 		profiles, err := standalone.cfg.EgressPolicy.Get()

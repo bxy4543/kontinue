@@ -34,6 +34,7 @@ type activationDriver struct {
 	inspectingDriver
 	endpoint string
 	starts   atomic.Int32
+	onStart  func(context.Context)
 }
 
 type activationCarrier struct {
@@ -60,8 +61,11 @@ func (c activationCarrier) PodSandboxStatus(_ context.Context, req *runtimeapi.P
 	}, nil
 }
 
-func (d *activationDriver) SwapAndStartSandboxContainer(_ context.Context, o SwapContainerOptions) (string, string, error) {
+func (d *activationDriver) SwapAndStartSandboxContainer(ctx context.Context, o SwapContainerOptions) (string, string, error) {
 	d.starts.Add(1)
+	if d.onStart != nil {
+		d.onStart(ctx)
+	}
 	return o.ContainerID, d.endpoint, nil
 }
 
@@ -135,7 +139,17 @@ func TestReplayActivationAfterLostReplyAndDaemonReplacement(t *testing.T) {
 		BaseImage:             "image",
 		DeferRoutePublication: true,
 	}
-	first, err := s.ActivateSlot(ctx, req)
+	// Losing the create caller during native restore must not interrupt the
+	// worker's durable claim or publish the route before the API commits.
+	request, disconnect := context.WithCancel(ctx)
+	defer disconnect()
+	d.onStart = func(activation context.Context) {
+		disconnect()
+		if _, bounded := activation.Deadline(); !bounded || activation.Err() != nil {
+			t.Error("claimed activation did not retain a bounded worker context")
+		}
+	}
+	first, err := s.ActivateSlot(request, req)
 	if err != nil {
 		t.Fatal(err)
 	}
