@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -164,7 +165,7 @@ func (b *checkpointUploadFault) PutManifest(ctx context.Context, id string, mani
 		b.checkRaw()
 	}
 	uri, err := b.Backend.PutManifest(ctx, id, manifest)
-	if err == nil {
+	if err == nil && b.puts == 1 {
 		err = errCheckpointInterrupted
 	}
 	return uri, err
@@ -194,7 +195,12 @@ func (d *checkpointRecordingDriver) CheckpointSandboxContainer(ctx context.Conte
 }
 
 func TestPublishedCheckpointRecoversBeforeReceiptCommit(t *testing.T) {
-	for _, failure := range []string{"complete upload", "missing remote chunk", "changed remote chunk", "changed core artifact", "page sync failed", "manifest sync failed", "both chunks damaged", "no staged receipt"} {
+	for _, failure := range []string{
+		"complete upload", "missing remote chunk", "changed remote chunk", "changed core artifact",
+		"page sync failed", "manifest sync failed", "both chunks damaged", "no staged receipt",
+		"truncated published", "truncated staged", "conflicting local", "conflicting remote",
+		"truncated incomplete", "unreadable local",
+	} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()
 			guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +308,52 @@ func TestPublishedCheckpointRecoversBeforeReceiptCommit(t *testing.T) {
 			if err != nil || len(claims) != 1 || claims[0].StagedCheckpoint == nil || claims[0].LastCheckpoint != nil {
 				t.Fatalf("missing the interrupted checkpoint window: claims=%+v err=%v", claims, err)
 			}
+			manifestKey := storage.ArtifactKey(prep.TargetSnapshotID, protocol.ManifestFileName)
+			localPath := filepath.Join(arenaCfg.L2CASDir, manifestKey)
+			conflict := *published
+			conflict.OriginNodeID = "other-worker"
+			wantPuts := 1
 			switch failure {
+			case "truncated published", "truncated staged", "truncated incomplete", "conflicting remote":
+				if err := os.Truncate(localPath, 1); err != nil {
+					t.Fatal(err)
+				}
+				switch failure {
+				case "truncated staged", "truncated incomplete":
+					if err := backend.DeleteBlob(ctx, manifestKey); err != nil {
+						t.Fatal(err)
+					}
+					key := storage.ChunkKey(published.Chunks[0].Blake3Hash)
+					if err := backend.DeleteBlob(ctx, key); err != nil {
+						t.Fatal(err)
+					}
+					if failure == "truncated incomplete" {
+						if err := os.Remove(filepath.Join(arenaCfg.L2CASDir, key)); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						wantPuts++
+					}
+				case "conflicting remote":
+					if _, err := backend.PutManifest(ctx, prep.TargetSnapshotID, &conflict); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "conflicting local":
+				data, err := json.Marshal(&conflict)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(localPath, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "unreadable local":
+				if err := os.Remove(localPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(localPath, 0700); err != nil {
+					t.Fatal(err)
+				}
 			case "missing remote chunk":
 				if err := backend.DeleteBlob(ctx, storage.ChunkKey(published.Chunks[0].Blake3Hash)); err != nil {
 					t.Fatal(err)
@@ -370,10 +421,20 @@ func TestPublishedCheckpointRecoversBeforeReceiptCommit(t *testing.T) {
 				fault.unconfirmedKey = ""
 			}
 			got, err := s.GetLatestSnapshotResult(ctx, &query)
+			var confirmed bool
 			switch failure {
-			case "complete upload", "missing remote chunk", "changed remote chunk", "changed core artifact", "page sync failed", "manifest sync failed":
+			case "complete upload", "missing remote chunk", "changed remote chunk", "changed core artifact", "page sync failed", "manifest sync failed", "truncated published", "truncated staged":
+				confirmed = true
 				if err != nil || got == nil || !got.Found || !reflect.DeepEqual(got.Manifest, *published) || got.ManifestURI != backend.ManifestURI(prep.TargetSnapshotID) {
-					t.Fatalf("missing original receipt: got=%+v err=%v", got, err)
+					t.Fatalf("missing original receipt: %v", err)
+				}
+				local, err := cfg.Arena.LoadLocalManifest(prep.TargetSnapshotID)
+				if err != nil || !reflect.DeepEqual(local, published) {
+					t.Fatalf("local manifest was not repaired: %v", err)
+				}
+				remote, err := backend.GetManifest(ctx, prep.TargetSnapshotID)
+				if err != nil || !reflect.DeepEqual(remote, published) {
+					t.Fatalf("remote manifest was not repaired: %v", err)
 				}
 				claims, err = s.journal.load(cfg.NodeID)
 				if err != nil || len(claims) != 1 || claims[0].StagedCheckpoint != nil || claims[0].LastCheckpoint == nil {
@@ -388,9 +449,24 @@ func TestPublishedCheckpointRecoversBeforeReceiptCommit(t *testing.T) {
 						t.Fatalf("failed to repair %s: %v", key, err)
 					}
 				}
-			case "both chunks damaged":
+			case "both chunks damaged", "conflicting local", "conflicting remote", "truncated incomplete", "unreadable local":
 				if err == nil {
 					t.Fatal("confirmed an incomplete snapshot")
+				}
+				claims, err := s.journal.load(cfg.NodeID)
+				if err != nil || len(claims) != 1 || claims[0].StagedCheckpoint == nil || claims[0].LastCheckpoint != nil {
+					t.Fatal("lost the staged receipt on a failed repair")
+				}
+				if failure == "conflicting local" {
+					local, err := cfg.Arena.LoadLocalManifest(prep.TargetSnapshotID)
+					if err != nil || !reflect.DeepEqual(local, &conflict) {
+						t.Fatal("lost conflicting local manifest")
+					}
+				}
+				if failure == "conflicting remote" || failure == "truncated incomplete" {
+					if info, err := os.Stat(localPath); err != nil || info.Size() != 1 {
+						t.Fatal("replaced local evidence before verifying the remote objects")
+					}
 				}
 			case "no staged receipt":
 				if err != nil || got == nil || got.Found {
@@ -401,14 +477,14 @@ func TestPublishedCheckpointRecoversBeforeReceiptCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			replayed, err := s.ExecuteCheckpoint(ctx, &execute)
-			if failure != "both chunks damaged" && failure != "no staged receipt" {
+			if confirmed {
 				if err != nil || replayed == nil || !reflect.DeepEqual(replayed.Manifest, *published) {
 					t.Fatalf("CRI retry did not replay the original snapshot: %v", err)
 				}
 			} else if err == nil {
 				t.Fatal("CRI retry accepted an unconfirmed snapshot")
 			}
-			if driver.captures != 1 || fault.puts != 1 {
+			if driver.captures != 1 || fault.puts != wantPuts {
 				t.Fatalf("retried capture or publication: captures=%d manifest puts=%d", driver.captures, fault.puts)
 			}
 		})

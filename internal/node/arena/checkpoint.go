@@ -96,37 +96,44 @@ func (m *Manager) RecoverCheckpoint(ctx context.Context, mf *protocol.SnapshotMa
 		return fmt.Errorf("storage location for checkpoint %s changed since staging", mf.SnapshotID)
 	}
 	local, err := m.LoadLocalManifest(mf.SnapshotID)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	// A torn JSON file can be reconstructed from the owner's staged manifest.
+	// I/O failures, incompatible formats and conflicting identities cannot.
+	var syntax *json.SyntaxError
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.As(err, &syntax) {
+		return fmt.Errorf("inspect local checkpoint %s: %w", mf.SnapshotID, err)
 	}
 	if local != nil && !sameCheckpointManifest(local, mf) {
 		return fmt.Errorf("local manifest for %s differs from the staged checkpoint", mf.SnapshotID)
-	}
-	if m.cfg.RemoteStore != nil {
-		remote, err := m.cfg.RemoteStore.GetManifest(ctx, mf.SnapshotID)
-		if err == nil {
-			if !sameCheckpointManifest(remote, mf) {
-				return fmt.Errorf("remote manifest for %s differs from the staged checkpoint", mf.SnapshotID)
-			}
-			if err := forEachCheckpointBlob(ctx, mf, m.ensureRemoteCheckpointBlob); err != nil {
-				return err
-			}
-			if err := m.cfg.RemoteStore.ConfirmBlob(ctx, storage.ArtifactKey(mf.SnapshotID, protocol.ManifestFileName)); err != nil {
-				return err
-			}
-			return m.writeCheckpointManifest(mf)
-		}
-		if !errors.Is(err, storage.ErrObjectNotFound) {
-			return err
-		}
 	}
 	if m.cfg.RemoteStore == nil {
 		if err := m.confirmStagedCheckpoint(ctx, mf); err != nil {
 			return err
 		}
+		return m.writeCheckpointManifest(mf)
 	}
 
-	return m.publishCheckpointManifest(ctx, mf)
+	remote, err := m.cfg.RemoteStore.GetManifest(ctx, mf.SnapshotID)
+	missing := errors.Is(err, storage.ErrObjectNotFound)
+	if err != nil && !missing {
+		return err
+	}
+	if !missing && !sameCheckpointManifest(remote, mf) {
+		return fmt.Errorf("remote manifest for %s differs from the staged checkpoint", mf.SnapshotID)
+	}
+	// An interrupted upload may have left verified blobs on either side.
+	// Preserve the local evidence until the entire remote checkpoint is durable.
+	if err := forEachCheckpointBlob(ctx, mf, m.ensureRemoteCheckpointBlob); err != nil {
+		return err
+	}
+	if missing {
+		_, err = m.cfg.RemoteStore.PutManifest(ctx, mf.SnapshotID, mf)
+	} else {
+		err = m.cfg.RemoteStore.ConfirmBlob(ctx, storage.ArtifactKey(mf.SnapshotID, protocol.ManifestFileName))
+	}
+	if err != nil {
+		return err
+	}
+	return m.writeCheckpointManifest(mf)
 }
 
 func sameCheckpointManifest(a, b *protocol.SnapshotManifest) bool {

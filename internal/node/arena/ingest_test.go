@@ -331,3 +331,43 @@ exit 1
 		t.Fatal("helper received guest credential or failed to run")
 	}
 }
+
+func TestRepairTornLocalOnlyCheckpointRequiresAllStagedBytes(t *testing.T) {
+	root, raw := t.TempDir(), t.TempDir()
+	m, err := NewManager(ManagerConfig{L2CASDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	for _, name := range []string{protocol.GVisorCheckpointImg, protocol.GVisorPagesMetaImg, protocol.GVisorPagesImg} {
+		if err := os.WriteFile(filepath.Join(raw, name), []byte("guest"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staged, uri, err := m.IngestRawCheckpoint(t.Context(), IngestOptions{SnapshotID: "local", Kind: protocol.SnapshotKindPersistent, RawCheckpointDir: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, storage.ArtifactKey(staged.SnapshotID, protocol.ManifestFileName))
+	if err := os.Truncate(path, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RecoverCheckpoint(t.Context(), staged, uri); err != nil {
+		t.Fatal(err)
+	}
+	if local, err := m.LoadLocalManifest(staged.SnapshotID); err != nil || !sameCheckpointManifest(local, staged) {
+		t.Fatal("missing repaired local checkpoint")
+	}
+	if err := os.Truncate(path, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, storage.ChunkKey(staged.Chunks[0].Blake3Hash))); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RecoverCheckpoint(t.Context(), staged, uri); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing local page: %v", err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != 1 {
+		t.Fatal("unverified data replaced the local manifest")
+	}
+}
