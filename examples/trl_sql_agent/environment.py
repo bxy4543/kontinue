@@ -3,7 +3,6 @@
 import json
 import math
 import os
-import re
 import shlex
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -84,31 +83,14 @@ def workload() -> tuple[list[Task], dict]:
 @dataclass
 class Environment:
     client: Client
-    template_id: str
-
-    def execute(self, task: Task, sql: str) -> tuple[str, str]:
-        # The model controls stdin only. Transport, tool and cleanup errors must
-        # abort the run instead of becoming negative examples for the policy.
-        with self.client.sandboxes.create(self.template_id, idle_timeout_seconds=120) as box:
-            result = box.commands.run(
-                f"curl -fsS --max-time 4 --data-binary @- http://127.0.0.1:8000/{task.split}",
-                stdin=sql,
-                timeout=6,
-            )
-            observation = result.stdout.strip()
-            if result.timed_out or not re.fullmatch(r"invalid|empty|[0-9]+\.[0-9]{3}", observation):
-                raise RuntimeError("Missing or malformed SQLite response")
-            return box.sandbox_id, observation
+    snapshot_id: str
 
 
-@contextmanager
-def environment(stores: dict) -> Iterator[Environment]:
-    if not os.getenv("KONTINUE_TENANT_TOKEN"):
-        raise RuntimeError("Set KONTINUE_TENANT_TOKEN before running the example")
-    client = Client(timeout=90)
+def create_template(client: Client, stores: dict, template_id: str = "") -> dict:
     program = shlex.quote((HERE / "sql_tool.py").read_text())
     data = shlex.quote(json.dumps(stores, separators=(",", ":")))
-    template = client.templates.create(
+    return client.templates.create(
+        template_id=template_id,
         name="trl-sql-agent",
         base_image=os.getenv("BASE_IMAGE", IMAGE),
         warmup_script=(
@@ -118,10 +100,18 @@ def environment(stores: dict) -> Iterator[Environment]:
         ),
         pin_in_l1_tmpfs=True,
     )
+
+
+@contextmanager
+def environment(stores: dict) -> Iterator[Environment]:
+    if not os.getenv("KONTINUE_TENANT_TOKEN"):
+        raise RuntimeError("Set KONTINUE_TENANT_TOKEN before running the example")
+    client = Client(timeout=90)
+    template = create_template(client, stores)
     template_id = template["templateId"]
     try:
         if template["phase"] != "Ready":
             raise RuntimeError(f"Template {template_id} did not become ready")
-        yield Environment(client, template_id)
+        yield Environment(client, template["goldenSnapshotId"])
     finally:
         client.delete_template(template_id)

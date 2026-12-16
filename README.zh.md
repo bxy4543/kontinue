@@ -18,7 +18,7 @@ Kontinue 在每个节点维护一个 **Carrier Pod 热池**。池里的通用 Po
 
 通过 [Python、TypeScript SDK](sdk/README.md) 或 [Go 客户端](pkg/sdk) 可以执行命令、读写文件。Gateway 还提供应用端口访问和交互式终端。[完整示例](examples/demo_lifecycle.py)演示了如何分叉沙箱，以及如何用一次 HTTP 请求唤醒暂停的服务。
 
-[TRL 后训练示例](examples/trl_sql_agent/README.zh.md)用 Kontinue 的实测延迟数据训练一个 SQL Agent。每条候选 SQL 都在独立沙箱中执行，沙箱从运行中的 SQLite 服务恢复。训练器根据查询结果和 Agent 的最终回答打分。
+[TRL 后训练示例](examples/trl_sql_agent/README.zh.md)用 Kontinue 的实测延迟数据训练一个 SQL Agent。每条候选 SQL 都在独立沙箱中执行，沙箱从运行中的 SQLite 服务恢复。训练器根据查询结果和 Agent 的最终回答打分。也可以[直接回放 24 条 SQL](examples/trl_sql_agent/README.zh.md#批量执行与断点恢复)，无需下载模型，进程中断后可从原目录恢复。
 
 ## 架构概览
 

@@ -309,6 +309,39 @@ class BatchTests(unittest.TestCase):
             self.execute()
         self.assertEqual(len(self.api.creates), 4)
 
+    def test_failed_build_and_lost_template_delete_reply(self):
+        from environment import workload
+        from replay import query, run_queries
+
+        inputs = [query(workload()[0][0], "123.000")]
+        client = self.api.client
+        client.get_template.side_effect = APIError(404, "not_found", "")
+        client.delete_template.side_effect = [None, TimeoutError("lost response")]
+
+        def build(**options):
+            phase = "Failed" if client.templates.create.call_count == 1 else "Ready"
+            return dict(
+                name=options["name"],
+                templateId=options["template_id"],
+                version=1,
+                phase=phase,
+                goldenSnapshotId=self.api.snapshot if phase == "Ready" else "",
+            )
+
+        client.templates.create.side_effect = build
+        with self.assertRaisesRegex(RuntimeError, "build failed"):
+            run_queries(client, self.path, inputs)
+        with self.assertRaises(TimeoutError):
+            run_queries(client, self.path)
+        self.assertFalse(self.api.starts)
+        (row,) = run_queries(client, self.path)
+        self.assertEqual(row.stdout, "123.000")
+        self.assertEqual(client.templates.create.call_count, 2)
+        self.assertEqual(client.delete_template.call_count, 2)
+        self.assertEqual(
+            client.delete_template.call_args_list[0], client.delete_template.call_args_list[1]
+        )
+
     def test_missing_artifact_is_a_collection_failure(self):
         self.items = [Candidate("file", "cat", "123", artifacts=("/tmp/out",))]
         self.api.file_read.side_effect = APIError(404, "not_found", "")
@@ -318,3 +351,31 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result.stdout, "123")
         self.assertFalse(self.api.live)
         self.assertEqual(self.api.starts, ["123"])
+
+    def test_sql_failure_retains_observations_without_rewards(self):
+        from environment import workload
+        from replay import query, run_queries
+
+        task = workload()[0][0]
+        inputs = [query(task, sql) for sql in ("100.123", "invalid", "empty", "bad")]
+        results = run_queries(
+            self.api.client, self.path, inputs, snapshot_id=self.api.snapshot, max_attempts=1
+        )
+        self.assertEqual([row.stdout for row in results], ["100.123", "invalid", "empty", None])
+        self.assertEqual(results[3].error, "invalid_output")
+        self.assertFalse(
+            any(
+                "reward" in json.loads(line)
+                for line in (self.path / "results.jsonl").read_text().splitlines()
+            )
+        )
+        self.api.outcome = lambda data: CommandResult(
+            pid=42, stdout="200.123", stderr="", exit_code=0
+        )
+        results = run_queries(self.api.client, self.path, max_attempts=2)
+        self.assertEqual(
+            [row.stdout for row in results], ["100.123", "invalid", "empty", "200.123"]
+        )
+        self.assertCountEqual(self.api.starts, ["100.123", "invalid", "empty", "bad", "bad"])
+        with self.assertRaisesRegex(ValueError, "SQL inputs"):
+            run_queries(self.api.client, self.path, inputs[:-1])

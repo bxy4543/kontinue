@@ -3,7 +3,7 @@
 import argparse
 import hashlib
 import json
-from concurrent.futures import ThreadPoolExecutor
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +11,7 @@ import torch
 from datasets import Dataset
 from environment import DATA, HELD_OUT, Environment, Task, environment, workload
 from peft import LoraConfig, PeftModel, get_peft_model
+from replay import query, run_queries
 from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedTokenizerBase, set_seed
 from trl import GRPOConfig, GRPOTrainer, SFTConfig, SFTTrainer
 
@@ -73,6 +74,31 @@ class Agent:
         self.test = [t for t in tasks if t.split == "eval"]
         self.output = output
         self.mixed_groups = 0
+        self.batch_number = 0
+
+    def execute(self, tasks: list[Task], sql: list[str], phase: str) -> list[tuple[str, str]]:
+        directory = self.output / "batches" / f"{self.batch_number:04d}-{phase}"
+        self.batch_number += 1
+        rows = run_queries(
+            self.env.client,
+            directory,
+            [query(task, statement) for task, statement in zip(tasks, sql, strict=True)],
+            snapshot_id=self.env.snapshot_id,
+            workers=GROUP,
+        )
+        # A partial group has no valid training reward. Its successful tool
+        # observations and pending cleanup remain independently recoverable.
+        results = []
+        for row in rows:
+            if row.status != "succeeded" or row.stdout is None or row.cleanup_pending:
+                limit = max(item.attempt for item in rows) + 1
+                raise RuntimeError(
+                    "Incomplete tool batch. Check results.jsonl and resume with "
+                    f"python examples/trl_sql_agent/replay.py --output {shlex.quote(str(directory))} "
+                    f"--resume --max-attempts {limit}"
+                )
+            results.append((row.sandbox_id, row.stdout))
+        return results
 
     def record(
         self, phase: str, task: Task, sandbox: str, sql: str, observation: str, answer: str
@@ -94,24 +120,20 @@ class Agent:
 
     def demonstrations(self) -> Dataset:
         rows = []
-        with ThreadPoolExecutor(GROUP) as pool:
-            results = pool.map(
-                self.env.execute,
-                self.train.values(),
-                (t.demonstration for t in self.train.values()),
+        tasks = list(self.train.values())
+        results = self.execute(tasks, [t.demonstration for t in tasks], "demo")
+        for task, (box, result) in zip(tasks, results, strict=True):
+            text = prompt(task.demo_question)
+            sql = task.demonstration
+            if self.record("demo", task, box, sql, result, result) != 1:
+                raise RuntimeError(f"SQLite and Python disagree for {task.question}")
+            rows.append({"prompt": text, "completion": sql})
+            rows.append(
+                {
+                    "prompt": text + sql + self.tokenizer.eos_token + feedback(result),
+                    "completion": result,
+                }
             )
-            for task, (box, result) in zip(self.train.values(), results, strict=True):
-                text = prompt(task.demo_question)
-                sql = task.demonstration
-                if self.record("demo", task, box, sql, result, result) != 1:
-                    raise RuntimeError(f"SQLite and Python disagree for {task.question}")
-                rows.append({"prompt": text, "completion": sql})
-                rows.append(
-                    {
-                        "prompt": text + sql + self.tokenizer.eos_token + feedback(result),
-                        "completion": result,
-                    }
-                )
         return Dataset.from_list(rows)
 
     def run_batch(self, model: PeftModel, tasks: list[Task], phase: str) -> dict[str, Any]:
@@ -120,8 +142,7 @@ class Agent:
         prompts = [tokenizer.encode(prompt(t.question), add_special_tokens=False) for t in tasks]
         actions = generate(model, tokenizer, prompts, 24, sample)
         sql = tokenizer.batch_decode(actions, skip_special_tokens=True)
-        with ThreadPoolExecutor(GROUP) as pool:
-            results = list(pool.map(self.env.execute, tasks, sql))
+        results = self.execute(tasks, sql, phase)
         # Retain the original sampled token IDs. Only model tokens contribute to
         # GRPO loss. The SQLite observation and message separators are external.
         replies = [

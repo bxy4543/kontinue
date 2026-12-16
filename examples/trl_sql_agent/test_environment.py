@@ -7,8 +7,9 @@ import unittest
 from contextlib import closing
 from unittest.mock import MagicMock, patch
 
-from environment import Environment, environment, workload
-from kontinue import CommandResult
+from environment import environment, workload
+from replay import candidates, observation, preflight
+from replay import query as sql_input
 from sql_tool import database, query
 
 
@@ -53,27 +54,31 @@ class WorkloadTest(unittest.TestCase):
         self.assertEqual(task.score("112.612", "120.000"), 0.75)
         self.assertEqual(task.score("112.612", "112.612"), 1)
 
-    def test_execution_error_aborts_and_releases_sandbox(self) -> None:
-        client = MagicMock()
-        handle = client.sandboxes.create.return_value
-        run = handle.__enter__.return_value.commands.run
-        run.side_effect = TimeoutError
+    def test_only_stdin_receives_model_output(self):
         sql = "untrusted model output"
-        with self.assertRaises(TimeoutError):
-            Environment(client, "template").execute(self.tasks[0], sql)
-        handle.__exit__.assert_called_once()
-        self.assertEqual(run.call_args.kwargs["stdin"], sql)
-        self.assertNotIn(sql, run.call_args.args[0])
+        (item,) = candidates([sql_input(self.tasks[0], sql)], self.tasks)
+        self.assertEqual(item.stdin, sql)
+        self.assertNotIn(sql, item.command)
+        self.assertTrue(item.retry_safe)
 
-    def test_transport_failures_are_not_model_rewards(self) -> None:
-        client = MagicMock()
-        run = client.sandboxes.create.return_value.__enter__.return_value.commands.run
-        for stdout, timed_out in [("", False), ("nan", False), ("112.612", True)]:
-            run.return_value = CommandResult(
-                pid=1, stdout=stdout, stderr="", exit_code=0, timed_out=timed_out
-            )
-            with self.assertRaisesRegex(RuntimeError, "SQLite response"):
-                Environment(client, "template").execute(self.tasks[0], self.tasks[0].demonstration)
+    def test_preflight_is_read_only_and_checks_the_gateway(self) -> None:
+        client = MagicMock(base_url="http://api", gateway_url="http://gateway")
+        client._request_raw.side_effect = [b"ok", TimeoutError("private details")]
+        with self.assertRaisesRegex(RuntimeError, "gateway readiness"):
+            preflight(client)
+        client.list_sandboxes.assert_not_called()
+        client._request_raw.side_effect = [b"ok", b"ok"]
+        preflight(client)
+        client.list_sandboxes.assert_called_once_with(limit=1)
+        for request in client._request_raw.call_args_list:
+            self.assertEqual(request.args[1:], ("GET", None, {}))
+        client.templates.create.assert_not_called()
+        client.create_sandbox.assert_not_called()
+
+    def test_transport_failures_are_not_model_rewards(self):
+        for stdout in ("", "nan", "112.61"):
+            with self.assertRaisesRegex(ValueError, "SQLite response"):
+                observation(stdout)
 
     @patch.dict(os.environ, KONTINUE_TENANT_TOKEN="test")
     @patch("environment.Client")
