@@ -88,17 +88,21 @@ class HTTPMethodTest(TestCase):
         response.__enter__.return_value.read.return_value = b"{}"
         keys = []
         for call in (client.create_sandbox, lambda: client.fork("box")):
-            open_request.side_effect = [HTTPError("", 503, "busy", {}, None), response]
+            busy = HTTPError("", 503, "busy", {}, None)
+            open_request.side_effect = [busy, response]
             call()
+            self.assertTrue(busy.closed)
             first, second = [args.args[0] for args in open_request.call_args_list[-2:]]
             key = first.get_header("Idempotency-key")
             self.assertTrue(key)
             self.assertEqual(key, second.get_header("Idempotency-key"))
             keys.append(key)
         self.assertNotEqual(*keys)
-        open_request.side_effect = [HTTPError("", 503, "busy", {}, None), response]
+        busy = HTTPError("", 503, "busy", {}, None)
+        open_request.side_effect = [busy, response]
         with self.assertRaises(APIError):
             client.snapshot("box")
+        self.assertTrue(busy.closed)
 
     def test_stream_timeout(self):
         from sdk.python.kontinue import Sandbox

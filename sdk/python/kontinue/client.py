@@ -114,7 +114,8 @@ class Client:
         try:
             response = urllib.request.urlopen(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
-            data = error.read()
+            with error:
+                data = error.read()
             try:
                 problem = json.loads(data or b"{}")
             except json.JSONDecodeError:
@@ -142,7 +143,8 @@ class Client:
                     data = response.read()
                     return data if raw else json.loads(data) if data else None
             except urllib.error.HTTPError as error:
-                data = error.read()
+                with error:
+                    data = error.read()
                 if error.code >= 500 and attempt < retries:
                     time.sleep(0.1 * 2**attempt)
                     continue
