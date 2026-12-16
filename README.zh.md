@@ -124,3 +124,4 @@ B      GET  /state  ab205db07958a538     0  42
 - [运维指南](docs/OPERATIONS.zh.md)介绍节点维护、出站网络策略、凭据轮换和快照存储。
 - [节点恢复](docs/NODE_RECOVERY.zh.md)和[灾难恢复](docs/DISASTER_RECOVERY.md)记录了故障场景与恢复演练。
 - [开发指南](docs/DEVELOPMENT_STANDARDS.zh.md)介绍构建和测试流程。按指南安装检查工具后运行 `make verify`。
+- [产品化与技术路线图](docs/ROADMAP.zh.md)说明下一阶段建议优先验证的 Agent 评测场景和自托管试点条件。

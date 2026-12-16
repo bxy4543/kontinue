@@ -1,6 +1,6 @@
 # Kontinue 分阶段计划与进度账本
 
-> 本轮优先级见下方迭代路线。第 0 节起按日期保留历次设计与实测记录。[英文进度账本](./PLAN.md) · [架构](./ARCHITECTURE.zh.md) · [开发规范](./DEVELOPMENT_STANDARDS.zh.md)
+> 当前提案见[产品化与技术路线图](./ROADMAP.zh.md)。本页保留 12 月 3 日的旧计划及历次实测记录。下文的优先级、完成比例和待办均以记录日期为准。[英文进度账本](./PLAN.md) · [架构](./ARCHITECTURE.zh.md) · [开发规范](./DEVELOPMENT_STANDARDS.zh.md)
 
 ---
 

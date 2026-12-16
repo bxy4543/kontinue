@@ -1,6 +1,6 @@
 # Kontinue phased plan and progress ledger
 
-> The December 3 roadmap sets priorities for checkpoint replay, worker disk capacity, activation latency and the first Kubernetes pilot. The dated entries below preserve earlier decisions and measurements. [Current iteration roadmap (中文)](./PLAN.zh.md#2026-12-03-迭代路线) · [Architecture](./ARCHITECTURE.md) · [Development standards](./DEVELOPMENT_STANDARDS.md)
+> See the [product and engineering roadmap](./ROADMAP.md) for the current proposal. Priorities, completion estimates and open issues in this ledger reflect their original dates. [December 3 plan and earlier measurements (中文)](./PLAN.zh.md#2026-12-03-迭代路线) · [Architecture](./ARCHITECTURE.md) · [Development standards](./DEVELOPMENT_STANDARDS.md)
 
 ---
 

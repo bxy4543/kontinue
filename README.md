@@ -124,3 +124,4 @@ For cross-worker resume, match the CPU architecture, CPU profile and `runsc` ver
 - [Operations](docs/OPERATIONS.md) covers worker maintenance, network policy, credentials and snapshot storage.
 - [Node recovery](docs/NODE_RECOVERY.md) and [disaster recovery](docs/DISASTER_RECOVERY.md) describe failure cases and recovery drills.
 - [Development guide](docs/DEVELOPMENT_STANDARDS.md) covers builds and tests. Install the check tools there and run `make verify`.
+- [Product and engineering roadmap](docs/ROADMAP.md) proposes an agent evaluation workflow and acceptance criteria for a self-hosted pilot.
