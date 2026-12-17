@@ -14,7 +14,7 @@ import (
 func runArenaUsage(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("arena-usage", flag.ContinueOnError)
 	root := flags.String("root", "/var/lib/kontinue-arena", "existing worker arena root")
-	sample := flags.Int("sample", 0, "show up to N candidate paths, maximum 100")
+	sample := flags.Int("sample", 0, "show up to N candidate paths per class, maximum 100")
 	bytes := flags.Uint64("max-bytes", 0, "fail if allocated bytes exceed this nonzero limit")
 	inodes := flags.Uint64("max-inodes", 0, "fail if unique inode count exceeds this nonzero limit")
 	if err := flags.Parse(args); err != nil {

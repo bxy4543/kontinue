@@ -54,7 +54,7 @@ func (u *Usage) NextPage() string {
 }
 
 func (b Budget) Inspect(ctx context.Context, root, after string) (*Usage, error) {
-	report, err := inspectUsage(ctx, root, budgetPageBatch, after)
+	report, err := inspectUsage(ctx, root, budgetPageBatch, after, "")
 	if err != nil {
 		return nil, err
 	}

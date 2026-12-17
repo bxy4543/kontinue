@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
+	"github.com/kontinue-sh/kontinue/pkg/storage"
 )
 
 // Size counts distinct inodes, their allocated blocks and regular file lengths.
@@ -28,19 +29,26 @@ func (s *Size) add(info fs.FileInfo, stat *syscall.Stat_t) {
 	}
 }
 
-// Usage describes one walk of the worker Arena, including optional downloads.
+// Usage describes one walk of the worker Arena. Candidates are estimates,
+// never authorization to unlink files.
 type Usage struct {
-	Total           Size            `json:"total"`
-	Groups          map[string]Size `json:"groups"`
-	SharedLinks     uint64          `json:"duplicateLinks"`
-	SkippedMounts   uint64          `json:"skippedMounts"`
-	Busy            bool            `json:"busy"`
-	CacheCandidates Size            `json:"cacheCandidates"`
-	after           string
-	incomplete      bool
-	pages           []fs.FileInfo
-	Sample          []string `json:"sample,omitempty"`
-	OverBudget      bool     `json:"overBudget"`
+	Total              Size            `json:"total"`
+	Groups             map[string]Size `json:"groups"`
+	SharedLinks        uint64          `json:"duplicateLinks"`
+	SkippedMounts      uint64          `json:"skippedMounts"`
+	Busy               bool            `json:"busy"`
+	CacheCandidates    Size            `json:"cacheCandidates"`
+	Sample             []string        `json:"sample,omitempty"`
+	CaptureCandidates  Size            `json:"captureCandidates"`
+	CaptureSample      []string        `json:"captureSample,omitempty"`
+	EmptyCaptureShards uint64          `json:"emptyCaptureShards"`
+	OverBudget         bool            `json:"overBudget"`
+
+	after       string
+	incomplete  bool
+	pages       []fs.FileInfo
+	captured    []fs.FileInfo
+	emptyShards []fs.FileInfo
 }
 
 func category(name string) string {
@@ -76,10 +84,10 @@ func downloadedPage(name string) bool {
 
 // InspectUsage stays on the Arena device. It never enters virtual page mounts.
 func InspectUsage(ctx context.Context, dir string, sample int) (*Usage, error) {
-	return inspectUsage(ctx, dir, sample, "")
+	return inspectUsage(ctx, dir, sample, "", "")
 }
 
-func inspectUsage(ctx context.Context, dir string, sample int, after string) (*Usage, error) {
+func inspectUsage(ctx context.Context, dir string, sample int, after, afterCapture string) (*Usage, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open arena root: %w", err)
@@ -93,6 +101,18 @@ func inspectUsage(ctx context.Context, dir string, sample int, after string) (*U
 	}
 	report := &Usage{after: after, Groups: make(map[string]Size)}
 	links := make(map[[2]uint64]bool)
+	// WalkDir visits children immediately after their parent. Remember only
+	// the last canonical shard to identify empty ones without extra reads.
+	var shard fs.FileInfo
+	finishShard := func(next string) {
+		if shard != nil && !strings.HasPrefix(next, "cas/cas/chunks/"+shard.Name()+"/") {
+			report.EmptyCaptureShards++
+			if len(report.emptyShards) < sample {
+				report.emptyShards = append(report.emptyShards, shard)
+			}
+		}
+		shard = nil
+	}
 	var device uint64
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
@@ -129,6 +149,10 @@ func inspectUsage(ctx context.Context, dir string, sample int, after string) (*U
 			}
 			return nil
 		}
+		finishShard(name)
+		if entry.IsDir() && name == "cas/cas/chunks/"+info.Name() && len(info.Name()) == 4 && strings.Trim(info.Name(), "0123456789abcdef") == "" {
+			shard = info
+		}
 		if !entry.IsDir() && stat.Nlink > 1 {
 			key := [2]uint64{uint64(stat.Dev), stat.Ino}
 			if links[key] {
@@ -141,7 +165,20 @@ func inspectUsage(ctx context.Context, dir string, sample int, after string) (*U
 		size := report.Groups[kind]
 		size.add(info, stat)
 		report.Groups[kind] = size
-		if kind == "downloadedPages" && info.Mode().IsRegular() && stat.Nlink == 1 && info.Size() > 0 && info.Size() <= protocol.DefaultChunkSize && downloadedPage(name) {
+		if !info.Mode().IsRegular() || stat.Nlink != 1 || info.Size() <= 0 || info.Size() > protocol.DefaultChunkSize {
+			return nil
+		}
+		if kind == "capturedChunks" {
+			hash, ok := strings.CutSuffix(info.Name(), ".bin")
+			if ok && protocol.ValidChunkHash(hash) && name == "cas/"+storage.ChunkKey(hash) {
+				report.CaptureCandidates.add(info, stat)
+				if name > afterCapture && len(report.captured) < sample {
+					report.captured = append(report.captured, info)
+					report.CaptureSample = append(report.CaptureSample, name)
+				}
+			}
+		}
+		if kind == "downloadedPages" && downloadedPage(name) {
 			report.CacheCandidates.add(info, stat)
 			if name > after && len(report.Sample) < sample {
 				report.Sample = append(report.Sample, name)
@@ -153,9 +190,15 @@ func inspectUsage(ctx context.Context, dir string, sample int, after string) (*U
 	if err != nil {
 		return nil, fmt.Errorf("scan arena: %w", err)
 	}
+	finishShard("")
 	// An active or incomplete claim can refer to pages absent from published
 	// manifests. Withhold the entire estimate while the node is in use.
 	if report.Busy || report.SkippedMounts != 0 {
+		report.emptyShards = nil
+		report.EmptyCaptureShards = 0
+		report.CaptureCandidates = Size{}
+		report.captured = nil
+		report.CaptureSample = nil
 		report.CacheCandidates = Size{}
 		report.Sample = nil
 		report.pages = nil

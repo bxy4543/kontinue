@@ -47,6 +47,9 @@ func TestArenaUsageReadOnlyBudget(t *testing.T) {
 	if report.Busy || !report.OverBudget || report.CacheCandidates.Inodes != 1 || len(report.Sample) != 1 || report.Sample[0] != page {
 		t.Fatalf("unsafe candidate set: %+v", report)
 	}
+	if report.CaptureCandidates.Inodes != 1 || len(report.CaptureSample) != 1 || report.CaptureSample[0] != "cas/cas/chunks/aaaa/"+strings.Repeat("a", 64)+".bin" {
+		t.Fatalf("unsafe capture candidates: %+v", report)
+	}
 	if bytes.Contains(out.Bytes(), []byte("private fixture")) {
 		t.Fatal("inventory disclosed file contents")
 	}
@@ -70,7 +73,7 @@ func TestArenaUsageReadOnlyBudget(t *testing.T) {
 	if err := runArenaUsage(t.Context(), []string{"--root", root}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), page) {
+	if strings.Contains(out.String(), page) || strings.Contains(out.String(), "cas/cas/chunks/") {
 		t.Fatal("candidate paths require an explicit sample limit")
 	}
 }
@@ -86,7 +89,7 @@ func TestArenaUsageProtectsClaimsViewsAndCaptures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !report.Busy || report.CacheCandidates.Inodes != 0 || len(report.Sample) != 0 {
+			if !report.Busy || report.CacheCandidates.Inodes != 0 || len(report.Sample) != 0 || report.CaptureCandidates.Inodes != 0 || len(report.CaptureSample) != 0 {
 				t.Fatalf("busy node supplied candidates: %+v", report)
 			}
 		})
