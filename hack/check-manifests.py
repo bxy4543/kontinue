@@ -47,6 +47,19 @@ def main():
         subprocess.run(["helm", "lint", "--strict", *args], check=True)
         rendered = subprocess.check_output(["helm", "template", "verify", *args])
         check_resources(rendered)
+        for key, flag, value in (
+            ("arenaMaxBytes", "arena-max-bytes", 10737418240),
+            ("arenaMaxInodes", "arena-max-inodes", 100000),
+        ):
+            if rendered.count(f"--{flag}=0".encode()) != 1:
+                raise ValueError(f"missing worker default for {flag}")
+            command = ["helm", "template", "verify", *args, "--set"]
+            custom = subprocess.check_output([*command, f"worker.{key}={value}"])
+            if custom.count(f"--{flag}={value}".encode()) != 1:
+                raise ValueError(f"incorrect worker value for {flag}")
+            invalid = subprocess.run([*command, f"worker.{key}=-1"], capture_output=True)
+            if invalid.returncode == 0 or key.encode() not in invalid.stderr:
+                raise ValueError(f"expected rejection for negative worker.{key}")
 
 
 if __name__ == "__main__":

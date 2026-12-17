@@ -12,6 +12,36 @@ Cordon a worker with `kubectl cordon <node>` to stop new sandbox assignments and
 
 Fresh placement reads the Kubernetes Node and requires Ready status, no deletion timestamp and compatible scheduling taints. The bundled Carrier tolerates `dedicated=kontinue-sandbox:NoSchedule`. If all workers are unavailable, the API returns HTTP 503 and its reconciler retries pending creations.
 
+### Inspect worker Arena usage
+
+Run the matching `ktctl arena-usage` binary on the worker. This read-only scan expects real `cas` and `views` directories under the local root, which defaults to `/var/lib/kontinue-arena`. Adjust the example limits to the worker's storage budget.
+
+```sh
+ktctl arena-usage --root /var/lib/kontinue-arena --max-bytes 10737418240 --max-inodes 100000 --sample 5
+```
+
+The JSON groups downloaded pages, captured chunks, snapshots, views, raw captures, ownership claims, release records, base images and other entries. Each group has allocated bytes, logical bytes for regular files and inode counts including directories. The walk skips symlink targets and counts hard-linked files in the first group encountered. When `skippedMounts` is nonzero, totals exclude those other devices. Files can change during a walk. Retry traversal errors when the worker is idle.
+
+Exceeding either nonzero limit prints `overBudget: true` in the report and exits nonzero. Both limits default to disabled. Only single-link downloaded pages with canonical names and valid sizes contribute to `cacheCandidates`. Views, pending claims, raw captures or skipped mounts suppress the estimate. `--sample` lists up to 100 relative paths and defaults to zero. The estimate cannot establish remote availability. Never delete files based on this list. The command leaves storage and scheduling unchanged.
+
+### Pause new placement at an Arena watermark
+
+Measure representative usage first and leave room for concurrent writes, checkpoint publication, logs and other processes on the worker. Configure `--arena-max-bytes` and `--arena-max-inodes` on `kontinued` or use the Helm example below. Each limit defaults to zero, which disables it independently. Enabled budgets require the default `/var/lib/kontinue-arena/cas` and `/var/lib/kontinue-arena/views` paths. Set the flags only on the worker daemon.
+
+```yaml
+worker:
+  arenaMaxBytes: 10737418240
+  arenaMaxInodes: 100000
+```
+
+A worker scans every 15 seconds. It reports `arenaPressure=true` in its five-second heartbeat when either enabled limit is exceeded, before the first sample, after a scan failure or when a valid measurement is more than 45 seconds old. The scan excludes virtual mounts under views. Other devices make the scan incomplete and pause placement. This is admission control. Sampling lag and concurrent work already in progress can push actual usage above the limit.
+
+- Placement selects other compatible workers. Speculative Carrier refill, prepared guest builds and prewarm broadcasts pause on pressured workers. The runtime catalog rechecks pressure when reserving a slot or recording a cold request. With no capacity, the API returns HTTP 503 and `capacity_unavailable`. Retry with the same idempotency key. Existing reservations, submitted dedicated Pods, commands, checkpoints and cleanup can proceed.
+- While over budget and free of views, claims, raw captures and skipped mounts, the worker checks up to 16 downloaded pages per sweep. It reads each remote object, verifies its length and BLAKE3 digest, confirms durability and rescans local usage. It rechecks file identity and link count under the cache writer lock. Missing or corrupt remote copies leave local pages intact. Later sweeps move on to other pages. On restart the worker measures what remains.
+- This path preserves captured chunks, snapshots, receipts, base images and unknown files. Existing low-space filesystem eviction runs separately. For persistent pressure, inspect usage and remote storage, then expand capacity or move workloads as needed. Placement resumes automatically after an in-budget sample and heartbeat.
+
+**Drill on 2026-12-17.** The dedicated two-worker arm64 Kind deployment used 1 GiB and 60,000 inodes per worker. One pressured worker redirected placement to its peer. With both over budget, a new request returned 503. Both existing guests executed commands and create replays returned the same executions. After releasing space, the refused request succeeded with the same key. A separate MinIO interruption preserved all twenty 2 MiB downloads under pressure. Once connectivity returned, the worker reclaimed 16 pages. Restarting its `kontinued` reclaimed the remaining four and reopened admission. Byte and inode counts for captures, snapshots and release records remained unchanged.
+
 ## Carrier egress on Kubernetes
 
 The Kubernetes manifests mount the `kontinue-carrier-egress` ConfigMap on the workers and deny new outbound connections by default. Customize its `policy.json` before deploying. To use another ConfigMap, mount the directory and set `KONTINUE_EGRESS_POLICY_FILE` or `--egress-policy-file` on every worker. To permit a service, specify its destination network, protocol and ports. For example, this policy permits HTTPS to one address.

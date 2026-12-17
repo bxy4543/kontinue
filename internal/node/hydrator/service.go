@@ -61,6 +61,7 @@ type activeSlotState struct {
 }
 
 type ServiceConfig struct {
+	ArenaPressure          func() bool
 	PreparedSnapshotID     string
 	PreparedManifestDigest string
 	PreparedGuests         int
@@ -150,6 +151,9 @@ func (s *Service) ActiveCount() int {
 }
 
 func (s *Service) PrewarmTemplate(ctx context.Context, req *protocol.PrewarmTemplateRequest) (*protocol.PrewarmTemplateResponse, error) {
+	if s.cfg.ArenaPressure != nil && s.cfg.ArenaPressure() {
+		return nil, status.Error(codes.ResourceExhausted, "worker arena cannot admit prewarming")
+	}
 	mf, err := s.cfg.Arena.ResolvePublishedManifest(ctx, req.SnapshotID, req.ManifestDigest)
 	if err != nil {
 		return nil, err

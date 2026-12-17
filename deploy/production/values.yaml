@@ -40,6 +40,8 @@ gateway:
   resources:
     requests: {cpu: 100m, memory: 64Mi}
 worker:
+  arenaMaxBytes: 0
+  arenaMaxInodes: 0
   serviceAccountName: default
   rpcIdentityDirectory: /etc/kontinue/worker-rpc
   pageServerResources:

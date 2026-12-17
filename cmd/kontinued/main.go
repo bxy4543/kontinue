@@ -70,7 +70,14 @@ func main() {
 		casURL        = config.EnvString(flag.CommandLine, "cas-url", "S3/MinIO HTTP base URL (empty uses local FS CAS)", "CAS_HTTP_URL")
 		localCASRoot  = flag.String("local-cas-fallback", "/var/lib/kontinue-arena/remote-cas", "Fallback shared CAS directory")
 	)
+	var limits arena.Budget
+	flag.Uint64Var(&limits.MaxBytes, "arena-max-bytes", 0, "Worker Arena allocated byte watermark (zero disables)")
+	flag.Uint64Var(&limits.MaxInodes, "arena-max-inodes", 0, "Worker Arena inode watermark (zero disables)")
 	flag.Parse()
+	if err := limits.ValidateLayout(arenaRoot, *l2Dir, *viewsDir); err != nil || (*pageServer && limits.Enabled()) {
+		slog.Error("arena budgets require the worker daemon and default cas and views paths")
+		os.Exit(1)
+	}
 	if *preparedGuests < 0 || (*preparedGuests > 0 && (!protocol.ValidSnapshotID(*preparedSnapshot) || !protocol.ValidChunkHash(*preparedDigest) || *egressFile == "")) {
 		slog.Error("prepared guests require a published snapshot ID, its digest and an egress policy file")
 		os.Exit(1)
@@ -196,6 +203,8 @@ func main() {
 		}
 	}()
 	go maintainCheckpointStorage(ctx, arenaMgr, scratch)
+	capacity := &arenaMonitor{limits: limits, root: arenaRoot, backend: casBackend}
+	go capacity.run(ctx)
 
 	criConn, err := grpc.NewClient("unix://"+*criSock, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -245,7 +254,7 @@ func main() {
 		EgressPolicy:    policy,
 		RunscStateRoot:  "/run/kontinue/runsc",
 		BundlesDir:      "/var/lib/kontinue-arena/bundles",
-		BaseRootfsCache: "/var/lib/kontinue-arena/base-rootfs",
+		BaseRootfsCache: filepath.Join(arenaRoot, "base-rootfs"),
 		VolumeRootDir:   *volumeRoot,
 	})
 	runscVersion, err := driver.RunscVersion(ctx)
@@ -260,6 +269,7 @@ func main() {
 	}
 	svc := hydrator.NewService(hydrator.ServiceConfig{
 		ActivationConcurrency:  *activationConcurrency,
+		ArenaPressure:          capacity.pressure,
 		PreparedGuests:         *preparedGuests,
 		PreparedSnapshotID:     *preparedSnapshot,
 		PreparedManifestDigest: *preparedDigest,
@@ -353,6 +363,7 @@ func main() {
 			}
 			if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
 				ActivationConcurrency: *activationConcurrency,
+				ArenaPressure:         capacity.pressure(),
 
 				RemoteMemoryRestore: pagerErr == nil,
 				VolumeStoreID:       availableVolumeStore,

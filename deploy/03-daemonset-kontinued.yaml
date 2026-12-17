@@ -40,6 +40,8 @@ spec:
             - "--grpc-listen=:9090"
             - "--node-rpc-insecure=true"
             - "--http-listen=:8082"
+            - "--arena-max-bytes=0"
+            - "--arena-max-inodes=0"
           securityContext:
             privileged: true
           env:

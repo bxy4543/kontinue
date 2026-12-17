@@ -168,6 +168,9 @@ func (p *preparedGuestPool) run(ctx context.Context) {
 			continue
 		}
 		p.reap(ctx)
+		if pressure := p.service.cfg.ArenaPressure; pressure != nil && pressure() {
+			continue
+		}
 		p.mu.Lock()
 		count := min(p.limit-len(p.ready)-len(p.working), preparedBuildLimit-len(p.working))
 		p.mu.Unlock()

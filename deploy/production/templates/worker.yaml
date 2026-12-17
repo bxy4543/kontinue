@@ -45,6 +45,8 @@ spec:
             - {{ printf "--prepared-manifest-digest=%s" (required "prepared guests require worker.preparedGuests.manifestDigest" .manifestDigest) | quote }}
             {{- end }}
             {{- end }}
+            - {{ printf "--arena-max-bytes=%d" (int64 .Values.worker.arenaMaxBytes) | quote }}
+            - {{ printf "--arena-max-inodes=%d" (int64 .Values.worker.arenaMaxInodes) | quote }}
             - --arenafs-socket=/run/kontinue/arenafs/pages.sock
             - --egress-policy-file=/etc/kontinue/egress/policy.json
             - {{ printf "--volume-root-dir=%s" .Values.worker.sharedVolumeRoot | quote }}
