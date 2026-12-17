@@ -25,6 +25,11 @@ func main() {
 		os.Exit(1)
 	}
 	switch os.Args[1] {
+	case "arena-usage":
+		if err := runArenaUsage(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "verify-snapshots":
 		if err := runVerifySnapshots(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -52,6 +57,7 @@ Usage:
   ktctl sandbox [create|list|suspend|resume|connect|fork|snapshot|file-url|exec] ...
   ktctl template [create|list|get|rebuild|builds|logs|tag|delete] ...
   ktctl dashboard [--api url]
+  ktctl arena-usage [--root path] [--max-bytes N] [--max-inodes N] [--sample N]
   ktctl verify-snapshots [--concurrency 4]
 `)
 }
