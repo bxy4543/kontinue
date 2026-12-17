@@ -114,6 +114,10 @@ type fixtureRPC struct {
 	protocol.NodeArenaP2PServer
 }
 
+func (fixtureRPC) ReviewCapturedChunks(context.Context, *protocol.CaptureReview) (*protocol.CaptureReviewResponse, error) {
+	return &protocol.CaptureReviewResponse{}, nil
+}
+
 func (fixtureRPC) CheckLocalRestore(context.Context, *protocol.CheckLocalRestoreRequest) (*protocol.CheckLocalRestoreResponse, error) {
 	return &protocol.CheckLocalRestoreResponse{}, nil
 }
@@ -173,6 +177,9 @@ func TestMutualTLSAndNodeRPCRoles(t *testing.T) {
 			conn := dial(creds)
 			control := protocol.NewNodeControlClient(conn)
 			peerRPC := protocol.NewNodeArenaP2PClient(conn)
+			if _, err := control.ReviewCapturedChunks(ctx, &protocol.CaptureReview{}); status.Code(err) != tc.control {
+				t.Fatalf("capture review: %v", err)
+			}
 			if _, err := control.CheckLocalRestore(ctx, &protocol.CheckLocalRestoreRequest{}); status.Code(err) != tc.control {
 				t.Fatalf("control: %v", err)
 			}

@@ -603,3 +603,20 @@ func TestCheckpointThawsSourceOnUnstagedFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestCaptureReviewRequiresCurrentWorkerProposal(t *testing.T) {
+	worker := &Service{cfg: ServiceConfig{Arena: &arena.Manager{}}}
+	if _, err := worker.ReviewCapturedChunks(t.Context(), &protocol.CaptureReview{ID: "bad"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatal("malformed review", err)
+	}
+	review := &protocol.CaptureReview{ID: strings.Repeat("a", 64), Hashes: []string{strings.Repeat("b", 64)}}
+	reply, err := worker.ReviewCapturedChunks(t.Context(), review)
+	if err != nil || reply.Accepted {
+		t.Fatal("unsolicited review", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := worker.ReviewCapturedChunks(ctx, review); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled review", err)
+	}
+}

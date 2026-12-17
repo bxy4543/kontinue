@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
@@ -14,10 +16,38 @@ func (s *Server) collectSnapshots(ctx context.Context) error {
 	if s.cfg.CAS == nil {
 		return nil
 	}
-	candidates, err := s.cfg.Meta.ListGCandidateSnapshots(ctx)
-	if err != nil || len(candidates) == 0 {
+	// Workers ask only for locally verified chunks whose remote GET returned
+	// not found. Reuse the same authoritative mark as remote collection.
+	var reviews []protocol.NodeHeartbeat
+	if s.cfg.Catalog != nil {
+		nodes, err := s.cfg.Catalog.ListHealthyNodes(ctx)
+		if err == nil {
+			for _, node := range nodes {
+				if node.ArenaPressure && node.CaptureReview.Valid() && len(node.CaptureReview.Hashes) > 0 {
+					reviews = append(reviews, node)
+				}
+			}
+		}
+	}
+	if len(reviews) == 0 {
+		candidates, err := s.cfg.Meta.ListGCandidateSnapshots(ctx)
+		if err != nil || len(candidates) == 0 {
+			return err
+		}
+	}
+	live := map[string]bool{}
+	if err := s.markAndCollect(ctx, live, len(reviews) > 0); err != nil {
 		return err
 	}
+	// No snapshot lock during node RPCs. A new capture on the origin
+	// invalidates its proposal before it can reuse a content-addressed inode.
+	if len(reviews) > 0 {
+		s.deliverCaptureReviews(ctx, reviews, live)
+	}
+	return nil
+}
+
+func (s *Server) markAndCollect(ctx context.Context, live map[string]bool, review bool) error {
 	release, err := s.cfg.Meta.LockSnapshotSet(ctx, true)
 	if err != nil {
 		return err
@@ -29,8 +59,8 @@ func (s *Server) collectSnapshots(ctx context.Context) error {
 		return fmt.Errorf("snapshot %s awaits publication", pending)
 	}
 	// A publisher may have added references while the collector waited.
-	candidates, err = s.cfg.Meta.ListGCandidateSnapshots(ctx)
-	if err != nil || len(candidates) == 0 {
+	candidates, err := s.cfg.Meta.ListGCandidateSnapshots(ctx)
+	if err != nil || (len(candidates) == 0 && !review) {
 		return err
 	}
 	doomed := make(map[string]bool, len(candidates))
@@ -41,7 +71,6 @@ func (s *Server) collectSnapshots(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	live := map[string]bool{}
 	for _, snap := range remaining {
 		if doomed[snap.SnapshotID] {
 			continue
@@ -82,7 +111,7 @@ func (s *Server) collectSnapshots(ctx context.Context) error {
 			return err
 		}
 	}
-	if local, ok := s.cfg.CAS.(*storage.LocalFSBackend); ok {
+	if local, ok := s.cfg.CAS.(*storage.LocalFSBackend); ok && len(candidates) > 0 {
 		hashes, err := local.ListLocalChunkHashes()
 		if err != nil {
 			return err
@@ -110,4 +139,34 @@ func (s *Server) gcManifest(ctx context.Context, snap store.SnapshotRecord) (*pr
 		return nil, err
 	}
 	return mf, nil
+}
+
+// A delivery failure leaves the worker's files intact. Heartbeats repeat the
+// proposal until accepted, invalidated or expired. Bound the whole fan-out.
+func (s *Server) deliverCaptureReviews(ctx context.Context, nodes []protocol.NodeHeartbeat, live map[string]bool) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	slots := make(chan struct{}, 8)
+	for _, node := range nodes {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			reply := protocol.CaptureReview{ID: node.CaptureReview.ID}
+			for _, hash := range node.CaptureReview.Hashes {
+				if !live[hash] {
+					reply.Hashes = append(reply.Hashes, hash)
+				}
+			}
+			worker, err := s.nodeClient(ctx, node.NodeID, node.GRPCAddr)
+			if err == nil {
+				_, _ = worker.ReviewCapturedChunks(ctx, &reply)
+			}
+		})
+	}
 }

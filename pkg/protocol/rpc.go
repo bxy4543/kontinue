@@ -62,8 +62,9 @@ type RouteRecord struct {
 
 // NodeHeartbeat is published periodically by kontinued into Redis for Best-of-K placement.
 type NodeHeartbeat struct {
-	ArenaPressure         bool `json:"arenaPressure"`
-	ActivationConcurrency int  `json:"activationConcurrency,omitempty"`
+	CaptureReview         *CaptureReview `json:"captureReview,omitempty"`
+	ArenaPressure         bool           `json:"arenaPressure"`
+	ActivationConcurrency int            `json:"activationConcurrency,omitempty"`
 
 	RemoteMemoryRestore bool                     `json:"remoteMemoryRestore"`
 	VolumeStoreID       string                   `json:"volumeStoreId,omitempty"`
@@ -103,6 +104,10 @@ func (r *CaptureReview) Valid() bool {
 		seen[hash] = true
 	}
 	return true
+}
+
+type CaptureReviewResponse struct {
+	Accepted bool `json:"accepted"`
 }
 
 // --- NodeControlService RPC messages (apiserver / cri-shim -> kontinued) ---
@@ -243,6 +248,7 @@ type CheckLocalRestoreResponse struct {
 }
 
 type NodeControlServer interface {
+	ReviewCapturedChunks(context.Context, *CaptureReview) (*CaptureReviewResponse, error)
 	CheckLocalRestore(context.Context, *CheckLocalRestoreRequest) (*CheckLocalRestoreResponse, error)
 	PrepareCheckpoint(context.Context, *PrepareCheckpointRequest) (*PrepareCheckpointResponse, error)
 	ExecuteCheckpoint(context.Context, *ExecuteCheckpointRequest) (*ExecuteCheckpointResponse, error)
@@ -273,6 +279,10 @@ var NodeControlServiceDesc = grpc.ServiceDesc{
 	ServiceName: "kontinue.node.v1.NodeControlService",
 	HandlerType: (*NodeControlServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ReviewCapturedChunks",
+			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/ReviewCapturedChunks", NodeControlServer.ReviewCapturedChunks),
+		},
 		{
 			MethodName: "CheckLocalRestore",
 			Handler:    unaryMethod("/kontinue.node.v1.NodeControlService/CheckLocalRestore", NodeControlServer.CheckLocalRestore),
@@ -329,6 +339,10 @@ func invokeJSON[Req any, Resp any](ctx context.Context, cc grpc.ClientConnInterf
 		return nil, err
 	}
 	return out, nil
+}
+
+func (c *NodeControlClient) ReviewCapturedChunks(ctx context.Context, req *CaptureReview, opts ...grpc.CallOption) (*CaptureReviewResponse, error) {
+	return invokeJSON[CaptureReview, CaptureReviewResponse](ctx, c.cc, "/kontinue.node.v1.NodeControlService/ReviewCapturedChunks", req, opts...)
 }
 
 func (c *NodeControlClient) CheckLocalRestore(ctx context.Context, req *CheckLocalRestoreRequest, opts ...grpc.CallOption) (*CheckLocalRestoreResponse, error) {

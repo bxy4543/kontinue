@@ -150,6 +150,17 @@ func (s *Service) ActiveCount() int {
 	return len(s.activeSlots)
 }
 
+func (s *Service) ReviewCapturedChunks(ctx context.Context, req *protocol.CaptureReview) (*protocol.CaptureReviewResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !req.Valid() {
+		return nil, status.Error(codes.InvalidArgument, "invalid capture review")
+	}
+	accepted := s.cfg.Arena != nil && s.cfg.Arena.AcceptCaptureReview(req)
+	return &protocol.CaptureReviewResponse{Accepted: accepted}, nil
+}
+
 func (s *Service) PrewarmTemplate(ctx context.Context, req *protocol.PrewarmTemplateRequest) (*protocol.PrewarmTemplateResponse, error) {
 	if s.cfg.ArenaPressure != nil && s.cfg.ArenaPressure() {
 		return nil, status.Error(codes.ResourceExhausted, "worker arena cannot admit prewarming")

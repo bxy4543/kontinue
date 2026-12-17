@@ -18,6 +18,7 @@ const budgetInterval = 15 * time.Second
 // One sampler owns the slow walk and optional remote I/O. Heartbeats, lease
 // recovery and active sandboxes must not wait for storage to respond.
 type arenaMonitor struct {
+	manager       *arena.Manager
 	after         string // owned by the single sampler
 	limits        arena.Budget
 	root          string
@@ -54,6 +55,11 @@ func (m *arenaMonitor) sample(ctx context.Context) (report *arena.Usage, removed
 	m.admittedUntil.Store(nil)
 	m.after = report.NextPage()
 	removed, err = m.limits.ReclaimDownloads(ctx, m.root, m.backend, report)
+	// Download eviction is cheaper. A missing download must not starve
+	// captured chunks whose publication or retirement can be established.
+	if removed == 0 && m.manager != nil && (report.CaptureCandidates.Inodes > 0 || report.EmptyCaptureShards > 0) && (err == nil || errors.Is(err, storage.ErrObjectNotFound) || errors.Is(err, storage.ErrBlobIntegrity)) {
+		removed, err = m.manager.ReclaimCaptured(ctx, m.limits, m.root)
+	}
 	if err == nil && removed > 0 {
 		report, err = m.limits.Inspect(ctx, m.root, m.after)
 	}
@@ -77,10 +83,10 @@ func (m *arenaMonitor) run(ctx context.Context) {
 		}
 		if err != nil {
 			// Storage errors can include signed URLs. Keep the cause private.
-			slog.Warn("arena budget check failed, new placements paused", "removed_pages", removed)
+			slog.Warn("arena budget check failed, new placements paused", "removed_entries", removed)
 		} else if previous != blocked || removed > 0 {
 			slog.Info("arena budget check", "pressure", blocked, "allocated_bytes", report.Total.Allocated,
-				"inodes", report.Total.Inodes, "removed_pages", removed)
+				"inodes", report.Total.Inodes, "removed_entries", removed)
 		}
 		previous = blocked
 		select {

@@ -203,7 +203,7 @@ func main() {
 		}
 	}()
 	go maintainCheckpointStorage(ctx, arenaMgr, scratch)
-	capacity := &arenaMonitor{limits: limits, root: arenaRoot, backend: casBackend}
+	capacity := &arenaMonitor{limits: limits, root: arenaRoot, backend: casBackend, manager: arenaMgr}
 	go capacity.run(ctx)
 
 	criConn, err := grpc.NewClient("unix://"+*criSock, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -364,6 +364,7 @@ func main() {
 			if err := catalog.UpsertNodeHeartbeat(ctx, protocol.NodeHeartbeat{
 				ActivationConcurrency: *activationConcurrency,
 				ArenaPressure:         capacity.pressure(),
+				CaptureReview:         arenaMgr.CaptureReview(),
 
 				RemoteMemoryRestore: pagerErr == nil,
 				VolumeStoreID:       availableVolumeStore,

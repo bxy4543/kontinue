@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/kontinue-sh/kontinue/internal/storetest"
-
 	"github.com/kontinue-sh/kontinue/internal/store"
+	"github.com/kontinue-sh/kontinue/internal/storetest"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/kontinue-sh/kontinue/pkg/storage"
+	"google.golang.org/grpc"
 	"lukechampine.com/blake3"
 )
 
@@ -37,6 +38,16 @@ func (c *unreliableCAS) DeleteBlob(ctx context.Context, key string) error {
 	return c.LocalFSBackend.DeleteBlob(ctx, key)
 }
 
+type reviewNode struct {
+	protocol.NodeControlServer
+	replies chan *protocol.CaptureReview
+}
+
+func (n *reviewNode) ReviewCapturedChunks(_ context.Context, r *protocol.CaptureReview) (*protocol.CaptureReviewResponse, error) {
+	n.replies <- r
+	return &protocol.CaptureReviewResponse{Accepted: true}, nil
+}
+
 func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 	ctx := context.Background()
 	backend, err := storage.NewLocalFSBackend(t.TempDir())
@@ -46,6 +57,7 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 	cas := &unreliableCAS{LocalFSBackend: backend}
 	meta := store.NewMemoryMetadataStore()
 	server := NewServer(ServerConfig{Meta: meta, Catalog: store.NewMemoryRuntimeCatalog(), CAS: cas})
+	defer server.Close()
 	hash := func(data string) string { return fmt.Sprintf("%x", blake3.Sum256([]byte(data))) }
 	save := func(id string, doomed bool, pages ...string) {
 		t.Helper()
@@ -182,6 +194,58 @@ func TestSnapshotGCRetriesWithoutDeletingSharedPages(t *testing.T) {
 	if _, err := meta.GetSnapshot(ctx, "old"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("candidate remains: %v", err)
 	}
+	// With no remote GC candidates left, local orphans still need a complete
+	// global mark. A live reference must survive even if its remote copy is lost.
+	t.Run("CaptureReview", func(t *testing.T) {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := &reviewNode{replies: make(chan *protocol.CaptureReview, 4)}
+		worker := grpc.NewServer()
+		protocol.RegisterNodeControlServer(worker, node)
+		go func() { _ = worker.Serve(lis) }()
+		defer worker.Stop()
+		if err := cas.DeleteBlob(ctx, storage.ChunkKey(hash("s"))); err != nil {
+			t.Fatal(err)
+		}
+		proposal := &protocol.CaptureReview{ID: hash("proposal"), Hashes: []string{hash("s"), hash("u"), hash("p")}}
+		hb := protocol.NodeHeartbeat{NodeID: "worker", GRPCAddr: lis.Addr().String(), CaptureReview: proposal}
+		publish := func() {
+			t.Helper()
+			if err := server.cfg.Catalog.UpsertNodeHeartbeat(ctx, hb, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+		}
+		publish()
+		if err := server.collectSnapshots(ctx); err != nil || len(node.replies) != 0 {
+			t.Fatal("review without pressure", err)
+		}
+		hb.ArenaPressure = true
+		publish()
+		cas.unreadable = "active"
+		if err := server.collectSnapshots(ctx); err == nil || len(node.replies) != 0 {
+			t.Fatal("approved incomplete mark")
+		}
+		cas.unreadable = ""
+		if err := server.collectSnapshots(ctx); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case reply := <-node.replies:
+			if reply.ID != proposal.ID || len(reply.Hashes) != 1 || reply.Hashes[0] != hash("u") {
+				t.Fatal("live hash approved or orphan withheld")
+			}
+		default:
+			t.Fatal("worker did not receive approval")
+		}
+		if err := meta.CreateSandbox(ctx, &store.SandboxRecord{TenantID: "local", SandboxID: "pending-review", State: store.SandboxStateSuspending, PendingSnapshotID: "upload"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := server.collectSnapshots(ctx); err == nil || len(node.replies) != 0 {
+			t.Fatal("approved during upload")
+		}
+	})
 }
 
 func TestDeleteSupersedesInterruptedSnapshotIntents(t *testing.T) {
