@@ -82,6 +82,29 @@ type NodeHeartbeat struct {
 	UpdatedAt           time.Time                `json:"updatedAt"`
 }
 
+const CaptureReviewLimit = 16
+
+// CaptureReview names a short-lived worker proposal. The API returns only
+// the subset proven unreachable by a complete snapshot mark, possibly empty.
+type CaptureReview struct {
+	ID     string   `json:"id"`
+	Hashes []string `json:"hashes"`
+}
+
+func (r *CaptureReview) Valid() bool {
+	if r == nil || !ValidChunkHash(r.ID) || len(r.Hashes) > CaptureReviewLimit {
+		return false
+	}
+	seen := make(map[string]bool, len(r.Hashes))
+	for _, hash := range r.Hashes {
+		if !ValidChunkHash(hash) || seen[hash] {
+			return false
+		}
+		seen[hash] = true
+	}
+	return true
+}
+
 // --- NodeControlService RPC messages (apiserver / cri-shim -> kontinued) ---
 
 type PrepareCheckpointRequest struct {

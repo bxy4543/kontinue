@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/kontinue-sh/kontinue/internal/durablefs"
+	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"github.com/kontinue-sh/kontinue/pkg/storage"
 	"golang.org/x/sys/unix"
 )
@@ -42,7 +43,7 @@ func (b Budget) ValidateLayout(root, cas, views string) error {
 // Limit the remote read cost to 16 pages per sweep. A second walk after
 // verification checks for newly active owners and avoids over-eviction when
 // concurrent cleanup already put the worker below the configured limits.
-const budgetPageBatch = 16
+const budgetPageBatch = protocol.CaptureReviewLimit
 
 // NextPage advances the bounded scan past unavailable remote objects. The
 // cursor is only a scheduling hint and can safely be lost on restart.
@@ -54,7 +55,11 @@ func (u *Usage) NextPage() string {
 }
 
 func (b Budget) Inspect(ctx context.Context, root, after string) (*Usage, error) {
-	report, err := inspectUsage(ctx, root, budgetPageBatch, after, "")
+	return b.inspect(ctx, root, after, "")
+}
+
+func (b Budget) inspect(ctx context.Context, root, after, captureAfter string) (*Usage, error) {
+	report, err := inspectUsage(ctx, root, budgetPageBatch, after, captureAfter)
 	if err != nil {
 		return nil, err
 	}
@@ -81,29 +86,15 @@ func (b Budget) ReclaimDownloads(ctx context.Context, root string, remote storag
 		}
 		name := before.Sample[i]
 		hash := strings.TrimSuffix(filepath.Base(name), ".bin")
-		key := storage.ChunkKey(hash)
-		reader, err := storage.OpenBlob(ctx, remote, key)
-		if errors.Is(err, storage.ErrObjectNotFound) {
-			unavailable = err
-			continue
-		}
-		if err != nil {
-			return 0, fmt.Errorf("open remote page: %w", err)
-		}
-		blob := checkpointBlob{key: key, hash: hash, size: info.Size()}
-		if err := copyRestoreBlob(ctx, io.Discard, reader, blob); err != nil {
-			if errors.Is(err, storage.ErrBlobIntegrity) {
+		if err := verifyRemotePage(ctx, remote, hash, info.Size()); err != nil {
+			if errors.Is(err, storage.ErrObjectNotFound) || errors.Is(err, storage.ErrBlobIntegrity) {
 				unavailable = err
 				continue
 			}
-			return 0, fmt.Errorf("verify remote page: %w", err)
-		}
-		if err := remote.ConfirmBlob(ctx, key); err != nil {
-			return 0, fmt.Errorf("confirm remote page: %w", err)
+			return 0, err
 		}
 		verified[name] = info
-		remaining.Allocated -= uint64(info.Sys().(*syscall.Stat_t).Blocks) * 512
-		remaining.Inodes--
+		remaining.subtractEntry(info)
 		if !b.Exceeded(remaining) {
 			break
 		}
@@ -124,20 +115,19 @@ func (b Budget) ReclaimDownloads(ctx context.Context, root string, remote storag
 	removed := 0
 	for i, info := range current.pages {
 		original := verified[current.Sample[i]]
-		if original == nil || !os.SameFile(original, info) || original.Size() != info.Size() || !original.ModTime().Equal(info.ModTime()) {
+		if !samePage(original, info) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		ok, err := unlinkDownload(cache, info)
+		ok, err := unlinkPage(cache, info, 2)
 		if err != nil {
 			return removed, err
 		}
 		if ok {
 			removed++
-			current.Total.Allocated -= uint64(info.Sys().(*syscall.Stat_t).Blocks) * 512
-			current.Total.Inodes--
+			current.Total.subtractEntry(info)
 			if !b.Exceeded(current.Total) {
 				break
 			}
@@ -148,9 +138,9 @@ func (b Budget) ReclaimDownloads(ctx context.Context, root string, remote storag
 
 // Anchor the unlink to the locked cache and a real shard. Revalidation
 // protects a page replaced by a downloader between the scan and the lock.
-func unlinkDownload(cache *os.File, info fs.FileInfo) (bool, error) {
+func unlinkPage(cache *os.File, info fs.FileInfo, prefix int) (bool, error) {
 	name := info.Name()
-	shard, err := unix.Openat(int(cache.Fd()), name[:2], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	shard, err := unix.Openat(int(cache.Fd()), name[:prefix], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -173,4 +163,22 @@ func unlinkDownload(cache *os.File, info fs.FileInfo) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func verifyRemotePage(ctx context.Context, remote storage.Backend, hash string, size int64) error {
+	key := storage.ChunkKey(hash)
+	reader, err := storage.OpenBlob(ctx, remote, key)
+	if err != nil {
+		return fmt.Errorf("open remote page: %w", err)
+	}
+	blob := checkpointBlob{key: key, hash: hash, size: size}
+	if err := copyRestoreBlob(ctx, io.Discard, reader, blob); err != nil {
+		return fmt.Errorf("verify remote page: %w", err)
+	}
+	// Only a missing GET may propose an orphan. A failed durability
+	// confirmation after a successful read cannot establish absence.
+	if err := remote.ConfirmBlob(ctx, key); err != nil {
+		return errors.New("cannot confirm remote page durability")
+	}
+	return ctx.Err()
 }

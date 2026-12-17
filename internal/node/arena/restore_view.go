@@ -65,6 +65,7 @@ func (m *Manager) PrepareRestoreView(ctx context.Context, mf *protocol.SnapshotM
 }
 
 func (m *Manager) prepareRestoreView(ctx context.Context, mf *protocol.SnapshotManifest, viewID string, pinnedOnly bool) (viewPath string, tier string, copiedBytes int64, err error) {
+	defer m.captureGC.protect()()
 	if mf == nil || !protocol.ValidSnapshotID(mf.SnapshotID) {
 		return "", "", 0, errors.New("invalid restore manifest")
 	}

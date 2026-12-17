@@ -35,6 +35,7 @@ type IngestOptions struct {
 // (or built-in Blake3 chunker), deduplicates against ParentSnapshotID, stages Kubelet's descriptor tar,
 // optionally pins Golden Templates in L1 tmpfs, and uploads dirty chunks to RemoteStore.
 func (m *Manager) IngestRawCheckpoint(ctx context.Context, opts IngestOptions) (_ *protocol.SnapshotManifest, _ string, retErr error) {
+	defer m.captureGC.protect()()
 	ctx, span := telemetry.StartSpan(ctx, "kontinue-arena", "arena.ingest_checkpoint",
 		attribute.String(telemetry.AttrSnapshotID, opts.SnapshotID),
 		attribute.String("parent.snapshot_id", opts.ParentSnapshotID),

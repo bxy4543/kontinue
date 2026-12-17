@@ -89,6 +89,7 @@ func (m *Manager) publishCheckpointManifest(ctx context.Context, mf *protocol.Sn
 // RecoverCheckpoint verifies the manifest against the owner's staged result.
 // The remote manifest is the last write, after all referenced blobs are uploaded.
 func (m *Manager) RecoverCheckpoint(ctx context.Context, mf *protocol.SnapshotManifest, uri string) error {
+	defer m.captureGC.protect()()
 	if err := mf.ValidateCheckpoint(); err != nil {
 		return err
 	}

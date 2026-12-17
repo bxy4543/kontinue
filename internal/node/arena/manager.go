@@ -49,6 +49,7 @@ type Manager struct {
 	pages        *pageClient
 	pageServerID string
 
+	captureGC   captureCollector
 	releases    singleflight.Group
 	pinMu       sync.RWMutex
 	mu          sync.RWMutex
