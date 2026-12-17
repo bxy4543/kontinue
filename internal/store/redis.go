@@ -31,12 +31,22 @@ local function reservation(key, writer)
 end
 `
 
-var luaClaimIdleSlot = redis.NewScript(luaWriterPool + `
+// Check pressure in the claim transaction. A heartbeat can change while
+// the API is waiting for a worker offer or permission to create a cold Pod.
+const luaArenaPressure = `
+local function arenaPressure(key)
+    local hb = redis.call("GET",key)
+    return hb and cjson.decode(hb).arenaPressure
+end
+`
+
+var luaClaimIdleSlot = redis.NewScript(luaWriterPool + luaArenaPressure + `
 local writer = writerID()
 if ARGV[2] ~= "" then
     local previous = reservation(KEYS[2], writer)
     if previous then return previous end
 end
+if arenaPressure(KEYS[4]) then return nil end
 if redis.call("GET", "kt:pool-writer:" .. KEYS[1]) ~= writer then return nil end
 local allocation="` + AllocationWarm + `"
 if ARGV[3]~="" then
@@ -199,7 +209,8 @@ func (c *RedisRuntimeCatalog) RegisterIdleSlot(ctx context.Context, slot protoco
 // Keep the node visible to all refill leaders from before Pod creation
 // through the durable placement handoff. Only the slot field is consumed
 // by discovery. Redis time bounds abandoned intents even after API failure.
-var luaExpectCold = redis.NewScript(`
+var luaExpectCold = redis.NewScript(luaArenaPressure + `
+if arenaPressure(KEYS[3]) then return 0 end
 local old=redis.call("HGET",KEYS[1],"node")
 if old then redis.call("ZREM","kt:cold:node:"..old,ARGV[1]) end
 local now=redis.call("TIME")
@@ -212,7 +223,11 @@ return 1
 `)
 
 func (c *RedisRuntimeCatalog) ExpectColdCarrier(ctx context.Context, life, node, tier, slotID string, ttl time.Duration) error {
-	return luaExpectCold.Run(ctx, c.rdb, []string{"kt:cold:intent:" + life, "kt:cold:node:" + node}, life, node, tier, slotID, ttl.Milliseconds()).Err()
+	ok, err := luaExpectCold.Run(ctx, c.rdb, []string{"kt:cold:intent:" + life, "kt:cold:node:" + node, protocol.NodeStatusKey(node)}, life, node, tier, slotID, ttl.Milliseconds()).Int()
+	if err == nil && ok == 0 {
+		return ErrNoIdleCarrierSlot
+	}
+	return err
 }
 
 var luaColdRequests = redis.NewScript(`
@@ -315,7 +330,7 @@ func (c *RedisRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier,
 	if tier == "" {
 		tier = protocol.DefaultCarrierTier
 	}
-	raw, err := luaClaimIdleSlot.Run(ctx, c.rdb, []string{protocol.IdlePoolKey(nodeID, tier), "kt:placement:" + life, "kt:cold:intent:" + life}, protocol.RedisPrefixCarrierMeta, life, expected, preferredID, nodeID, tier).Text()
+	raw, err := luaClaimIdleSlot.Run(ctx, c.rdb, []string{protocol.IdlePoolKey(nodeID, tier), "kt:placement:" + life, "kt:cold:intent:" + life, protocol.NodeStatusKey(nodeID)}, protocol.RedisPrefixCarrierMeta, life, expected, preferredID, nodeID, tier).Text()
 	if errors.Is(err, redis.Nil) {
 		return nil, ErrNoIdleCarrierSlot
 	}

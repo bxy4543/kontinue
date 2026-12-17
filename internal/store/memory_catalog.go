@@ -81,6 +81,9 @@ func (c *MemoryRuntimeCatalog) ExpectColdCarrier(_ context.Context, life, node, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
+	if entry := c.nodes[node]; entry.hb.ArenaPressure && now.Before(entry.expires) {
+		return ErrNoIdleCarrierSlot
+	}
 	for key, expected := range c.expectedCold {
 		if !now.Before(expected.expires) {
 			delete(c.expectedCold, key)
@@ -232,6 +235,9 @@ func (c *MemoryRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier
 		tier = protocol.DefaultCarrierTier
 	}
 	k := protocol.IdlePoolKey(nodeID, tier)
+	if entry := c.nodes[nodeID]; entry.hb.ArenaPressure && time.Now().Before(entry.expires) {
+		return nil, ErrNoIdleCarrierSlot
+	}
 	intent := c.expectedCold[life]
 	if expected != "" && (intent.slotID != expected || intent.node != nodeID || intent.tier != tier || !time.Now().Before(intent.expires)) {
 		return nil, ErrNoIdleCarrierSlot

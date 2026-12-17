@@ -176,6 +176,10 @@ func (p *PlacementEngine) selectAndClaimSlot(ctx context.Context, req PlacementR
 			origin: n.NodeID == req.OriginNodeID,
 		}
 		byNode[n.NodeID] = candidate
+		// Retain the worker for reservation and pending-Pod replay only.
+		if n.ArenaPressure {
+			continue
+		}
 		switch {
 		case mode == protocol.RestoreModeFilesystemOnly:
 			fallback = append(fallback, candidate)

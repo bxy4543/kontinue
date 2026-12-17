@@ -351,9 +351,13 @@ func (r *CarrierPoolReplenisher) createDirectBoundPod(ctx context.Context, nodeI
 	// or Kubernetes node checks are in flight. A Ready node alone cannot
 	// discover a spare. Dedicated requests keep their own placement fence.
 	if life == "" {
-		if _, err := r.catalog.GetNodeHeartbeat(ctx, nodeID); err != nil {
+		hb, err := r.catalog.GetNodeHeartbeat(ctx, nodeID)
+		if err != nil {
 			retErr = fmt.Errorf("recheck Carrier worker heartbeat: %w", err)
 			return nil, retErr
+		}
+		if hb.ArenaPressure {
+			return nil, store.ErrNoIdleCarrierSlot
 		}
 	}
 	pod := newCarrierPod(r.cfg.Namespace, r.cfg.CarrierImage, nodeID, tier)

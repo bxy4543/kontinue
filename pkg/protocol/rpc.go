@@ -62,7 +62,8 @@ type RouteRecord struct {
 
 // NodeHeartbeat is published periodically by kontinued into Redis for Best-of-K placement.
 type NodeHeartbeat struct {
-	ActivationConcurrency int `json:"activationConcurrency,omitempty"`
+	ArenaPressure         bool `json:"arenaPressure"`
+	ActivationConcurrency int  `json:"activationConcurrency,omitempty"`
 
 	RemoteMemoryRestore bool                     `json:"remoteMemoryRestore"`
 	VolumeStoreID       string                   `json:"volumeStoreId,omitempty"`

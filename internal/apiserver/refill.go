@@ -60,7 +60,7 @@ func (r *CarrierPoolReplenisher) reconcilePoolChanges(ctx context.Context, pendi
 		return
 	}
 	for node := range pending {
-		if _, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil {
+		if hb, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil && !hb.ArenaPressure {
 			r.reconcileNode(ctx, node, r.policies)
 		}
 		if !time.Now().Before(r.policies.expires) {
@@ -88,6 +88,9 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 	var wg sync.WaitGroup
 	nodeScans := make(chan struct{}, 16)
 	for _, n := range nodes {
+		if n.ArenaPressure {
+			continue
+		}
 		nodeScans <- struct{}{}
 		// Waiting for a worker can outlast the current policy snapshot.
 		if !r.refreshPoolPolicies(ctx, false) {
