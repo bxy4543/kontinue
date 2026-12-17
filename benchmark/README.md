@@ -1,5 +1,7 @@
 # Kontinue benchmark
 
+The [code repair comparison](branches/README.md) measures time to deliver a complete group of patches and test results. It compares fresh processes, memory templates, JSON context reuse and live forks at widths 1, 4 and 16.
+
 The [Carrier refill study](refill/README.md) compares cold starts with and without concurrent background starts, including the per-node limit sweep and recovery checks.
 
 The [development refactor comparison](review-20261205/README.md) measures first-command latency against `86c8b07` under consecutive bursts and with a full Carrier pool. It includes per-request timings and pool hit counts.
