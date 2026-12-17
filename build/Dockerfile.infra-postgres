@@ -1,4 +1,5 @@
-FROM alpine:latest
+# Alpine 3.25 dropped the PostgreSQL 16 packages used by the Kind store.
+FROM alpine:3.24
 RUN apk add --no-cache postgresql16 postgresql16-contrib su-exec && \
     mkdir -p /run/postgresql /var/lib/postgresql/data && \
     chown -R postgres:postgres /run/postgresql /var/lib/postgresql

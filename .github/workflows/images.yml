@@ -85,6 +85,24 @@ jobs:
           guest="ghcr.io/lingdie/kontinue/python-agent:$IMAGE_TAG"
           docker run --rm --entrypoint sh "$guest" -ec 'test -x /usr/local/bin/ktd && python3 -c "print(42)"'
           test "$(docker image inspect "$guest" --format '{{index .Config.Entrypoint 0}}')" = /usr/local/bin/ktd
+      - name: Check the Kind PostgreSQL image
+        if: env.SCOPE == 'all'
+        run: |
+          set -euo pipefail
+          pg=$(docker run --rm -d --network none "ghcr.io/lingdie/kontinue/postgres:$IMAGE_TAG")
+          trap 'docker rm -f "$pg" >/dev/null 2>&1 || true' EXIT
+          for _ in {1..30}; do
+            # initdb starts a temporary server. Wait for the final exec before querying.
+            if docker exec "$pg" sh -c 'test "$(cat /proc/1/comm)" = postgres' &&
+              major=$(docker exec "$pg" psql -h 127.0.0.1 -U kontinue -d kontinue -XAtc \
+                "SELECT current_setting('server_version_num')::int / 10000"); then
+              test "$major" = 16
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "PostgreSQL did not become ready on the Kind database" >&2
+          exit 1
       - name: Publish architecture tags
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
