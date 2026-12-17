@@ -14,7 +14,13 @@ on:
         type: string
         required: true
   push:
-    paths: ['benchmark/*.py', 'benchmark/profiles.json', '.github/workflows/benchmark.yml']
+    paths:
+      - 'benchmark/*.py'
+      - 'benchmark/profiles.json'
+      - '.github/workflows/benchmark.yml'
+      - 'build/Dockerfile.infra-*'
+      - 'hack/build-images.sh'
+      - 'hack/deploy-kind.sh'
 
 permissions:
   contents: read

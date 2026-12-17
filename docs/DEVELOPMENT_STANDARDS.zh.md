@@ -22,6 +22,8 @@ make build build-linux-go
 
 `make verify` 执行静态检查、部署清单检查和 `make test`。跨语言测试会先构建 Rust 二进制。Linux 下的 ktd 会修改 /root 的所有者并切换 UID，因此此测试需要 Docker 隔离文件系统。每次运行 `make test-integration` 前，将 `KONTINUE_TEST_POSTGRES` 和 `KONTINUE_TEST_REDIS` 分别指向全新的临时 PostgreSQL 数据库和 Redis 实例，使用完整连接 URL。各包共享 Webhook 队列，因此串行执行。使用独立 kubeconfig，在可丢弃的集群上运行 `make kind-up` 和 `make test-e2e`。
 
+Kind 的 PostgreSQL 镜像固定在 Alpine 3.24 系列，以便安装 PostgreSQL 16 及其扩展包。更新基础镜像前，运行完整镜像构建，在两种架构上核对数据库大版本。修改开发数据库的 Dockerfile、共用镜像构建脚本或 Kind 部署脚本时，基准工作流也会验证集群部署。
+
 ---
 
 ## 1. Rust 与 Go 的职责划分

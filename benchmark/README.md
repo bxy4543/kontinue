@@ -80,7 +80,7 @@ Each of three rounds warms up twice and measures 200 attempts in waves of 10. Ea
 
 ## GitHub Actions and comparisons
 
-The workflow builds this checkout and deploys a new two-worker Kind cluster on an Ubuntu 24.04 x86-64 runner. It runs the benchmark when the harness changes. Manual dispatch supports profile selection once the workflow is on the default branch. The job summary shows the measured tables and its downloadable artifact contains both report files. The two Kind workers share one Docker host in each environment. Worker capacity values describe what Kubernetes sees, and the client checkout SHA identifies the load generator. Use the image IDs in the report to identify the deployment.
+The workflow builds this checkout and deploys a new two-worker Kind cluster on an Ubuntu 24.04 x86-64 runner. Pushes that change the benchmark harness, the Kind database images or the shared build and deployment scripts run the benchmark. Manual dispatch supports profile selection once the workflow is on the default branch. The job summary shows the measured tables and its downloadable artifact contains both report files. The two Kind workers share one Docker host in each environment. Worker capacity values describe what Kubernetes sees, and the client checkout SHA identifies the load generator. Use the image IDs in the report to identify the deployment.
 
 The offline comparison requires passing reports with the same workload configuration, template settings and measured cases. It prints the percent change for each P95. An optional threshold exits with code 3 if exceeded. For release comparisons run both revisions on the same runner class with the same runtime, node topology and pool settings. The small smoke profile is intended to exercise the paths.
 

@@ -20,6 +20,8 @@ make build build-linux-go
 
 `make verify` runs lint, manifest checks and `make test`. The cross-language suite builds the Rust binaries first. On Linux it runs ktd inside Docker because the guest daemon changes ownership of /root and switches UID. For each `make test-integration` run, set `KONTINUE_TEST_POSTGRES` and `KONTINUE_TEST_REDIS` to full connection URLs for a fresh disposable database and Redis instance. Packages share a webhook queue and run serially. Use a separate kubeconfig and disposable cluster for `make kind-up` and `make test-e2e`.
 
+The Kind PostgreSQL image uses Alpine 3.24 to keep PostgreSQL 16 and its contrib package available. Before changing the base, run the full image build and check the database major version on both architectures. The benchmark workflow also exercises Kind deployment when its database Dockerfiles or shared image build and deployment scripts change.
+
 ---
 
 ## 1. Rust and Go split
