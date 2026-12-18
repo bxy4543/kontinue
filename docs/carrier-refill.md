@@ -136,3 +136,10 @@ no delay. No authorization or result is shared.
 外部生命周期锁持续繁忙、下一次退避将超出预算时，跟随者独立复核身份和代际，
 仅同代沿用下次尝试时刻，各自仍受原期限限制。取消、其他错误和正常完成不传递
 退避时间。身份判断和删除结果不共享。单独回退本项可恢复到上一提交的两个服务。
+
+## Measurements / 压测结果
+
+[Same-quota comparison, follow-up runs and CSV data](benchmarks/carrier-refill/README.md)
+cover refill, placement and concurrent DELETE.
+
+[同配额对照、复测与 CSV 数据](benchmarks/carrier-refill/README.md)涵盖补池、调度和并发删除。
