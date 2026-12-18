@@ -71,3 +71,14 @@ and insert the third flag as follows. Keep 12 minimum and 8 burst slots.
 To revert, set Helm values to 2, 1 and 0 in the same order, or restore
 the two Kind limits and remove the third flag before reapplying the
 manifest. Remove the new flag before rolling back to a pre-feature image.
+
+With adaptation enabled, recently submitted default spares can suppress
+redundant Pod lists until publication or the next sweep. They never grant a
+create permit. Outstanding cold intents reduce active speculative parallelism
+to a floor of one. A default cold request checks for a late idle publication
+after acquiring its create permit. Disable adaptation to revert these paths.
+
+启用自适应后，已提交的默认备用 Pod 足以覆盖缺口时可跳过重复列表查询。
+发布或全量巡检后重新核对，缓存不能授权创建。冷请求占用活跃补池额度，
+至少保留一路恢复能力。默认层冷请求拿到创建许可后再尝试预留新发布的槽。
+将 adaptive-idle-extra 设为零可回退。

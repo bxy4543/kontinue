@@ -87,6 +87,7 @@ func (r *CarrierPoolReplenisher) reconcilePoolWatermarks(ctx context.Context) {
 		return
 	}
 	defer release()
+	r.starting.Clear()
 	if !r.refreshPoolPolicies(ctx, true) {
 		return
 	}
@@ -138,6 +139,7 @@ func (r *CarrierPoolReplenisher) tryRefill(ctx context.Context) (func(), bool) {
 type carrierPoolState struct {
 	idle, starting, matching, requests int
 	dedicated                          bool
+	pending                            []string
 }
 
 func (r *CarrierPoolReplenisher) poolState(ctx context.Context, node, tier string) (state carrierPoolState, err error) {
@@ -197,6 +199,7 @@ func (r *CarrierPoolReplenisher) poolState(ctx context.Context, node, tier strin
 		state.starting++
 		if tiers[id] == tier {
 			state.matching++
+			state.pending = append(state.pending, id)
 		}
 	}
 	return state, nil
@@ -227,14 +230,61 @@ func (r *CarrierPoolReplenisher) createLimitedSpares(ctx context.Context, node, 
 	if foreground {
 		limit = min(limit, limits.active)
 	}
+	adaptive := watermarks && r.cfg.AdaptiveIdleExtra > 0 && tier == protocol.DefaultCarrierTier
+	if adaptive && state.requests > 0 {
+		// Cold intents already provision capacity. Preserve a recovery lane
+		// even when all dedicated starts stall or are reassigned.
+		limit = min(limit, max(1, limits.active-state.requests))
+	}
+	var mu sync.Mutex
 	var creates errgroup.Group
 	for range min(count, limit-state.starting) {
 		creates.Go(func() error {
-			_, err := r.createDirectBoundPod(ctx, node, tier, "")
+			pod, _, err := r.createDirectBoundPod(ctx, node, tier, "")
+			if adaptive && err == nil {
+				mu.Lock()
+				state.pending = append(state.pending, "slot-"+pod.Name)
+				mu.Unlock()
+			}
 			return err
 		})
 	}
 	if err := creates.Wait(); err != nil && ctx.Err() == nil {
 		slog.Warn("create spare Carrier", "node_id", node, "error", err)
 	}
+	if adaptive {
+		r.starting.Store(node, startHint{ids: state.pending, expires: r.policies.expires})
+	}
+}
+
+type startHint struct {
+	ids     []string
+	expires time.Time
+}
+
+// Local hints can only suppress a scan. Every admission still requires a
+// fresh Pod list. Full sweeps discard hints even for deleted or failed Pods.
+func (r *CarrierPoolReplenisher) covered(ctx context.Context, node string, need int) bool {
+	raw, ok := r.starting.Load(node)
+	if !ok {
+		return false
+	}
+	hint := raw.(startHint)
+	if !time.Now().Before(hint.expires) {
+		return false
+	}
+	ids := hint.ids
+	if len(ids) < need {
+		return false
+	}
+	done, err := r.catalog.PublishedSlots(ctx, ids)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if !done[id] {
+			need--
+		}
+	}
+	return need <= 0
 }

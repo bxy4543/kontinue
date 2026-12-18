@@ -117,7 +117,7 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 	if d, err := r.catalog.ObserveDeficit(ctx, id, below); err == nil && d >= 0 {
 		r.refillTime.Observe(d)
 	}
-	if below {
+	if below && (matched || !r.covered(ctx, id, min(target-idle, limits.idle))) {
 		r.createLimitedSpares(ctx, id, protocol.DefaultCarrierTier, target, true, limits)
 	}
 }

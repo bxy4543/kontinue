@@ -351,3 +351,85 @@ func TestAdaptiveRefillRampsAndFalls(t *testing.T) {
 		}
 	}
 }
+
+func TestAdaptiveStartingHintsAndLatePublication(t *testing.T) {
+	r, f := newPoolTest(t)
+	r.cfg.AdaptiveIdleExtra = 8
+	ctx := t.Context()
+	scans := 0
+	f.onPodList = func(context.Context) { scans++ }
+	event := func() { r.reconcilePoolChanges(ctx, map[string]bool{"worker": true}) }
+	for range 20 {
+		event()
+	}
+	f.mu.Lock()
+	if scans != 1 {
+		t.Errorf("scans=%d", scans)
+	}
+	id := "slot-" + f.pods.Items[0].Name
+	f.mu.Unlock()
+	if err := r.catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{NodeID: "worker", Tier: protocol.DefaultCarrierTier, SlotID: id}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.AllocateColdCarrierSlot(ctx, protocol.NodeHeartbeat{NodeID: "worker"}, protocol.DefaultCarrierTier, "late", false, nil)
+	if err != nil || res.Slot.SlotID != id {
+		t.Fatal(res, err)
+	}
+	f.check(t, 1, 3)
+	event()
+	f.check(t, 1, 4)
+}
+
+func TestColdIntentsReserveStartupBudget(t *testing.T) {
+	r, f := newPoolTest(t)
+	r.cfg.AdaptiveIdleExtra = 8
+	r.cfg.ActiveRefillLimit = 3
+	for _, life := range []string{"one", "two", "three"} {
+		if err := r.catalog.ExpectColdCarrier(t.Context(), life, "worker", protocol.DefaultCarrierTier, life, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.reconcilePoolWatermarks(t.Context())
+	f.check(t, 1, 1)
+}
+
+func TestStartingHintsNeverGrantCapacity(t *testing.T) {
+	r, f := newPoolTest(t)
+	r.cfg.AdaptiveIdleExtra = 8
+	ctx := t.Context()
+	f.node.Spec.Unschedulable = true
+	event := func() { r.reconcilePoolChanges(ctx, map[string]bool{"worker": true}) }
+	event()
+	f.check(t, 1, 0)
+	f.mu.Lock()
+	f.node.Spec.Unschedulable = false
+	f.mu.Unlock()
+	event()
+	f.check(t, 1, 3)
+	next := NewCarrierPoolReplenisher(r.kube, r.catalog, r.cfg)
+	next.reconcilePoolWatermarks(ctx)
+	f.check(t, 2, 3)
+	f.mu.Lock()
+	f.pods.Items = nil
+	f.mu.Unlock()
+	event()
+	f.check(t, 2, 0)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	r.reconcilePoolWatermarks(cancelled)
+	r.reconcilePoolWatermarks(ctx)
+	f.mu.Lock()
+	if len(f.pods.Items) != 3 {
+		t.Error("failed to repair deleted Pods")
+	}
+	f.pods.Items = nil
+	f.policies = []api.SandboxPool{poolPolicy(0, nil)}
+	f.mu.Unlock()
+	r.reconcilePoolWatermarks(ctx)
+	event()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pods.Items) != 0 {
+		t.Error("zero policy ignored")
+	}
+}
