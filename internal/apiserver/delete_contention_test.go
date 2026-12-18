@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -272,5 +273,96 @@ func TestLocalFollowerSeesDeletingAfterJoining(t *testing.T) {
 	}
 	if err := <-first; err != nil {
 		t.Error(err)
+	}
+}
+
+type countedDeleteStore struct {
+	store.MetadataStore
+	locks, reads atomic.Int32
+}
+
+func (m *countedDeleteStore) TryLeader(ctx context.Context, key string) (func(), bool, error) {
+	m.locks.Add(1)
+	return m.MetadataStore.TryLeader(ctx, key)
+}
+
+func (m *countedDeleteStore) GetSandbox(ctx context.Context, id string) (*store.SandboxRecord, error) {
+	m.reads.Add(1)
+	return m.MetadataStore.GetSandbox(ctx, id)
+}
+
+func TestDeleteHeldLockBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		m := &countedDeleteStore{MetadataStore: store.NewMemoryMetadataStore()}
+		s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})
+		defer s.Close()
+		if err := m.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: "box", LifecycleID: "life", TenantID: "owner", State: store.SandboxStateRunning}); err != nil {
+			t.Fatal(err)
+		}
+		unlock, ok, err := m.MetadataStore.TryLeader(ctx, "sandbox/box")
+		if err != nil || !ok {
+			t.Fatalf("hold lock: %v", err)
+		}
+		defer unlock()
+		const callers = 32
+		results := make(chan error, callers)
+		for range callers {
+			go func() { results <- s.DeleteSandbox(ctx, "box") }()
+		}
+		for range callers {
+			if err := <-results; !errors.Is(err, store.ErrTransitionLocked) {
+				t.Fatalf("expected lock conflict, got %v", err)
+			}
+		}
+		// One retry sequence plus an independent observation on entry
+		// and after completion for each waiting caller.
+		if m.locks.Load() > 8 || m.reads.Load() > 8+2*(callers-1) {
+			t.Fatalf("repeated contention: %d locks, %d reads", m.locks.Load(), m.reads.Load())
+		}
+	})
+}
+
+func TestDeleteFollowerRetryScope(t *testing.T) {
+	for _, mode := range []string{"later", "cancel", "new-generation", "owner-error"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := &countedDeleteStore{MetadataStore: store.NewMemoryMetadataStore()}
+				s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})
+				defer s.Close()
+				if err := m.CreateSandbox(t.Context(), &store.SandboxRecord{SandboxID: "box", LifecycleID: "life", TenantID: "owner", State: store.SandboxStateCreating}); err != nil {
+					t.Fatal(err)
+				}
+				flight := &deleteFlight{done: make(chan struct{}), life: "life"}
+				s.deletes.Store("box", flight)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan error, 1)
+				start := time.Now()
+				go func() { result <- s.DeleteSandbox(ctx, "box") }()
+				synctest.Wait()
+				if mode != "owner-error" {
+					flight.retryAt = start.Add(40 * time.Millisecond)
+				}
+				if mode == "new-generation" {
+					flight.life = "old"
+				}
+				s.deletes.Delete("box")
+				close(flight.done)
+				synctest.Wait()
+				var want error
+				var elapsed time.Duration
+				switch mode {
+				case "cancel":
+					cancel()
+					want = context.Canceled
+				case "later":
+					elapsed = 40 * time.Millisecond
+				}
+				if err := <-result; !errors.Is(err, want) || time.Since(start) != elapsed {
+					t.Fatalf("retry got %v after %v, want %v after %v", err, time.Since(start), want, elapsed)
+				}
+			})
+		})
 	}
 }

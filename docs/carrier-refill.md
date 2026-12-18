@@ -126,3 +126,13 @@ authenticated lifecycle at the acquisition deadline. Only a transition
 to Deleting earns the remaining join budget, measured from arrival.
 跟随者先读到运行态时，在原争锁期限复核授权与代际。仅同代已进入删除状态
 时使用从首次进入起算的剩余等待额度，其他争用仍返回冲突。
+
+When a distributed lock stays busy beyond a local DELETE owner's last
+affordable retry, followers recheck their own credentials and generation.
+Only that generation can inherit the next retry time, within each caller's
+original budget. Cancellation, other errors and normal completion publish
+no delay. No authorization or result is shared.
+
+外部生命周期锁持续繁忙、下一次退避将超出预算时，跟随者独立复核身份和代际，
+仅同代沿用下次尝试时刻，各自仍受原期限限制。取消、其他错误和正常完成不传递
+退避时间。身份判断和删除结果不共享。单独回退本项可恢复到上一提交的两个服务。
