@@ -2,10 +2,11 @@ package store
 
 import (
 	"crypto/rand"
-	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/kontinue-sh/kontinue/pkg/protocol"
 )
 
 func TestDemandExpires(t *testing.T) {
@@ -13,12 +14,16 @@ func TestDemandExpires(t *testing.T) {
 	c.EnablePoolDemand()
 	now := time.Now()
 	c.demand["node"] = []poolClaim{{"one", now.Add(-11 * time.Second)}, {"two", now}}
-	if n, _ := c.PoolDemand(t.Context(), "node"); n != 1 {
-		t.Fatalf("recent claims %d", n)
+	if n, _ := c.PoolDemand(t.Context(), "node"); n.Total() != 1 {
+		t.Fatalf("recent claims %+v", n)
+	}
+	c.demand["node"][1].at = now.Add(-7 * time.Second)
+	if w, _ := c.PoolDemand(t.Context(), "node"); w.Previous != 1 || w.Recent != 0 {
+		t.Fatal(w)
 	}
 	c.demand["node"][1].at = now.Add(-12 * time.Second)
-	if n, _ := c.PoolDemand(t.Context(), "node"); n != 0 {
-		t.Fatalf("expired claims %d", n)
+	if n, _ := c.PoolDemand(t.Context(), "node"); n.Total() != 0 {
+		t.Fatalf("expired claims %+v", n)
 	}
 }
 
@@ -30,7 +35,7 @@ func TestColdDemandDeduplicated(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, _ := c.PoolDemand(t.Context(), "node"); n != 1 {
+	if n, _ := c.PoolDemand(t.Context(), "node"); n.Total() != 1 {
 		t.Fatal(n)
 	}
 }
@@ -55,7 +60,7 @@ func TestSharedDemandAcrossRedisReplicas(t *testing.T) {
 	if err := writer.ExpectColdCarrier(ctx, life, node, "default", "dedicated", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := reader.PoolDemand(ctx, node); err != nil || n != 1 {
+	if n, err := reader.PoolDemand(ctx, node); err != nil || n.Total() != 1 {
 		t.Fatal(n, err)
 	}
 	if err := writer.RegisterIdleSlot(ctx, protocol.CarrierSlot{SlotID: id, NodeID: node, Tier: "default"}); err != nil {
@@ -64,7 +69,7 @@ func TestSharedDemandAcrossRedisReplicas(t *testing.T) {
 	if _, err := writer.ReserveColdAlternative(ctx, node, "default", life, "dedicated"); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := reader.PoolDemand(ctx, node); err != nil || n != 1 {
+	if n, err := reader.PoolDemand(ctx, node); err != nil || n.Total() != 1 {
 		t.Fatal(n, err)
 	}
 	for range 70 {
@@ -72,7 +77,7 @@ func TestSharedDemandAcrossRedisReplicas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := reader.PoolDemand(ctx, node); err != nil || n != 64 {
+	if n, err := reader.PoolDemand(ctx, node); err != nil || n.Total() != 64 {
 		t.Fatal(n, err)
 	}
 }

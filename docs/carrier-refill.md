@@ -7,12 +7,13 @@ including zero. Policy read errors still block speculative creation.
 Set `--adaptive-idle-extra=N` on **all** API replicas to opt in (0 disables,
 maximum 32). For unmatched nodes only, count distinct default-tier
 claims and cold intents in the last ten Redis clock seconds. The threshold
-is half the base target rounded down, at most 10. Each claim above the
-threshold adds one slot, capped at N. When the base deficit is at most
-one third and demand stays within the threshold, also cap idle/active
-startup concurrency at 2/1 for the lower half of the window count and
-3/2 for the upper half. Configured ceilings still apply. A deeper deficit
-immediately restores the configured concurrency.
+is half the base target rounded down, at most 10. Measure sustained demand
+as twice the smaller claim count in two adjacent five-second windows.
+Add the excess over the threshold, capped at N. Ramp idle and active
+parallelism from 2/1 toward their configured ceilings in proportion to
+the larger of the base deficit and extra target. Reach the ceiling at
+half the base. A single isolated spike can unlock throughput without
+raising the inventory target.
 Replays and
 newly published spares do not count. The optional Redis sorted set per
 node holds at most 64 recent lifecycle IDs (slot ID for anonymous claims), expires after ten seconds of inactivity,
@@ -82,3 +83,9 @@ after acquiring its create permit. Disable adaptation to revert these paths.
 发布或全量巡检后重新核对，缓存不能授权创建。冷请求占用活跃补池额度，
 至少保留一路恢复能力。默认层冷请求拿到创建许可后再尝试预留新发布的槽。
 将 adaptive-idle-extra 设为零可回退。
+
+
+动态水位以连续两个五秒窗口中较小的请求数乘二衡量持续需求。
+超过基础水位一半（阈值最高 10）的部分用于扩容，受额外上限约束。
+按基础缺口和扩容量中的较大值逐步增加并发，达到半池时用满配置额度。
+显式 SandboxPool 仍使用原目标，包括零。关闭自适应即可恢复固定策略。

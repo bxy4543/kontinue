@@ -125,22 +125,37 @@ func (c *MemoryRuntimeCatalog) ObserveDeficit(_ context.Context, node string, be
 func (c *RedisRuntimeCatalog) EnablePoolDemand()  { c.trackDemand = true }
 func (c *MemoryRuntimeCatalog) EnablePoolDemand() { c.demand = make(map[string][]poolClaim) }
 
-var recentClaims = redis.NewScript(`return redis.call("ZCOUNT",KEYS[1],tonumber(redis.call("TIME")[1])-9,"+inf")`)
+// DemandWindow splits ten writer-clock seconds into two equal intervals.
+type DemandWindow struct{ Previous, Recent int }
 
-func (c *RedisRuntimeCatalog) PoolDemand(ctx context.Context, node string) (int, error) {
-	return recentClaims.Run(ctx, c.rdb, []string{"kt:pool:demand:" + node}).Int()
+func (w DemandWindow) Total() int { return w.Previous + w.Recent }
+
+var recentClaims = redis.NewScript(`
+local now=tonumber(redis.call("TIME")[1])
+return {redis.call("ZCOUNT",KEYS[1],now-9,now-5),redis.call("ZCOUNT",KEYS[1],now-4,"+inf")}
+`)
+
+func (c *RedisRuntimeCatalog) PoolDemand(ctx context.Context, node string) (DemandWindow, error) {
+	counts, err := recentClaims.Run(ctx, c.rdb, []string{"kt:pool:demand:" + node}).Int64Slice()
+	if err != nil {
+		return DemandWindow{}, err
+	}
+	return DemandWindow{Previous: int(counts[0]), Recent: int(counts[1])}, nil
 }
-func (c *MemoryRuntimeCatalog) PoolDemand(_ context.Context, node string) (int, error) {
+func (c *MemoryRuntimeCatalog) PoolDemand(_ context.Context, node string) (DemandWindow, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cutoff := time.Now().Unix() - 9
-	n := 0
+	now := time.Now().Unix()
+	var w DemandWindow
 	for _, t := range c.demand[node] {
-		if t.at.Unix() >= cutoff {
-			n++
+		switch age := now - t.at.Unix(); {
+		case age < 5:
+			w.Recent++
+		case age < 10:
+			w.Previous++
 		}
 	}
-	return n, nil
+	return w, nil
 }
 
 type poolClaim struct {

@@ -304,7 +304,7 @@ func TestAdaptiveDemand(t *testing.T) {
 		policy []api.SandboxPool
 		want   int
 	}{
-		{"disabled", 0, nil, 3}, {"bounded", 2, nil, 5}, {"explicit", 2, []api.SandboxPool{poolPolicy(1, nil)}, 1}, {"paused", 2, []api.SandboxPool{poolPolicy(0, nil)}, 0},
+		{"disabled", 0, nil, 3}, {"one burst", 2, nil, 3}, {"explicit", 2, []api.SandboxPool{poolPolicy(1, nil)}, 1}, {"paused", 2, []api.SandboxPool{poolPolicy(0, nil)}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -323,7 +323,7 @@ func TestAdaptiveDemand(t *testing.T) {
 					}
 				}
 			}
-			if n, _ := r.catalog.PoolDemand(ctx, "worker"); n != 6 {
+			if n, _ := r.catalog.PoolDemand(ctx, "worker"); n.Total() != 6 {
 				t.Fatal(n)
 			}
 			r.reconcilePoolWatermarks(ctx)
@@ -342,10 +342,10 @@ func TestDiskPressureOverridesReady(t *testing.T) {
 }
 
 func TestAdaptiveRefillRampsAndFalls(t *testing.T) {
-	for _, tc := range []struct{ idle, demand, target, limit, active int }{
-		{19, 4, 20, 2, 1}, {17, 10, 20, 3, 2}, {17, 13, 23, 6, 4}, {0, 32, 28, 6, 4}, {1, 3, 20, 6, 4}, {24, 0, 20, 2, 1},
+	for _, tc := range []struct{ idle, previous, recent, target, limit, active int }{
+		{19, 2, 2, 20, 2, 1}, {17, 5, 5, 20, 3, 1}, {17, 0, 22, 20, 3, 1}, {17, 7, 8, 24, 3, 2}, {17, 7, 9, 24, 3, 2}, {0, 15, 17, 28, 6, 4}, {1, 0, 3, 20, 6, 4}, {24, 0, 0, 20, 2, 1},
 	} {
-		target, limits := adaptiveRefill(20, tc.idle, tc.demand, 8, refillLimits{6, 4})
+		target, limits := adaptiveRefill(20, tc.idle, store.DemandWindow{Previous: tc.previous, Recent: tc.recent}, 8, refillLimits{6, 4})
 		if target != tc.target || limits != (refillLimits{tc.limit, tc.active}) {
 			t.Fatalf("%+v got %d %+v", tc, target, limits)
 		}

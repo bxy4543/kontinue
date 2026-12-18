@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/kontinue-sh/kontinue/internal/store"
 	api "github.com/kontinue-sh/kontinue/pkg/apis/kontinue/v1alpha1"
 	"github.com/kontinue-sh/kontinue/pkg/protocol"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -124,18 +125,22 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 
 type refillLimits struct{ idle, active int }
 
-// Keep the base reserve under light traffic. Allow full parallelism on a
-// sudden drawdown even before the ten-second demand window fills.
-func adaptiveRefill(base, idle, demand, extra int, limits refillLimits) (int, refillLimits) {
+// Extra inventory requires sustained demand. Quantize the boost in pairs
+// to avoid chasing every claim. A short burst can still unlock throughput
+// through the base deficit without inflating the target.
+func adaptiveRefill(base, idle int, demand store.DemandWindow, extra int, limits refillLimits) (int, refillLimits) {
 	threshold := min(base/2, 10)
-	if demand <= threshold && base-idle <= base/3 {
-		if demand <= threshold/2 {
-			limits.idle = min(limits.idle, DefaultIdleRefillLimit)
-			limits.active = min(limits.active, DefaultActiveRefillLimit)
-		} else {
-			limits.idle = min(limits.idle, 3)
-			limits.active = min(limits.active, 2)
-		}
+	sustained := 2 * min(demand.Previous, demand.Recent)
+	boost := min(max(0, sustained-threshold), extra, 32)
+	deficit := max(0, base-idle)
+	// Ramp with drawdown. Recover full capacity by half-empty, including
+	// a cold start with no history. A healthy reserve permits a quieter
+	// foreground lane even during an isolated burst.
+	width := max(1, base/2)
+	pressure := min(width, max(deficit, boost))
+	ramp := func(floor, ceiling int) int {
+		floor = min(floor, ceiling)
+		return floor + (ceiling-floor)*pressure/width
 	}
-	return base + min(max(0, demand-threshold), extra, 32), limits
+	return base + boost, refillLimits{idle: ramp(DefaultIdleRefillLimit, limits.idle), active: ramp(DefaultActiveRefillLimit, limits.active)}
 }
