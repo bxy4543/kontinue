@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/kontinue-sh/kontinue/internal/store"
@@ -18,15 +19,30 @@ func (s *Server) DeleteSandbox(ctx context.Context, sandboxID string) error {
 }
 
 func (s *Server) deleteSandbox(ctx context.Context, sandboxID string) (bool, error) {
-	unlock, err := s.lockExecution(ctx, sandboxID)
-	if errors.Is(err, store.ErrTransitionLocked) {
-		// Only a tenant that can see this sandbox may observe a busy lifecycle.
-		if _, lookupErr := s.sandbox(ctx, sandboxID); lookupErr != nil {
-			if errors.Is(lookupErr, store.ErrNotFound) {
-				return false, nil
+	var unlock func()
+	var life string
+	var absent bool
+	err := waitDeleteConflict(ctx, "lock", func() error {
+		var err error
+		unlock, err = s.lockExecution(ctx, sandboxID)
+		if errors.Is(err, store.ErrTransitionLocked) {
+			// Do not disclose contention or follow a replacement across retries.
+			current, lookupErr := s.sandbox(ctx, sandboxID)
+			if lookupErr != nil {
+				absent = errors.Is(lookupErr, store.ErrNotFound)
+				return lookupErr
 			}
-			return false, lookupErr
+			if life == "" {
+				life = current.LifecycleID
+			}
+			if life != current.LifecycleID {
+				return store.ErrStaleExecutionFence
+			}
 		}
+		return err
+	})
+	if absent {
+		return false, nil
 	}
 	if err != nil {
 		return false, err
@@ -38,6 +54,9 @@ func (s *Server) deleteSandbox(ctx context.Context, sandboxID string) (bool, err
 	}
 	if err != nil {
 		return false, err
+	}
+	if life != "" && life != sbx.LifecycleID {
+		return false, store.ErrStaleExecutionFence
 	}
 	if sbx.PendingFork != nil && sbx.State != store.SandboxStateFailed {
 		return false, store.ErrTransitionLocked
@@ -79,12 +98,14 @@ func (s *Server) releaseForDeletion(ctx context.Context, sbx *store.SandboxRecor
 		return err
 	}
 	if sbx.CurrentSlotID != "" {
-		if err := s.cfg.Catalog.DrainRoute(ctx, protocol.RouteRecord{
-			SandboxID:   sbx.SandboxID,
-			SlotID:      sbx.CurrentSlotID,
-			ExecutionID: sbx.ExecutionID,
-			LifecycleID: sbx.LifecycleID,
-		}, sbx.PlacementWriter); err != nil {
+		if err := waitDeleteConflict(ctx, "drain", func() error {
+			return s.cfg.Catalog.DrainRoute(ctx, protocol.RouteRecord{
+				SandboxID:   sbx.SandboxID,
+				SlotID:      sbx.CurrentSlotID,
+				ExecutionID: sbx.ExecutionID,
+				LifecycleID: sbx.LifecycleID,
+			}, sbx.PlacementWriter)
+		}); err != nil {
 			return err
 		}
 		if err := s.releaseExecution(ctx, sbx); err != nil {
@@ -166,4 +187,30 @@ func (s *Server) releasePendingPlacement(ctx context.Context, sbx *store.Sandbox
 		return s.cfg.Replenisher.DeleteTaintedPod(ctx, p.Slot.PodNamespace, p.Slot.PodName, released.PodUID)
 	}
 	return nil
+}
+
+// Retry only acquisition and the fenced drain. The gateway may finish its
+// admission just after the caller receives the last response byte.
+func waitDeleteConflict(ctx context.Context, stage string, attempt func() error) error {
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for delay := 5 * time.Millisecond; ; delay = min(delay*2, 40*time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := attempt()
+		if !errors.Is(err, store.ErrTransitionLocked) {
+			return err
+		}
+		if delay == 5*time.Millisecond {
+			slog.Info("DELETE contention", "stage", stage)
+		}
+		if time.Until(deadline) < delay {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }

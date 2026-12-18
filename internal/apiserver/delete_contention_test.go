@@ -1,0 +1,84 @@
+package apiserver
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/kontinue-sh/kontinue/internal/store"
+	"github.com/kontinue-sh/kontinue/pkg/protocol"
+)
+
+type busyDrain struct {
+	store.RuntimeCatalog
+	calls int
+	busy  int
+}
+
+func (c *busyDrain) DrainRoute(context.Context, protocol.RouteRecord, string) error {
+	c.calls++
+	if c.calls <= c.busy {
+		return store.ErrTransitionLocked
+	}
+	return store.ErrStaleExecutionFence
+}
+
+func TestDeleteTransientContention(t *testing.T) {
+	for _, mode := range []string{"lock", "admission", "persistent", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			m := store.NewMemoryMetadataStore()
+			c := &busyDrain{RuntimeCatalog: store.NewMemoryRuntimeCatalog(), busy: 2}
+			s := NewServer(ServerConfig{Meta: m, Catalog: c})
+			defer s.Close()
+			b := &store.SandboxRecord{TenantID: "owner", SandboxID: "box", LifecycleID: "life", State: store.SandboxStateDeleting}
+			var want error
+			switch mode {
+			case "lock", "cancel":
+				release, _, _ := m.TryLeader(ctx, "sandbox/box")
+				if mode == "cancel" {
+					defer release()
+					cancel()
+					want = context.Canceled
+				} else {
+					time.AfterFunc(15*time.Millisecond, release)
+				}
+			case "admission", "persistent":
+				b.CurrentSlotID = "slot"
+				want = store.ErrStaleExecutionFence
+				if mode == "persistent" {
+					c.busy = 1000
+					want = store.ErrTransitionLocked
+				}
+			}
+			if err := m.CreateSandbox(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DeleteSandbox(ctx, "box"); !errors.Is(err, want) {
+				t.Fatalf("got %v want %v", err, want)
+			}
+			if mode == "admission" && c.calls != 3 {
+				t.Fatal(c.calls)
+			}
+		})
+	}
+}
+
+func TestBusyDeleteDoesNotDiscloseSandbox(t *testing.T) {
+	m := store.NewMemoryMetadataStore()
+	s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})
+	defer s.Close()
+	ctx := t.Context()
+	if err := m.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: "box", TenantID: "owner", LifecycleID: "one", AccessToken: "valid"}); err != nil {
+		t.Fatal(err)
+	}
+	release, _, _ := m.TryLeader(ctx, "sandbox/box")
+	defer release()
+	for p, want := range map[principal]error{{tenant: "other"}: errOtherTenant, {sandboxID: "box", token: "bad"}: errCredential} {
+		if err := s.DeleteSandbox(context.WithValue(ctx, principalKey{}, p), "box"); !errors.Is(err, want) {
+			t.Errorf("unexpected error %v", err)
+		}
+	}
+}
