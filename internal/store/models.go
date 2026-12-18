@@ -333,6 +333,8 @@ type SlotReservation struct {
 
 type RuntimeCatalog interface {
 	ObserveDeficit(ctx context.Context, node string, below bool) (time.Duration, error)
+	EnablePoolDemand()
+	PoolDemand(context.Context, string) (int, error)
 	WatchPool(ctx context.Context, notify func(string))
 	PublishedSlots(ctx context.Context, ids []string) (map[string]bool, error)
 	Close() error

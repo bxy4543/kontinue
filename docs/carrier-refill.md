@@ -1,0 +1,38 @@
+# Carrier refill and DELETE contention
+
+The default idle target stays at `--min-idle-slots + --idle-burst-buffer`.
+Matching SandboxPools replace that sum with the largest matching target,
+including zero. Policy read errors still block speculative creation.
+
+Set `--adaptive-idle-extra=N` on **all** API replicas to opt in (0 disables,
+maximum 32). For unmatched nodes only, add half the number of successful
+default-tier claims in the last ten Redis clock seconds, rounded down and
+capped at N. This budgets about five seconds of recent demand. Replays and
+newly published spares do not count. The optional Redis sorted set per
+node holds at most 64 recent slot IDs, expires after ten seconds of inactivity,
+and needs TIME, ZADD, ZREMRANGEBYRANK, EXPIRE and ZCOUNT. Missing observations
+can reduce the boost. Demand read failures use the base target. The next
+event or periodic sweep lowers the target as claims expire. Existing idle
+Pods are consumed naturally to avoid deleting a concurrent reservation.
+
+Read the last reconciled target from `kontinue_carrier_idle_target` at
+`/debug/carrier-metrics` with operator credentials on the reconciling
+replica. Compare actual idle, starting spares, cold requests and CPU
+throttling before changing startup concurrency. If starting spares stay at
+the limit while the pool drains, try `--idle-refill-limit=6` and
+`--active-refill-limit=4` on a test cluster first. Defaults remain 2 and 1.
+These are per-node admission limits across tiers. A transition to active
+does not cancel existing creates. An API process admits six spare creates
+at a time out of eight total. The distributed leader recounts Kubernetes
+Pods against published and claimed slots before admitting another batch.
+The bounded parallel event scan shares the same leadership as sweeps and
+cold extras. Disk pressure, arena pressure and worker eligibility still
+gate speculative work.
+
+DELETE waits up to 200 ms of backoff per contested step for lifecycle
+acquisition or fenced route drain. Request cancellation interrupts waits.
+A gateway may still own admission after its last response byte. Sustained
+contention remains HTTP 409. A replacement lifecycle, pending fork, release
+failure or metadata error is never retried by this mechanism. The original
+deletion receipt and tenant checks apply. The API logs the contended stage
+without recording credentials.

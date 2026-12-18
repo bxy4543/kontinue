@@ -40,6 +40,8 @@ type ReplenisherConfig struct {
 	// Leader lets only one apiserver replica top up the pool.
 	Leader         store.MetadataStore
 	MinIdlePerNode int
+	// AdaptiveIdleExtra caps demand-based capacity for unmatched nodes.
+	AdaptiveIdleExtra int
 	// ActiveRefillLimit bounds spare Pods starting across all tiers on a node with a foreground activation.
 	ActiveRefillLimit int
 	IdleRefillLimit   int
@@ -59,6 +61,8 @@ type CarrierPoolReplenisher struct {
 	catalog store.RuntimeCatalog
 	cfg     ReplenisherConfig
 	// createSem bounds concurrent Pod creates so cold-burst storms do not stall CNI/PLEG.
+	spareSem   chan struct{}
+	targets    sync.Map // last reconciled target by node
 	createSem  chan struct{}
 	refillMu   sync.Mutex
 	policies   poolPolicyCache
@@ -100,6 +104,7 @@ func NewCarrierPoolReplenisher(kube kubernetes.Interface, catalog store.RuntimeC
 		catalog:   catalog,
 		cfg:       cfg,
 		createSem: make(chan struct{}, 8),
+		spareSem:  make(chan struct{}, 6),
 	}
 }
 
@@ -167,12 +172,16 @@ func carrierNodeEligible(node *corev1.Node) bool {
 			return false
 		}
 	}
+	ready := false
 	for _, condition := range node.Status.Conditions {
+		if condition.Type == corev1.NodeDiskPressure && condition.Status == corev1.ConditionTrue {
+			return false
+		}
 		if condition.Type == corev1.NodeReady {
-			return condition.Status == corev1.ConditionTrue
+			ready = condition.Status == corev1.ConditionTrue
 		}
 	}
-	return false
+	return ready
 }
 
 func carrierToleration() corev1.Toleration {
@@ -328,6 +337,16 @@ func (r *CarrierPoolReplenisher) createDirectBoundPod(ctx context.Context, nodeI
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
+	// Leave two create permits available for dedicated requests.
+	if life == "" && r.spareSem != nil {
+		select {
+		case <-ctx.Done():
+			retErr = ctx.Err()
+			return nil, retErr
+		case r.spareSem <- struct{}{}:
+			defer func() { <-r.spareSem }()
+		}
+	}
 	if r.createSem != nil {
 		select {
 		case <-ctx.Done():

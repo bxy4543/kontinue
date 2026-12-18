@@ -80,6 +80,17 @@ while true do
         if ARGV[3]~="" then redis.call("HDEL",KEYS[3],"slot") end
         local reservation = cjson.encode({slot=slot,allocation=allocation,writer=writer})
         if ARGV[2] ~= "" then redis.call("SET", KEYS[2], reservation) end
+        -- Only a fresh claim is demand. Bound history and never fail a
+        -- committed reservation on optional telemetry permissions.
+        if ARGV[7]=="1" then
+            local key="kt:pool:demand:"..slot.nodeId
+            local now=redis.pcall("TIME")
+            if now[1] then
+                redis.pcall("ZADD",key,now[1],slotId)
+                redis.pcall("ZREMRANGEBYRANK",key,0,-65)
+                redis.pcall("EXPIRE",key,10)
+            end
+        end
         -- A denied notification must not interrupt or invalidate the claim.
         redis.pcall("PUBLISH","` + poolEvents + `",slot.nodeId)
         return reservation
@@ -149,7 +160,8 @@ return 1
 
 // RedisRuntimeCatalog implements RuntimeCatalog over Redis with atomic Lua ExecutionID fencing.
 type RedisRuntimeCatalog struct {
-	rdb *redis.Client
+	rdb         *redis.Client
+	trackDemand bool
 }
 
 func (c *RedisRuntimeCatalog) Ping(ctx context.Context) error {
@@ -330,7 +342,11 @@ func (c *RedisRuntimeCatalog) reserveIdleSlot(ctx context.Context, nodeID, tier,
 	if tier == "" {
 		tier = protocol.DefaultCarrierTier
 	}
-	raw, err := luaClaimIdleSlot.Run(ctx, c.rdb, []string{protocol.IdlePoolKey(nodeID, tier), "kt:placement:" + life, "kt:cold:intent:" + life, protocol.NodeStatusKey(nodeID)}, protocol.RedisPrefixCarrierMeta, life, expected, preferredID, nodeID, tier).Text()
+	track := "0"
+	if c.trackDemand && tier == protocol.DefaultCarrierTier {
+		track = "1"
+	}
+	raw, err := luaClaimIdleSlot.Run(ctx, c.rdb, []string{protocol.IdlePoolKey(nodeID, tier), "kt:placement:" + life, "kt:cold:intent:" + life, protocol.NodeStatusKey(nodeID)}, protocol.RedisPrefixCarrierMeta, life, expected, preferredID, nodeID, tier, track).Text()
 	if errors.Is(err, redis.Nil) {
 		return nil, ErrNoIdleCarrierSlot
 	}

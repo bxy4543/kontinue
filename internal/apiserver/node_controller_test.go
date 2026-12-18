@@ -296,3 +296,47 @@ func TestSandboxPoolRefreshDuringSweep(t *testing.T) {
 		})
 	}
 }
+
+func TestAdaptiveDemand(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		extra  int
+		policy []api.SandboxPool
+		want   int
+	}{
+		{"disabled", 0, nil, 3}, {"bounded", 2, nil, 5}, {"explicit", 2, []api.SandboxPool{poolPolicy(1, nil)}, 1}, {"paused", 2, []api.SandboxPool{poolPolicy(0, nil)}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			r, f := newPoolTest(t)
+			f.policies = tc.policy
+			r.cfg.AdaptiveIdleExtra = tc.extra
+			r.catalog.EnablePoolDemand()
+			for i := range 6 {
+				id := string(rune('a' + i))
+				if err := r.catalog.RegisterIdleSlot(ctx, protocol.CarrierSlot{SlotID: id, NodeID: "worker", Tier: protocol.DefaultCarrierTier}); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if _, err := r.catalog.ReserveIdleSlot(ctx, "worker", "", id); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if n, _ := r.catalog.PoolDemand(ctx, "worker"); n != 6 {
+				t.Fatal(n)
+			}
+			r.reconcilePoolWatermarks(ctx)
+			f.check(t, 1, tc.want)
+			r.reconcilePoolWatermarks(ctx)
+			f.check(t, 2, tc.want)
+		})
+	}
+}
+
+func TestDiskPressureOverridesReady(t *testing.T) {
+	r, f := newPoolTest(t)
+	f.node.Status.Conditions = append(f.node.Status.Conditions, corev1.NodeCondition{Type: corev1.NodeDiskPressure, Status: corev1.ConditionTrue})
+	r.reconcilePoolWatermarks(t.Context())
+	f.check(t, 1, 0)
+}

@@ -120,3 +120,25 @@ func (c *MemoryRuntimeCatalog) ObserveDeficit(_ context.Context, node string, be
 	delete(c.deficits, node)
 	return time.Since(start), nil
 }
+
+// EnablePoolDemand must be called before serving requests.
+func (c *RedisRuntimeCatalog) EnablePoolDemand()  { c.trackDemand = true }
+func (c *MemoryRuntimeCatalog) EnablePoolDemand() { c.demand = make(map[string][]time.Time) }
+
+var recentClaims = redis.NewScript(`return redis.call("ZCOUNT",KEYS[1],tonumber(redis.call("TIME")[1])-9,"+inf")`)
+
+func (c *RedisRuntimeCatalog) PoolDemand(ctx context.Context, node string) (int, error) {
+	return recentClaims.Run(ctx, c.rdb, []string{"kt:pool:demand:" + node}).Int()
+}
+func (c *MemoryRuntimeCatalog) PoolDemand(_ context.Context, node string) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cutoff := time.Now().Unix() - 9
+	n := 0
+	for _, t := range c.demand[node] {
+		if t.Unix() >= cutoff {
+			n++
+		}
+	}
+	return n, nil
+}

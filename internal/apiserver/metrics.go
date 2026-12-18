@@ -65,6 +65,9 @@ func (s *Server) carrierMetrics(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "pool unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if target, ok := r.targets.Load(node.NodeID); ok {
+			fmt.Fprintf(&out, "kontinue_carrier_idle_target{node=%q} %d\n", node.NodeID, target)
+		}
 		fmt.Fprintf(&out, "kontinue_carrier_cold_requests{node=%q} %d\n", node.NodeID, state.requests)
 		fmt.Fprintf(&out, "kontinue_carrier_spares_starting{node=%q} %d\n", node.NodeID, state.starting)
 		fmt.Fprintf(&out, "kontinue_carrier_idle{node=%q} %d\n", node.NodeID, state.idle)

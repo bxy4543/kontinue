@@ -86,6 +86,7 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 	defer cancel()
 
 	target := r.TargetIdlePerNode()
+	matched := false
 	if len(policies.specs) > 0 {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		node, err := r.kube.CoreV1().Nodes().Get(readCtx, id, metav1.GetOptions{})
@@ -93,7 +94,7 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 		if err != nil || !carrierNodeEligible(node) {
 			return
 		}
-		matched := false
+
 		for _, p := range policies.specs {
 			if labels.SelectorFromSet(p.NodeSelector).Matches(labels.Set(node.Labels)) && (!matched || int(p.TargetIdlePerNode) > target) {
 				target = int(p.TargetIdlePerNode)
@@ -101,10 +102,18 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 			}
 		}
 	}
+	if !matched && target > 0 && r.cfg.AdaptiveIdleExtra > 0 {
+		if demand, err := r.catalog.PoolDemand(ctx, id); err == nil {
+			// Cover five seconds at the recent ten-second consumption rate.
+			target += min(demand/2, r.cfg.AdaptiveIdleExtra, 32)
+			slog.Debug("adaptive pool", "node", id, "claims", demand, "target", target)
+		}
+	}
 	idle, err := r.catalog.CountIdleSlots(ctx, id, protocol.DefaultCarrierTier)
 	if err != nil {
 		return
 	}
+	r.targets.Store(id, target)
 	below := idle < target
 	if d, err := r.catalog.ObserveDeficit(ctx, id, below); err == nil && d >= 0 {
 		r.refillTime.Observe(d)

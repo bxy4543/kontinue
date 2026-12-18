@@ -59,16 +59,25 @@ func (r *CarrierPoolReplenisher) reconcilePoolChanges(ctx context.Context, pendi
 		clear(pending)
 		return
 	}
+	// Keep one leader and policy snapshot for the whole batch. A slow
+	// node should not serialize independent workers behind its Pod creates.
+	var scans errgroup.Group
+	scans.SetLimit(16)
 	for node := range pending {
-		if hb, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil && !hb.ArenaPressure {
-			r.reconcileNode(ctx, node, r.policies)
-		}
 		if !time.Now().Before(r.policies.expires) {
-			// Yield leadership and retry the interrupted node and remaining
-			// hints with a fresh snapshot on the next flush.
-			return
+			break
 		}
-		delete(pending, node)
+		scans.Go(func() error {
+			if hb, err := r.catalog.GetNodeHeartbeat(ctx, node); err == nil && !hb.ArenaPressure {
+				r.reconcileNode(ctx, node, r.policies)
+			}
+			return nil
+		})
+	}
+	_ = scans.Wait()
+	// Replay the batch if interrupted. poolState recounts admitted Pods.
+	if time.Now().Before(r.policies.expires) {
+		clear(pending)
 	}
 }
 
