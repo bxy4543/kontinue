@@ -100,3 +100,21 @@ and separate activity and admission writes. No database reset is needed.
 同一副本的并发删除仅共享完成通知。等待者在等待前后独立检查权限和代际，
 持有者失败后仍须获取分布式锁。网关完成转发后用一次 Redis 管道提交活跃时间
 及准入清理。同步回退 API 和网关镜像即可恢复原逻辑，无需重置数据库。
+
+Adaptive replicas batch a lone hint for 200 ms to protect foreground work.
+A second hint releases the batch at the next 50 ms flush. Startup concurrency
+ramps faster beyond a fifth of the base deficit. When the last compatible
+pull group has no idle Carrier, a request can take one FIFO turn per local
+in-flight spare, bounded by two seconds or one poll interval, whichever
+is shorter. Only the head probes. All callers use the normal worker offer,
+eligibility, fencing and reservation path. Missing hints fall back to cold
+placement. Disable adaptation to bypass this queue and batching delay.
+Compare the replica counters kontinue_carrier_spare_waits_total and
+kontinue_carrier_spare_wakes_total with API latency. Wakes indicate an idle
+observation. They do not imply a successful reservation.
+
+开启自适应时，单个通知聚合 200 毫秒，第二个通知使下一次 50 毫秒批处理立即处理。
+基础缺口超过五分之一时加速恢复并发。最后一组兼容 worker 无空闲槽时，
+按本副本看到的在途备用槽数量排队。仅队首探测，最多两秒或一个巡检周期，
+取较短值。等待期间不持生命周期锁，醒来仍需正常抢占和栅栏检查。
+关闭自适应即可回退。等待与唤醒计数按 API 副本统计，唤醒不保证预留成功。

@@ -20,6 +20,9 @@ func (r *CarrierPoolReplenisher) Start(ctx context.Context) {
 	// of Kubernetes latency. The full sweep covers dropped or contended hints.
 	changed := make(chan string, 1024)
 	go r.catalog.WatchPool(ctx, func(node string) {
+		if r.cfg.AdaptiveIdleExtra > 0 {
+			r.waiters.notify(node)
+		}
 		select {
 		case changed <- node:
 		default:
@@ -31,15 +34,29 @@ func (r *CarrierPoolReplenisher) Start(ctx context.Context) {
 		flush := time.NewTicker(50 * time.Millisecond)
 		defer flush.Stop()
 		pending := map[string]bool{}
+		quiet := make(map[string]time.Time)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case node := <-changed:
-				pending[node] = true
+				// Let an isolated foreground activation run before starting its
+				// replacement. A second hint immediately releases the batch.
+				if r.cfg.AdaptiveIdleExtra > 0 && !pending[node] && quiet[node].IsZero() {
+					quiet[node] = time.Now().Add(200 * time.Millisecond)
+				} else {
+					delete(quiet, node)
+					pending[node] = true
+				}
 			case <-sweep.C:
 				r.reconcilePoolWatermarks(ctx)
-			case <-flush.C:
+			case now := <-flush.C:
+				for node, until := range quiet {
+					if !now.Before(until) {
+						pending[node] = true
+						delete(quiet, node)
+					}
+				}
 				if len(pending) > 0 {
 					r.reconcilePoolChanges(ctx, pending)
 				}

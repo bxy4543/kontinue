@@ -62,6 +62,7 @@ type CarrierPoolReplenisher struct {
 	cfg     ReplenisherConfig
 	// createSem bounds concurrent Pod creates so cold-burst storms do not stall CNI/PLEG.
 	spareSem   chan struct{}
+	waiters    spareWaiters
 	starting   sync.Map // node -> immutable list of recently submitted default spares
 	targets    sync.Map // last reconciled target by node
 	createSem  chan struct{}

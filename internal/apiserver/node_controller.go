@@ -137,7 +137,9 @@ func adaptiveRefill(base, idle int, demand store.DemandWindow, extra int, limits
 	// a cold start with no history. A healthy reserve permits a quieter
 	// foreground lane even during an isolated burst.
 	width := max(1, base/2)
-	pressure := min(width, max(deficit, boost))
+	// Accelerate after a fifth of the reserve has been consumed. A
+	// linear ramp alone can fall behind even before the first publication.
+	pressure := min(width, max(deficit, boost)+max(0, deficit-base/5))
 	ramp := func(floor, ceiling int) int {
 		floor = min(floor, ceiling)
 		return floor + (ceiling-floor)*pressure/width
