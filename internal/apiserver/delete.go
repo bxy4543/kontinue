@@ -22,7 +22,8 @@ func (s *Server) deleteSandbox(ctx context.Context, sandboxID string) (bool, err
 	var unlock func()
 	var life string
 	var absent bool
-	err := waitDeleteConflict(ctx, "lock", func() error {
+	var wait deleteWait
+	err := wait.retry(ctx, "lock", func() error {
 		var err error
 		unlock, err = s.lockExecution(ctx, sandboxID)
 		if errors.Is(err, store.ErrTransitionLocked) {
@@ -32,9 +33,13 @@ func (s *Server) deleteSandbox(ctx context.Context, sandboxID string) (bool, err
 				absent = errors.Is(lookupErr, store.ErrNotFound)
 				return lookupErr
 			}
+			if current.LifecycleID == "" {
+				return store.ErrStaleExecutionFence
+			}
 			if life == "" {
 				life = current.LifecycleID
 			}
+			wait.joining = current.State == store.SandboxStateDeleting
 			if life != current.LifecycleID {
 				return store.ErrStaleExecutionFence
 			}
@@ -98,7 +103,8 @@ func (s *Server) releaseForDeletion(ctx context.Context, sbx *store.SandboxRecor
 		return err
 	}
 	if sbx.CurrentSlotID != "" {
-		if err := waitDeleteConflict(ctx, "drain", func() error {
+		var wait deleteWait
+		if err := wait.retry(ctx, "drain", func() error {
 			return s.cfg.Catalog.DrainRoute(ctx, protocol.RouteRecord{
 				SandboxID:   sbx.SandboxID,
 				SlotID:      sbx.CurrentSlotID,
@@ -189,10 +195,14 @@ func (s *Server) releasePendingPlacement(ctx context.Context, sbx *store.Sandbox
 	return nil
 }
 
+// A duplicate DELETE can join an authenticated, same-generation deletion
+// while its owner waits for a worker receipt. Never extend the drain itself.
+type deleteWait struct{ joining bool }
+
 // Retry only acquisition and the fenced drain. The gateway may finish its
 // admission just after the caller receives the last response byte.
-func waitDeleteConflict(ctx context.Context, stage string, attempt func() error) error {
-	deadline := time.Now().Add(200 * time.Millisecond)
+func (w *deleteWait) retry(ctx context.Context, stage string, attempt func() error) error {
+	start := time.Now()
 	for delay := 5 * time.Millisecond; ; delay = min(delay*2, 40*time.Millisecond) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -204,7 +214,11 @@ func waitDeleteConflict(ctx context.Context, stage string, attempt func() error)
 		if delay == 5*time.Millisecond {
 			slog.Info("DELETE contention", "stage", stage)
 		}
-		if time.Until(deadline) < delay {
+		budget := 200 * time.Millisecond
+		if w.joining {
+			budget = time.Second
+		}
+		if time.Since(start)+delay > budget {
 			return err
 		}
 		select {

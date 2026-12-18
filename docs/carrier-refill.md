@@ -5,9 +5,15 @@ Matching SandboxPools replace that sum with the largest matching target,
 including zero. Policy read errors still block speculative creation.
 
 Set `--adaptive-idle-extra=N` on **all** API replicas to opt in (0 disables,
-maximum 32). For unmatched nodes only, add half the number of default-tier
-claims and cold intents in the last ten Redis clock seconds, rounded down and
-capped at N. This budgets about five seconds of recent demand. Replays and
+maximum 32). For unmatched nodes only, count distinct default-tier
+claims and cold intents in the last ten Redis clock seconds. The threshold
+is half the base target rounded down, at most 10. Each claim above the
+threshold adds one slot, capped at N. When the base deficit is at most
+one third and demand stays within the threshold, also cap idle/active
+startup concurrency at 2/1 for the lower half of the window count and
+3/2 for the upper half. Configured ceilings still apply. A deeper deficit
+immediately restores the configured concurrency.
+Replays and
 newly published spares do not count. The optional Redis sorted set per
 node holds at most 64 recent lifecycle IDs (slot ID for anonymous claims), expires after ten seconds of inactivity,
 and needs TIME, ZADD, ZREMRANGEBYRANK, EXPIRE and ZCOUNT. Missing observations
@@ -29,8 +35,11 @@ The bounded parallel event scan shares the same leadership as sweeps and
 cold extras. Disk pressure, arena pressure and worker eligibility still
 gate speculative work.
 
-DELETE waits up to 200 ms of backoff per contested step for lifecycle
-acquisition or fenced route drain. Request cancellation interrupts waits.
+DELETE normally waits up to 200 ms of backoff per contested step for
+lifecycle acquisition or fenced route drain. A duplicate DELETE that
+observes the same authorized lifecycle already deleting can wait up to
+one second for the lifecycle lock. The owner receipt or a successful
+fenced deletion is still required for HTTP success. Request cancellation interrupts waits.
 A gateway may still own admission after its last response byte. Sustained
 contention remains HTTP 409. A replacement lifecycle, pending fork, release
 failure or metadata error is never retried by this mechanism. The original

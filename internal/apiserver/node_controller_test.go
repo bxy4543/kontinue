@@ -340,3 +340,14 @@ func TestDiskPressureOverridesReady(t *testing.T) {
 	r.reconcilePoolWatermarks(t.Context())
 	f.check(t, 1, 0)
 }
+
+func TestAdaptiveRefillRampsAndFalls(t *testing.T) {
+	for _, tc := range []struct{ idle, demand, target, limit, active int }{
+		{19, 4, 20, 2, 1}, {17, 10, 20, 3, 2}, {17, 13, 23, 6, 4}, {0, 32, 28, 6, 4}, {1, 3, 20, 6, 4}, {24, 0, 20, 2, 1},
+	} {
+		target, limits := adaptiveRefill(20, tc.idle, tc.demand, 8, refillLimits{6, 4})
+		if target != tc.target || limits != (refillLimits{tc.limit, tc.active}) {
+			t.Fatalf("%+v got %d %+v", tc, target, limits)
+		}
+	}
+}

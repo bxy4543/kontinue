@@ -102,16 +102,15 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 			}
 		}
 	}
-	if !matched && target > 0 && r.cfg.AdaptiveIdleExtra > 0 {
-		if demand, err := r.catalog.PoolDemand(ctx, id); err == nil {
-			// Cover five seconds at the recent ten-second consumption rate.
-			target += min(demand/2, r.cfg.AdaptiveIdleExtra, 32)
-			slog.Debug("adaptive pool", "node", id, "claims", demand, "target", target)
-		}
-	}
 	idle, err := r.catalog.CountIdleSlots(ctx, id, protocol.DefaultCarrierTier)
 	if err != nil {
 		return
+	}
+	limits := refillLimits{r.cfg.IdleRefillLimit, r.cfg.ActiveRefillLimit}
+	if !matched && target > 0 && r.cfg.AdaptiveIdleExtra > 0 {
+		if demand, err := r.catalog.PoolDemand(ctx, id); err == nil {
+			target, limits = adaptiveRefill(target, idle, demand, r.cfg.AdaptiveIdleExtra, limits)
+		}
 	}
 	r.targets.Store(id, target)
 	below := idle < target
@@ -119,6 +118,24 @@ func (r *CarrierPoolReplenisher) reconcileNode(ctx context.Context, id string, p
 		r.refillTime.Observe(d)
 	}
 	if below {
-		r.createSpares(ctx, id, protocol.DefaultCarrierTier, target, true)
+		r.createLimitedSpares(ctx, id, protocol.DefaultCarrierTier, target, true, limits)
 	}
+}
+
+type refillLimits struct{ idle, active int }
+
+// Keep the base reserve under light traffic. Allow full parallelism on a
+// sudden drawdown even before the ten-second demand window fills.
+func adaptiveRefill(base, idle, demand, extra int, limits refillLimits) (int, refillLimits) {
+	threshold := min(base/2, 10)
+	if demand <= threshold && base-idle <= base/3 {
+		if demand <= threshold/2 {
+			limits.idle = min(limits.idle, DefaultIdleRefillLimit)
+			limits.active = min(limits.active, DefaultActiveRefillLimit)
+		} else {
+			limits.idle = min(limits.idle, 3)
+			limits.active = min(limits.active, 2)
+		}
+	}
+	return base + min(max(0, demand-threshold), extra, 32), limits
 }

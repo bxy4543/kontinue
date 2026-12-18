@@ -43,7 +43,7 @@ func TestDeleteTransientContention(t *testing.T) {
 					cancel()
 					want = context.Canceled
 				} else {
-					time.AfterFunc(15*time.Millisecond, release)
+					time.AfterFunc(260*time.Millisecond, release)
 				}
 			case "admission", "persistent":
 				b.CurrentSlotID = "slot"
@@ -80,5 +80,34 @@ func TestBusyDeleteDoesNotDiscloseSandbox(t *testing.T) {
 		if err := s.DeleteSandbox(context.WithValue(ctx, principalKey{}, p), "box"); !errors.Is(err, want) {
 			t.Errorf("unexpected error %v", err)
 		}
+	}
+}
+
+type replacementMeta struct {
+	store.MetadataStore
+	reads int
+}
+
+func (m *replacementMeta) GetSandbox(ctx context.Context, id string) (*store.SandboxRecord, error) {
+	b, err := m.MetadataStore.GetSandbox(ctx, id)
+	m.reads++
+	if err == nil && m.reads > 1 {
+		b.LifecycleID = "replacement"
+	}
+	return b, err
+}
+
+func TestDeleteJoinFencesReplacement(t *testing.T) {
+	ctx := t.Context()
+	m := &replacementMeta{MetadataStore: store.NewMemoryMetadataStore()}
+	s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})
+	defer s.Close()
+	if err := m.CreateSandbox(ctx, &store.SandboxRecord{TenantID: "owner", SandboxID: "box", LifecycleID: "first", State: store.SandboxStateDeleting}); err != nil {
+		t.Fatal(err)
+	}
+	release, _, _ := m.TryLeader(ctx, "sandbox/box")
+	defer release()
+	if err := s.DeleteSandbox(ctx, "box"); !errors.Is(err, store.ErrStaleExecutionFence) {
+		t.Fatalf("got %v", err)
 	}
 }

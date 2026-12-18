@@ -203,6 +203,10 @@ func (r *CarrierPoolReplenisher) poolState(ctx context.Context, node, tier strin
 }
 
 func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier string, count int, watermarks bool) {
+	r.createLimitedSpares(ctx, node, tier, count, watermarks, refillLimits{r.cfg.IdleRefillLimit, r.cfg.ActiveRefillLimit})
+}
+
+func (r *CarrierPoolReplenisher) createLimitedSpares(ctx context.Context, node, tier string, count int, watermarks bool, limits refillLimits) {
 	state, err := r.poolState(ctx, node, tier)
 	if err != nil {
 		return
@@ -213,7 +217,7 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 		count -= state.idle + state.matching
 	}
 	foreground := state.requests > 0 || state.dedicated
-	limit := r.cfg.IdleRefillLimit
+	limit := limits.idle
 	if !foreground && r.cfg.Leader != nil {
 		foreground, err = r.cfg.Leader.NodeActivating(ctx, node)
 		if err != nil {
@@ -221,7 +225,7 @@ func (r *CarrierPoolReplenisher) createSpares(ctx context.Context, node, tier st
 		}
 	}
 	if foreground {
-		limit = min(limit, r.cfg.ActiveRefillLimit)
+		limit = min(limit, limits.active)
 	}
 	var creates errgroup.Group
 	for range min(count, limit-state.starting) {
