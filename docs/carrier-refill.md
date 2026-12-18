@@ -89,3 +89,14 @@ after acquiring its create permit. Disable adaptation to revert these paths.
 超过基础水位一半（阈值最高 10）的部分用于扩容，受额外上限约束。
 按基础缺口和扩容量中的较大值逐步增加并发，达到半池时用满配置额度。
 显式 SandboxPool 仍使用原目标，包括零。关闭自适应即可恢复固定策略。
+
+Local concurrent DELETEs share only a wakeup signal. Followers check
+authorization and lifecycle before and after the wait. If the owner fails,
+one caller can retry under the distributed lock. Redis pipelines the final
+activity timestamp and admission removal after proxy completion. Roll back
+the API and gateway images together to restore independent lock attempts
+and separate activity and admission writes. No database reset is needed.
+
+同一副本的并发删除仅共享完成通知。等待者在等待前后独立检查权限和代际，
+持有者失败后仍须获取分布式锁。网关完成转发后用一次 Redis 管道提交活跃时间
+及准入清理。同步回退 API 和网关镜像即可恢复原逻辑，无需重置数据库。

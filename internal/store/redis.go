@@ -460,7 +460,7 @@ func (c *RedisRuntimeCatalog) AdmitRoute(ctx context.Context, id, requestID stri
 	}
 	var r protocol.RouteRecord
 	if err = json.Unmarshal([]byte(raw), &r); err != nil {
-		_ = c.FinishAdmission(context.WithoutCancel(ctx), id, requestID)
+		_ = c.FinishAdmission(context.WithoutCancel(ctx), id, requestID, time.Time{})
 		return nil, err
 	}
 	return &r, nil
@@ -488,8 +488,17 @@ func (c *RedisRuntimeCatalog) RenewAdmission(ctx context.Context, id, requestID 
 	}
 	return err
 }
-func (c *RedisRuntimeCatalog) FinishAdmission(ctx context.Context, id, requestID string) error {
-	return c.rdb.ZRem(ctx, admissionsKey(id), requestID).Err()
+func (c *RedisRuntimeCatalog) FinishAdmission(ctx context.Context, id, requestID string, activeAt time.Time) error {
+	// Send activity and release in order in one round trip. Rejected
+	// requests must never extend the idle lifetime.
+	if activeAt.IsZero() {
+		return c.rdb.ZRem(ctx, admissionsKey(id), requestID).Err()
+	}
+	pipe := c.rdb.Pipeline()
+	pipe.Set(ctx, protocol.ActiveAtKey(id), strconv.FormatInt(activeAt.UnixNano(), 10), 24*time.Hour)
+	pipe.ZRem(ctx, admissionsKey(id), requestID)
+	_, err := pipe.Exec(ctx)
+	return err
 }
 
 func (c *RedisRuntimeCatalog) DrainRoute(ctx context.Context, r protocol.RouteRecord, placementWriter string) error {

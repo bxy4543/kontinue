@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,5 +110,102 @@ func TestDeleteJoinFencesReplacement(t *testing.T) {
 	defer release()
 	if err := s.DeleteSandbox(ctx, "box"); !errors.Is(err, store.ErrStaleExecutionFence) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Hold the first local owner before lock acquisition. The follower must
+// independently authorize and pin its generation while the owner is blocked.
+type pausedDeleteMeta struct {
+	store.MetadataStore
+	attempts atomic.Int32
+	entered  chan struct{}
+	observed chan struct{}
+	replace  atomic.Bool
+}
+
+func (m *pausedDeleteMeta) TryLeader(ctx context.Context, key string) (func(), bool, error) {
+	if key == "sandbox/box" && m.attempts.Add(1) == 1 {
+		close(m.entered)
+		<-ctx.Done()
+		return nil, false, ctx.Err()
+	}
+	return m.MetadataStore.TryLeader(ctx, key)
+}
+
+func (m *pausedDeleteMeta) GetSandbox(ctx context.Context, id string) (*store.SandboxRecord, error) {
+	b, err := m.MetadataStore.GetSandbox(ctx, id)
+	if err == nil && m.replace.Load() {
+		b.LifecycleID = "replacement"
+	}
+	select {
+	case m.observed <- struct{}{}:
+	default:
+	}
+	return b, err
+}
+
+func TestLocalDeleteFollowers(t *testing.T) {
+	for _, mode := range []string{"retry", "replacement", "tenant", "token", "cancel", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			m := &pausedDeleteMeta{MetadataStore: store.NewMemoryMetadataStore(), entered: make(chan struct{}), observed: make(chan struct{}, 1)}
+			s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})
+			defer s.Close()
+			if err := m.CreateSandbox(t.Context(), &store.SandboxRecord{SandboxID: "box", LifecycleID: "life", TenantID: "owner", AccessToken: "valid", State: store.SandboxStateDeleting}); err != nil {
+				t.Fatal(err)
+			}
+			owner, stop := context.WithCancel(t.Context())
+			defer stop()
+			first := make(chan error, 1)
+			go func() { first <- s.DeleteSandbox(owner, "box") }()
+			<-m.entered
+			p := principal{tenant: "owner"}
+			var want error
+			switch mode {
+			case "tenant":
+				p.tenant = "wrong"
+				want = errOtherTenant
+			case "token":
+				p = principal{sandboxID: "box", token: "wrong"}
+				want = errCredential
+			case "replacement":
+				want = store.ErrStaleExecutionFence
+			case "cancel":
+				want = context.Canceled
+			case "deadline":
+				want = context.DeadlineExceeded
+			}
+			timeout := time.Second
+			if mode == "deadline" {
+				timeout = 50 * time.Millisecond
+			}
+			follower, cancel := context.WithTimeout(context.WithValue(t.Context(), principalKey{}, p), timeout)
+			defer cancel()
+			second := make(chan error, 1)
+			go func() { second <- s.DeleteSandbox(follower, "box") }()
+			<-m.observed
+			switch mode {
+			case "replacement":
+				m.replace.Store(true)
+				stop()
+			case "retry":
+				stop()
+			case "cancel":
+				cancel()
+			}
+			if err := <-second; !errors.Is(err, want) {
+				t.Errorf("got %v want %v", err, want)
+			}
+			stop()
+			if err := <-first; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			attempts := int32(1)
+			if mode == "retry" {
+				attempts++
+			}
+			if got := m.attempts.Load(); got != attempts {
+				t.Fatalf("lock attempts %d want %d", got, attempts)
+			}
+		})
 	}
 }

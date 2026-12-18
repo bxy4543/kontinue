@@ -23,25 +23,59 @@ func (s *Server) deleteSandbox(ctx context.Context, sandboxID string) (bool, err
 	var life string
 	var absent bool
 	var wait deleteWait
+	// Only one local caller contends for the distributed lock. Followers
+	// authenticate independently and pin the generation before waiting.
+	// On completion, read again for absence, replacement or owner failure.
+	observe := func() error {
+		current, err := s.sandbox(ctx, sandboxID)
+		if err != nil {
+			absent = errors.Is(err, store.ErrNotFound)
+			return err
+		}
+		if current.LifecycleID == "" || (life != "" && life != current.LifecycleID) {
+			return store.ErrStaleExecutionFence
+		}
+		life = current.LifecycleID
+		wait.joining = current.State == store.SandboxStateDeleting
+		return nil
+	}
+	done := make(chan struct{})
+	wait.start = time.Now()
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		other, loaded := s.deletes.LoadOrStore(sandboxID, done)
+		if !loaded {
+			break
+		}
+		if err := observe(); err != nil {
+			if absent {
+				return false, nil
+			}
+			return false, err
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(wait.remaining()):
+			return false, store.ErrTransitionLocked
+		case <-other.(chan struct{}):
+		}
+		if err := observe(); err != nil {
+			if absent {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	defer func() { s.deletes.Delete(sandboxID); close(done) }()
 	err := wait.retry(ctx, "lock", func() error {
 		var err error
 		unlock, err = s.lockExecution(ctx, sandboxID)
 		if errors.Is(err, store.ErrTransitionLocked) {
-			// Do not disclose contention or follow a replacement across retries.
-			current, lookupErr := s.sandbox(ctx, sandboxID)
-			if lookupErr != nil {
-				absent = errors.Is(lookupErr, store.ErrNotFound)
+			if lookupErr := observe(); lookupErr != nil {
 				return lookupErr
-			}
-			if current.LifecycleID == "" {
-				return store.ErrStaleExecutionFence
-			}
-			if life == "" {
-				life = current.LifecycleID
-			}
-			wait.joining = current.State == store.SandboxStateDeleting
-			if life != current.LifecycleID {
-				return store.ErrStaleExecutionFence
 			}
 		}
 		return err
@@ -197,12 +231,25 @@ func (s *Server) releasePendingPlacement(ctx context.Context, sbx *store.Sandbox
 
 // A duplicate DELETE can join an authenticated, same-generation deletion
 // while its owner waits for a worker receipt. Never extend the drain itself.
-type deleteWait struct{ joining bool }
+type deleteWait struct {
+	joining bool
+	start   time.Time
+}
+
+func (w *deleteWait) remaining() time.Duration {
+	budget := 200 * time.Millisecond
+	if w.joining {
+		budget = time.Second
+	}
+	return budget - time.Since(w.start)
+}
 
 // Retry only acquisition and the fenced drain. The gateway may finish its
 // admission just after the caller receives the last response byte.
 func (w *deleteWait) retry(ctx context.Context, stage string, attempt func() error) error {
-	start := time.Now()
+	if w.start.IsZero() {
+		w.start = time.Now()
+	}
 	for delay := 5 * time.Millisecond; ; delay = min(delay*2, 40*time.Millisecond) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -214,11 +261,7 @@ func (w *deleteWait) retry(ctx context.Context, stage string, attempt func() err
 		if delay == 5*time.Millisecond {
 			slog.Info("DELETE contention", "stage", stage)
 		}
-		budget := 200 * time.Millisecond
-		if w.joining {
-			budget = time.Second
-		}
-		if time.Since(start)+delay > budget {
+		if delay > w.remaining() {
 			return err
 		}
 		select {

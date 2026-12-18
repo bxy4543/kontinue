@@ -364,7 +364,7 @@ type RuntimeCatalog interface {
 
 	AdmitRoute(ctx context.Context, sandboxID, requestID string) (*protocol.RouteRecord, error)
 	RenewAdmission(ctx context.Context, sandboxID, requestID string) error
-	FinishAdmission(ctx context.Context, sandboxID, requestID string) error
+	FinishAdmission(ctx context.Context, sandboxID, requestID string, activeAt time.Time) error
 	DrainRoute(ctx context.Context, route protocol.RouteRecord, placementWriter string) error
 
 	TouchSandboxActive(ctx context.Context, sandboxID string, at time.Time) error
