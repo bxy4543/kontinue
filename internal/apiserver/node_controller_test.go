@@ -343,7 +343,8 @@ func TestDiskPressureOverridesReady(t *testing.T) {
 
 func TestAdaptiveRefillRampsAndFalls(t *testing.T) {
 	for _, tc := range []struct{ idle, previous, recent, target, limit, active int }{
-		{19, 2, 2, 20, 2, 1}, {17, 5, 5, 20, 3, 1}, {17, 0, 22, 20, 3, 1}, {17, 7, 8, 24, 3, 2}, {17, 7, 9, 24, 3, 2}, {0, 15, 17, 28, 6, 4}, {1, 0, 3, 20, 6, 4}, {24, 0, 0, 20, 2, 1},
+		{19, 2, 2, 20, 2, 1}, {17, 5, 5, 20, 3, 1}, {17, 0, 22, 20, 3, 1}, {17, 7, 8, 24, 4, 3}, {17, 7, 9, 26, 5, 3},
+		{14, 5, 11, 26, 6, 4}, {14, 11, 5, 26, 6, 4}, {19, 1, 30, 20, 2, 1}, {0, 15, 17, 28, 6, 4}, {1, 0, 3, 20, 6, 4}, {24, 0, 0, 20, 2, 1},
 	} {
 		target, limits := adaptiveRefill(20, tc.idle, store.DemandWindow{Previous: tc.previous, Recent: tc.recent}, 8, refillLimits{6, 4})
 		if target != tc.target || limits != (refillLimits{tc.limit, tc.active}) {
@@ -431,5 +432,19 @@ func TestStartingHintsNeverGrantCapacity(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.pods.Items) != 0 {
 		t.Error("zero policy ignored")
+	}
+}
+
+func TestRefillBusyExpires(t *testing.T) {
+	r, _ := newPoolTest(t)
+	for _, tc := range []struct {
+		n    int
+		ttl  time.Duration
+		want bool
+	}{{1, time.Minute, false}, {3, time.Minute, true}, {3, -time.Second, false}} {
+		r.starting.Store("worker", startHint{ids: make([]string, tc.n), expires: time.Now().Add(tc.ttl)})
+		if r.refillBusy("worker") != tc.want {
+			t.Fatal(tc)
+		}
 	}
 }

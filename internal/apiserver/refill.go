@@ -42,7 +42,7 @@ func (r *CarrierPoolReplenisher) Start(ctx context.Context) {
 			case node := <-changed:
 				// Let an isolated foreground activation run before starting its
 				// replacement. A second hint immediately releases the batch.
-				if r.cfg.AdaptiveIdleExtra > 0 && !pending[node] && quiet[node].IsZero() {
+				if r.cfg.AdaptiveIdleExtra > 0 && !pending[node] && quiet[node].IsZero() && !r.refillBusy(node) {
 					quiet[node] = time.Now().Add(200 * time.Millisecond)
 				} else {
 					delete(quiet, node)
@@ -277,6 +277,17 @@ func (r *CarrierPoolReplenisher) createLimitedSpares(ctx context.Context, node, 
 type startHint struct {
 	ids     []string
 	expires time.Time
+}
+
+// A publication during an active refill is not an isolated request.
+// This hint changes batching latency only. Admission still recounts Pods.
+func (r *CarrierPoolReplenisher) refillBusy(node string) bool {
+	raw, ok := r.starting.Load(node)
+	if !ok {
+		return false
+	}
+	h := raw.(startHint)
+	return len(h.ids) > DefaultIdleRefillLimit && time.Now().Before(h.expires)
 }
 
 // Local hints can only suppress a scan. Every admission still requires a

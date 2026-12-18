@@ -130,7 +130,10 @@ type refillLimits struct{ idle, active int }
 // through the base deficit without inflating the target.
 func adaptiveRefill(base, idle int, demand store.DemandWindow, extra int, limits refillLimits) (int, refillLimits) {
 	threshold := min(base/2, 10)
-	sustained := 2 * min(demand.Previous, demand.Recent)
+	// Trust the whole window when both halves contribute at least
+	// a quarter. Cap an isolated spike by evidence in the quieter half.
+	sustained := min(demand.Total(), 4*min(demand.Previous, demand.Recent))
+	sustained -= sustained % 2
 	boost := min(max(0, sustained-threshold), extra, 32)
 	deficit := max(0, base-idle)
 	// Ramp with drawdown. Recover full capacity by half-empty, including
@@ -139,7 +142,9 @@ func adaptiveRefill(base, idle int, demand store.DemandWindow, extra int, limits
 	width := max(1, base/2)
 	// Accelerate after a fifth of the reserve has been consumed. A
 	// linear ramp alone can fall behind even before the first publication.
-	pressure := min(width, max(deficit, boost)+max(0, deficit-base/5))
+	// The reserve in use and the new inventory are separate work.
+	// Counting only the larger leaves a growing queue during a ramp.
+	pressure := min(width, deficit+boost+max(0, deficit-base/5))
 	ramp := func(floor, ceiling int) int {
 		floor = min(floor, ceiling)
 		return floor + (ceiling-floor)*pressure/width

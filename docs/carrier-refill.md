@@ -8,10 +8,11 @@ Set `--adaptive-idle-extra=N` on **all** API replicas to opt in (0 disables,
 maximum 32). For unmatched nodes only, count distinct default-tier
 claims and cold intents in the last ten Redis clock seconds. The threshold
 is half the base target rounded down, at most 10. Measure sustained demand
-as twice the smaller claim count in two adjacent five-second windows.
+over two adjacent five-second windows. Use their combined count capped
+at four times the smaller count, rounded down to an even number.
 Add the excess over the threshold, capped at N. Ramp idle and active
 parallelism from 2/1 toward their configured ceilings in proportion to
-the larger of the base deficit and extra target. Reach the ceiling at
+the sum of the base deficit and extra target. Reach the ceiling by
 half the base. A single isolated spike can unlock throughput without
 raising the inventory target.
 Replays and
@@ -85,9 +86,9 @@ after acquiring its create permit. Disable adaptation to revert these paths.
 将 adaptive-idle-extra 设为零可回退。
 
 
-动态水位以连续两个五秒窗口中较小的请求数乘二衡量持续需求。
+动态水位按连续两个五秒窗口的总请求数衡量持续需求，以较小窗口的四倍为限，向下取偶数。
 超过基础水位一半（阈值最高 10）的部分用于扩容，受额外上限约束。
-按基础缺口和扩容量中的较大值逐步增加并发，达到半池时用满配置额度。
+按基础缺口和扩容量之和逐步增加并发，达到半池时用满配置额度。
 显式 SandboxPool 仍使用原目标，包括零。关闭自适应即可恢复固定策略。
 
 Local concurrent DELETEs share only a wakeup signal. Followers check
@@ -102,6 +103,7 @@ and separate activity and admission writes. No database reset is needed.
 及准入清理。同步回退 API 和网关镜像即可恢复原逻辑，无需重置数据库。
 
 Adaptive replicas batch a lone hint for 200 ms to protect foreground work.
+With more than two spare starts in progress, skip this delay.
 A second hint releases the batch at the next 50 ms flush. Startup concurrency
 ramps faster beyond a fifth of the base deficit. When the last compatible
 pull group has no idle Carrier, a request can take one FIFO turn per local
@@ -113,7 +115,7 @@ Compare the replica counters kontinue_carrier_spare_waits_total and
 kontinue_carrier_spare_wakes_total with API latency. Wakes indicate an idle
 observation. They do not imply a successful reservation.
 
-开启自适应时，单个通知聚合 200 毫秒，第二个通知使下一次 50 毫秒批处理立即处理。
+开启自适应时，在途备用槽不超过两个时单个通知聚合 200 毫秒，第二个通知使下一次 50 毫秒批处理立即处理。
 基础缺口超过五分之一时加速恢复并发。最后一组兼容 worker 无空闲槽时，
 按本副本看到的在途备用槽数量排队。仅队首探测，最多两秒或一个巡检周期，
 取较短值。等待期间不持生命周期锁，醒来仍需正常抢占和栅栏检查。
