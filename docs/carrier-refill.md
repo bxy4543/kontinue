@@ -5,11 +5,11 @@ Matching SandboxPools replace that sum with the largest matching target,
 including zero. Policy read errors still block speculative creation.
 
 Set `--adaptive-idle-extra=N` on **all** API replicas to opt in (0 disables,
-maximum 32). For unmatched nodes only, add half the number of successful
-default-tier claims in the last ten Redis clock seconds, rounded down and
+maximum 32). For unmatched nodes only, add half the number of default-tier
+claims and cold intents in the last ten Redis clock seconds, rounded down and
 capped at N. This budgets about five seconds of recent demand. Replays and
 newly published spares do not count. The optional Redis sorted set per
-node holds at most 64 recent slot IDs, expires after ten seconds of inactivity,
+node holds at most 64 recent lifecycle IDs (slot ID for anonymous claims), expires after ten seconds of inactivity,
 and needs TIME, ZADD, ZREMRANGEBYRANK, EXPIRE and ZCOUNT. Missing observations
 can reduce the boost. Demand read failures use the base target. The next
 event or periodic sweep lowers the target as claims expire. Existing idle
@@ -36,3 +36,29 @@ contention remains HTTP 409. A replacement lifecycle, pending fork, release
 failure or metadata error is never retried by this mechanism. The original
 deletion receipt and tenant checks apply. The API logs the contended stage
 without recording credentials.
+
+## Rollout
+
+Build the patched API image and use its pinned digest in site.yaml. With
+the production chart, preview then apply the following settings.
+
+```sh
+helm template kontinue deploy/production -n kontinue-system -f site.yaml \
+  --set apiserver.idleRefillLimit=6,apiserver.activeRefillLimit=4,apiserver.adaptiveIdleExtra=8
+helm upgrade kontinue deploy/production -n kontinue-system -f site.yaml \
+  --set apiserver.idleRefillLimit=6,apiserver.activeRefillLimit=4,apiserver.adaptiveIdleExtra=8
+```
+
+For Kind, before running the normal deploy script, edit the API container
+args in `deploy/04-apiserver-gateway.yaml`. Replace the two refill limits
+and insert the third flag as follows. Keep 12 minimum and 8 burst slots.
+
+```yaml
+            - "--idle-refill-limit=6"
+            - "--active-refill-limit=4"
+            - "--adaptive-idle-extra=8"
+```
+
+To revert, set Helm values to 2, 1 and 0 in the same order, or restore
+the two Kind limits and remove the third flag before reapplying the
+manifest. Remove the new flag before rolling back to a pre-feature image.

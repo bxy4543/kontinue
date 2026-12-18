@@ -40,7 +40,23 @@ local function arenaPressure(key)
 end
 `
 
-var luaClaimIdleSlot = redis.NewScript(luaWriterPool + luaArenaPressure + `
+// A cold intent can subsequently win a warm alternative. Count that
+// lifecycle once without extending its window on replay. Optional demand
+// telemetry must never invalidate a committed reservation.
+const luaPoolDemand = `
+local function recordDemand(node,life,slot)
+    local key="kt:pool:demand:"..node
+    local now=redis.pcall("TIME")
+    if now[1] then
+        local id=life~="" and "life:"..life or "slot:"..slot
+        redis.pcall("ZADD",key,"NX",now[1],id)
+        redis.pcall("ZREMRANGEBYRANK",key,0,-65)
+        redis.pcall("EXPIRE",key,10)
+    end
+end
+`
+
+var luaClaimIdleSlot = redis.NewScript(luaWriterPool + luaArenaPressure + luaPoolDemand + `
 local writer = writerID()
 if ARGV[2] ~= "" then
     local previous = reservation(KEYS[2], writer)
@@ -80,17 +96,7 @@ while true do
         if ARGV[3]~="" then redis.call("HDEL",KEYS[3],"slot") end
         local reservation = cjson.encode({slot=slot,allocation=allocation,writer=writer})
         if ARGV[2] ~= "" then redis.call("SET", KEYS[2], reservation) end
-        -- Only a fresh claim is demand. Bound history and never fail a
-        -- committed reservation on optional telemetry permissions.
-        if ARGV[7]=="1" then
-            local key="kt:pool:demand:"..slot.nodeId
-            local now=redis.pcall("TIME")
-            if now[1] then
-                redis.pcall("ZADD",key,now[1],slotId)
-                redis.pcall("ZREMRANGEBYRANK",key,0,-65)
-                redis.pcall("EXPIRE",key,10)
-            end
-        end
+        if ARGV[7]=="1" then recordDemand(slot.nodeId,ARGV[2],slotId) end
         -- A denied notification must not interrupt or invalidate the claim.
         redis.pcall("PUBLISH","` + poolEvents + `",slot.nodeId)
         return reservation
@@ -221,7 +227,7 @@ func (c *RedisRuntimeCatalog) RegisterIdleSlot(ctx context.Context, slot protoco
 // Keep the node visible to all refill leaders from before Pod creation
 // through the durable placement handoff. Only the slot field is consumed
 // by discovery. Redis time bounds abandoned intents even after API failure.
-var luaExpectCold = redis.NewScript(luaArenaPressure + `
+var luaExpectCold = redis.NewScript(luaArenaPressure + luaPoolDemand + `
 if arenaPressure(KEYS[3]) then return 0 end
 local old=redis.call("HGET",KEYS[1],"node")
 if old then redis.call("ZREM","kt:cold:node:"..old,ARGV[1]) end
@@ -231,11 +237,12 @@ redis.call("HSET",KEYS[1],"slot",ARGV[4],"node",ARGV[2],"tier",ARGV[3])
 redis.call("PEXPIRE",KEYS[1],ARGV[5])
 redis.call("ZADD",KEYS[2],deadline,ARGV[1])
 if redis.call("PTTL",KEYS[2])<tonumber(ARGV[5]) then redis.call("PEXPIRE",KEYS[2],ARGV[5]) end
+if ARGV[6]=="1" then recordDemand(ARGV[2],ARGV[1],ARGV[4]) end
 return 1
 `)
 
 func (c *RedisRuntimeCatalog) ExpectColdCarrier(ctx context.Context, life, node, tier, slotID string, ttl time.Duration) error {
-	ok, err := luaExpectCold.Run(ctx, c.rdb, []string{"kt:cold:intent:" + life, "kt:cold:node:" + node, protocol.NodeStatusKey(node)}, life, node, tier, slotID, ttl.Milliseconds()).Int()
+	ok, err := luaExpectCold.Run(ctx, c.rdb, []string{"kt:cold:intent:" + life, "kt:cold:node:" + node, protocol.NodeStatusKey(node)}, life, node, tier, slotID, ttl.Milliseconds(), c.trackDemand && tier == protocol.DefaultCarrierTier).Int()
 	if err == nil && ok == 0 {
 		return ErrNoIdleCarrierSlot
 	}
