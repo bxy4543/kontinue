@@ -118,3 +118,9 @@ observation. They do not imply a successful reservation.
 按本副本看到的在途备用槽数量排队。仅队首探测，最多两秒或一个巡检周期，
 取较短值。等待期间不持生命周期锁，醒来仍需正常抢占和栅栏检查。
 关闭自适应即可回退。等待与唤醒计数按 API 副本统计，唤醒不保证预留成功。
+
+If a follower first observes a running sandbox, it rechecks the same
+authenticated lifecycle at the acquisition deadline. Only a transition
+to Deleting earns the remaining join budget, measured from arrival.
+跟随者先读到运行态时，在原争锁期限复核授权与代际。仅同代已进入删除状态
+时使用从首次进入起算的剩余等待额度，其他争用仍返回冲突。

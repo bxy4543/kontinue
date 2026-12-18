@@ -209,3 +209,68 @@ func TestLocalDeleteFollowers(t *testing.T) {
 		})
 	}
 }
+
+// Pause the owner before publishing Deleting. The follower must observe
+// Running, then survive the original acquisition deadline while the same
+// generation is waiting for its deletion receipt.
+type delayedDeleteMeta struct {
+	store.MetadataStore
+	saving, observed chan struct{}
+}
+
+func (m *delayedDeleteMeta) SaveSandbox(ctx context.Context, b *store.SandboxRecord) error {
+	close(m.saving)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-m.observed:
+	}
+	if err := m.MetadataStore.SaveSandbox(ctx, b); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(320 * time.Millisecond):
+		return nil
+	}
+}
+
+func (m *delayedDeleteMeta) GetSandbox(ctx context.Context, id string) (*store.SandboxRecord, error) {
+	b, err := m.MetadataStore.GetSandbox(ctx, id)
+	select {
+	case <-m.saving:
+		if err == nil && b.State == store.SandboxStateRunning {
+			select {
+			case m.observed <- struct{}{}:
+			default:
+			}
+		}
+	default:
+	}
+	return b, err
+}
+
+func TestLocalFollowerSeesDeletingAfterJoining(t *testing.T) {
+	m := &delayedDeleteMeta{MetadataStore: store.NewMemoryMetadataStore(), saving: make(chan struct{}), observed: make(chan struct{}, 1)}
+	s := NewServer(ServerConfig{Meta: m, Catalog: store.NewMemoryRuntimeCatalog()})
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := m.CreateSandbox(ctx, &store.SandboxRecord{SandboxID: "box", TenantID: "owner", LifecycleID: "life", State: store.SandboxStateRunning}); err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan error, 1)
+	go func() { first <- s.DeleteSandbox(ctx, "box") }()
+	select {
+	case <-m.saving:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := s.DeleteSandbox(ctx, "box"); err != nil {
+		t.Error(err)
+	}
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+}

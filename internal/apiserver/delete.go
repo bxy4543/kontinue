@@ -55,18 +55,32 @@ func (s *Server) deleteSandbox(ctx context.Context, sandboxID string) (bool, err
 			}
 			return false, err
 		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(wait.remaining()):
-			return false, store.ErrTransitionLocked
-		case <-other.(chan struct{}):
-		}
-		if err := observe(); err != nil {
-			if absent {
-				return false, nil
+		// A follower can arrive before the owner persists Deleting.
+		// Recheck once at the acquisition deadline, even for a remote
+		// lock owner. Only the same authorized generation can switch to
+		// the existing join budget, measured from the original start.
+		for {
+			expired := false
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(wait.remaining()):
+				expired = true
+			case <-other.(chan struct{}):
 			}
-			return false, err
+			joining := wait.joining
+			if err := observe(); err != nil {
+				if absent {
+					return false, nil
+				}
+				return false, err
+			}
+			if !expired {
+				break
+			}
+			if joining || !wait.joining || wait.remaining() <= 0 {
+				return false, store.ErrTransitionLocked
+			}
 		}
 	}
 	defer func() { s.deletes.Delete(sandboxID); close(done) }()
